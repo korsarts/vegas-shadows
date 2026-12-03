@@ -12,7 +12,11 @@ IDebugLog gLog("logs\\VegasShadows.log");
 namespace {
 
 constexpr uint32_t kMinShaderLoaderVersion = 131;
+#ifdef VS_TEST_MIN_DR   // build de teste: força o caminho de "dependência desatualizada"
+constexpr uint32_t kMinDepthResolveVersion = VS_TEST_MIN_DR;
+#else
 constexpr uint32_t kMinDepthResolveVersion = 130;
+#endif
 
 constexpr const char* kShaderLoaderModule = "Fallout Shader Loader.dll";
 constexpr const char* kDepthResolveModule = "DepthResolve.dll";

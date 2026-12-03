@@ -39,6 +39,13 @@ target_include_directories(VegasShadows PRIVATE src)
 target_link_libraries(VegasShadows PRIVATE d3d9 dxguid version user32
   "${D3DX}/release/lib/x86/d3dx9.lib")
 
+# Teste: -DVS_TEST_MIN_DR=999 gera uma DLL que recusa o DR instalado (MessageBox + return false).
+set(VS_TEST_MIN_DR "" CACHE STRING "Versão mínima do DR forçada (só para teste)")
+if(VS_TEST_MIN_DR)
+  target_compile_definitions(VegasShadows PRIVATE VS_TEST_MIN_DR=${VS_TEST_MIN_DR})
+  message(WARNING "Build de TESTE: Depth Resolve mínimo = ${VS_TEST_MIN_DR}")
+endif()
+
 # DLL falsa chamada VegasShaders.dll, só para testar a detecção de conflito.
 option(VS_BUILD_TESTS "Gerar as DLLs de teste" ON)
 if(VS_BUILD_TESTS)
