@@ -2,7 +2,7 @@
 // Reconstrói a posição a partir do INTZ, estima a normal por 3 amostras, escolhe a cascata pela
 // distância ao centro de cada esfera, desloca a posição pela normal (normal offset) e amostra o
 // quadrante da cascata com PCF 3x3 B-spline. Na faixa de transição mistura a cascata seguinte
-// (lerp de duas amostras, com o mesmo offset); no fim do alcance, fade pela distância à câmera.
+// (lerp de duas amostras, cada cascata com o seu normal offset); no fim do alcance, fade pela distância à câmera.
 // Referências: VS hlsl/NewVegas/Effects/SunShadows.fx.hlsl:152-274, Shaders/Includes/Shadow.hlsl:63-64, :415-600.
 
 #include "Common.hlsli"
@@ -137,13 +137,14 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
         return lit < 0.0f ? 1.0f : lit;
     }
 
+    // Cada cascata com o próprio offset: com o offset da anterior, a seguinte trazia a acne dela
+    // para a faixa de transição (12º teste).
     float offset1 = dot(NormalOffset, pick.wxyz);  // cascata seguinte
-    float offset = lerp(offset0, offset1, blend) * slope;
-    float lit0 = SampleCascade(pos, normal, offset, cascade);
+    float lit0 = SampleCascade(pos, normal, offset0 * slope, cascade);
     lit0 = lit0 < 0.0f ? 1.0f : lit0;
     if (blend <= 0.0f)
         return lit0;
-    float lit1 = SampleCascade(pos, normal, offset, cascade + 1.0f);
+    float lit1 = SampleCascade(pos, normal, offset1 * slope, cascade + 1.0f);
     return lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend);
 }
 
