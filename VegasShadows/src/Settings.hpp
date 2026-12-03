@@ -48,6 +48,7 @@ extern CustomGameSetting fDepthBias;       // fVSDepthBias: bias constante da co
 extern CustomGameSetting fNormalOffset;    // fVSNormalOffset: normal offset em texels da cascata (× inclinação)
 extern CustomGameSetting uSlopeMode;       // iVSSlopeMode: inclinação do normal offset, 0 = 1 - N·L, 1 = sen θ (padrão, D26)
 extern CustomGameSetting fSlopeBias;       // fVSSlopeBias: slope-scaled bias no atlas, em texels × (variação de z por texel) (padrão 3, D28)
+extern CustomGameSetting fSlopeMin;        // fVSSlopeMin: piso (0..1) da inclinação do normal offset (padrão 1 = offset cheio, D29)
 
 void Load();
 

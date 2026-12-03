@@ -13,7 +13,7 @@ sampler2D DepthBuffer : register(s0);
 sampler2D ShadowAtlas : register(s1);
 
 float4 DepthParams : register(c0);                // (near, far, far - near, near * far)
-float4 Mode : register(c1);                       // x = modo debug, y = inclinação do normal offset (0 = 1 - N·L, 1 = sen θ)
+float4 Mode : register(c1);                       // x = modo debug, y = inclinação do normal offset (0 = 1 - N·L, 1 = sen θ), z = piso da inclinação
 float4 ScreenSize : register(c2);                 // (w, h, 1/w, 1/h)
 row_major float4x4 InvViewProj : register(c3);    // c3-c6: viewproj relativa à câmera, invertida
 row_major float4x4 ShadowViewProj[4] : register(c7); // c7-c22: luz por cascata, relativa à câmera do efeito
@@ -122,6 +122,10 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
     float nDotL = saturate(dot(normal, SunData.xyz));
     nDotLOut = nDotL;
     float slope = Mode.y > 0.5f ? sqrt(saturate(1.0f - nDotL * nDotL)) : 1.0f - nDotL;
+    // Piso: com o sol a pino, o plano voltado para ele tem inclinação ≈ 0 e ficava só com o bias
+    // constante. Ali a normal ≈ direção do sol, então o piso age como bias de profundidade sem deslocar
+    // a sombra de lado.
+    slope = max(slope, Mode.z);
 
     // Faixa de transição no fim da esfera (VS Shadow.hlsl:63-64).
     float band = max(0.1f * radius, min(CascadeParams.x, radius));

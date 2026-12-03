@@ -25,6 +25,7 @@ CustomGameSetting fDepthBias;
 CustomGameSetting fNormalOffset;
 CustomGameSetting uSlopeMode;
 CustomGameSetting fSlopeBias;
+CustomGameSetting fSlopeMin;
 
 namespace {
 constexpr const char* kIniPath = ".\\Data\\NVSE\\Plugins\\VegasShadows.ini";
@@ -72,6 +73,7 @@ void Load() {
 	fNormalOffset.Initialize("fVSNormalOffset", ReadFloat("Shadows", "fNormalOffset", 2.5f));
 	uSlopeMode.Initialize("iVSSlopeMode", ReadUInt("Shadows", "uSlopeMode", 1));
 	fSlopeBias.Initialize("fVSSlopeBias", ReadFloat("Shadows", "fSlopeBias", 3.0f));
+	fSlopeMin.Initialize("fVSSlopeMin", ReadFloat("Shadows", "fSlopeMin", 1.0f));
 
 	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
 	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
@@ -83,8 +85,8 @@ void Load() {
 	_MESSAGE("  iVSTerrainCascades=%u iVSActorShadows=%u iVSTreeShadows=%u", uTerrainCascades.UInt(), uActorShadows.UInt(),
 	         uTreeShadows.UInt());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f", bQuantizeSun.Bool(), fSunStep.Float(), fSunGlide.Float());
-	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f", fDepthBias.Float(),
-	         fNormalOffset.Float(), uSlopeMode.UInt(), fSlopeBias.Float());
+	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f fVSSlopeMin=%.2f",
+	         fDepthBias.Float(), fNormalOffset.Float(), uSlopeMode.UInt(), fSlopeBias.Float(), fSlopeMin.Float());
 }
 
 } // namespace Settings
