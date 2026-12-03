@@ -13,6 +13,8 @@ clone_pinned() { # url dir commit
 }
 clone_pinned https://github.com/pr0bability/fnv-depth-resolve     fnv-depth-resolve     2140d27
 clone_pinned https://github.com/pr0bability/fnv-vanilla-plus-ao   fnv-vanilla-plus-ao   b1e4a88
+# Vegas Shaders: só referência para portar a lógica da sombra (D1); não entra no build.
+clone_pinned https://github.com/adeesababa/VegasShaders            VegasShaders          4d06d96
 
 # Patches mínimos de compatibilidade com clang-cl no clone do DR (só para tools/build-dr).
 git -C "$TP/fnv-depth-resolve" checkout -q -- .

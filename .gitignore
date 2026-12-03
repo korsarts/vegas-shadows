@@ -3,3 +3,4 @@ third_party/
 tools/bin/
 *.swp
 .xwin-cache/
+.claude/settings.local.json
