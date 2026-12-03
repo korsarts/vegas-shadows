@@ -99,10 +99,9 @@ void FlushIfDue(uint32_t auiFrame) {
 		const uint64_t* ro = c.ullLodRejected;
 		_MESSAGE("[lod] médias: raiz nula %.2f, inválida %.2f, culled %.2f, percorrida %.2f | nós %.1f, geometrias %.1f, aceitas %.1f |"
 		         " bound degenerado %.1f | podados: culled %.1f, caixas %.1f, fade %.1f | descartes: sem buffer %.1f,"
-		         " skinned %.1f, shader %.1f, explodidos %.1f | %s, drop %.1f, área carregada relativa (%.0f, %.0f) ± (%.0f, %.0f)",
+		         " skinned %.1f, shader %.1f, explodidos %.1f | drop %.1f, área carregada relativa (%.0f, %.0f) ± (%.0f, %.0f)",
 		         o[0] / n, o[1] / n, o[2] / n, o[3] / n, o[4] / n, o[5] / n, o[6] / n, o[7] / n, o[8] / n, o[9] / n, o[10] / n,
-		         ro[0] / n, ro[1] / n, ro[3] / n, ro[5] / n,
-		         Settings::uLodClip.UInt() ? "corte" : "drop", f.fLodLandDrop, f.fLoadedRange[0], f.fLoadedRange[1],
+		         ro[0] / n, ro[1] / n, ro[3] / n, ro[5] / n, f.fLodLandDrop, f.fLoadedRange[0], f.fLoadedRange[1],
 		         f.fLoadedRange[2], f.fLoadedRange[3]);
 		_MESSAGE("[sol] %s real (%.3f, %.3f, %.3f) -> usada (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
 		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",

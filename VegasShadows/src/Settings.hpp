@@ -40,7 +40,6 @@ extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferen�
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
 extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
 extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando da última) em que o LOD de terreno faz sombra
-extern CustomGameSetting uLodClip;         // iVSLodClip: 1 = LOD de terreno cortado dentro da área carregada (padrão), 0 = rebaixado fLODLandDrop como no jogo
 extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
 extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles

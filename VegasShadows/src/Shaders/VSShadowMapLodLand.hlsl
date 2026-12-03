@@ -1,8 +1,9 @@
-// Mapa de sombra do LOD de terreno: morph da altura como o shader de LOD do jogo. Dentro da área
-// carregada o terreno das células é quem faz sombra; lá o LOD é cortado por pixel (padrão, iVSLodClip 1)
-// ou rebaixado fLODLandDrop como no jogo (iVSLodClip 0; o C++ manda drop 0 no modo de corte).
+// Mapa de sombra do LOD de terreno: morph da altura e land drop dentro da área carregada, como o
+// shader de LOD do jogo, para o LOD ficar escondido sob o terreno das células (sem sombra dupla).
 // Porte do ramo "Terrain LOD" de VS Shaders/Shadows/ShadowMap.vso.hlsl (ShadowData.x == 3) e das
-// constantes de VS core/RenderPass.cpp:703-729; o corte é nosso.
+// constantes de VS core/RenderPass.cpp:703-729.
+// O desenho usa o PS de VSShadowMap (slope bias, D28); o PS daqui só existe porque o CMake compila
+// os dois estágios de cada arquivo.
 
 struct VertexData {
     float4 position : POSITION;
@@ -11,8 +12,7 @@ struct VertexData {
 
 struct VertexOutput {
     float4 position : POSITION;
-    float2 depth : TEXCOORD0;   // z, w
-    float2 loaded : TEXCOORD1;  // xy no mundo relativo ao centro da área carregada (linear: corte exato por pixel)
+    float2 depth : TEXCOORD0;  // z, w
 };
 
 #ifdef VS
@@ -28,10 +28,9 @@ VertexOutput Main(VertexData vertex) {
     pos.z = lerp(vertex.lod.x, vertex.position.z, LodLand.x);
 
     // Dentro da área carregada o LOD desce fLODLandDrop (em espaço do modelo, como o jogo).
-    float2 loaded = mul(pos, World).xy - LoadedRange.xy;
-    float2 inside = step(abs(loaded), LoadedRange.zw);  // 1 = dentro (borda incluída)
+    float2 world = mul(pos, World).xy;
+    float2 inside = step(abs(world - LoadedRange.xy), LoadedRange.zw);  // 1 = dentro (borda incluída)
     pos.z -= inside.x * inside.y * LodLand.y;
-    output.loaded = loaded;
 
     pos = mul(mul(pos, World), ViewProj);
     pos.z = max(pos.z, 0.0f);  // pancaking: cordilheiras entre o sol e a cascata ficam no plano near
@@ -43,14 +42,10 @@ VertexOutput Main(VertexData vertex) {
 #else
 
 float4 SlopeBias : register(c0);  // como em VSShadowMap.hlsl
-float4 LodClip : register(c1);    // xy = meia-extensão da área carregada (− 15), z = 1 corta o LOD dentro dela
 
-float4 Main(float2 depth : TEXCOORD0, float2 loaded : TEXCOORD1) : COLOR0 {
+float4 Main(float2 depth : TEXCOORD0) : COLOR0 {
     float z = depth.x / depth.y;
     float s = min(max(abs(ddx(z)), abs(ddy(z))), SlopeBias.y);
-    // Dentro: as duas distâncias à borda negativas. Sem corte (z = 0) ou sem área (extensão 0), nunca < 0.
-    float2 d = abs(loaded) - LodClip.xy;
-    clip(max(max(d.x, d.y), 0.5f - LodClip.z));
     return float4(z + SlopeBias.x * s, 0.0f, 0.0f, 1.0f);
 }
 
