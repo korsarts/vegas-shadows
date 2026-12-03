@@ -2,7 +2,7 @@
 // Reconstrói a posição a partir do INTZ, estima a normal por 3 amostras, escolhe a cascata pela
 // distância ao centro de cada esfera, desloca a posição pela normal (normal offset) e amostra o
 // quadrante da cascata com PCF 3x3 B-spline. Na faixa de transição mistura a cascata seguinte
-// (lerp de duas amostras, com o mesmo offset); depois da última, volta para 1.
+// (lerp de duas amostras, com o mesmo offset); no fim do alcance, fade pela distância à câmera.
 // Referências: VS hlsl/NewVegas/Effects/SunShadows.fx.hlsl:152-274, Shaders/Includes/Shadow.hlsl:63-64, :415-600.
 
 #include "Common.hlsli"
@@ -21,7 +21,7 @@ float4 CascadeSphere[4] : register(c23);          // c23-c26: xyz = centro (rela
 float4 SunData : register(c27);                   // xyz = direção do sol
 float4 AtlasData : register(c28);                 // x = 1/lado do atlas, y = escala do quadrante, z = bias, w = 1 se válido
 float4 NormalOffset : register(c29);              // normal offset por cascata (unidades), x..w = cascatas 0..3
-float4 CascadeParams : register(c30);             // x = largura da transição (HandoverBlend)
+float4 CascadeParams : register(c30);             // x = largura da transição (HandoverBlend), y = alcance (fim da última fatia)
 
 float3 ReconstructPosition(float2 uv, float depth) {
     float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f);
@@ -125,9 +125,10 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
     float4 pick = float4(cascade == 0.0f, cascade == 1.0f, cascade == 2.0f, cascade == 3.0f);
     float offset0 = dot(NormalOffset, pick);
     if (cascade > 2.5f) {
-        // Última cascata: no fim do alcance a sombra some.
+        // Última cascata: sem fade na borda da esfera (ela anda com a câmera). A esfera contém a
+        // fatia inteira, então o fim do alcance fica por conta do fade pela distância em Main.
         float lit = SampleCascade(pos, normal, offset0 * slope, cascade);
-        return lerp(lit < 0.0f ? 1.0f : lit, 1.0f, blend);
+        return lit < 0.0f ? 1.0f : lit;
     }
 
     float offset1 = dot(NormalOffset, pick.wxyz);  // cascata seguinte
@@ -148,8 +149,12 @@ PixelOutput Main(PixelInput input) {
 
     float light = 1.0f;
     float cascade = -1.0f;
-    if (depth > SkyDepth)
+    if (depth > SkyDepth) {
         light = SunLight(input.uv, depth, viewZ, cascade);
+        // Fim do alcance: a sombra some nos últimos 20 % pela distância à câmera, e não pela borda
+        // da esfera (que anda com a câmera e dava pop-in nas encostas distantes).
+        light = lerp(light, 1.0f, smoothstep(0.8f * CascadeParams.y, CascadeParams.y, viewZ));
+    }
 
     if (Mode.x == 3.0f && depth > SkyDepth) {
         // Xadrez de 64 px só na geometria: deve aparecer por baixo da água, do vidro e das partículas.

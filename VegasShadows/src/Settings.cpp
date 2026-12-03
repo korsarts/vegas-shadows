@@ -48,7 +48,7 @@ void Load() {
 	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 
-	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 6000.0f));
+	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 10000.0f));
 	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.5f));
 	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));

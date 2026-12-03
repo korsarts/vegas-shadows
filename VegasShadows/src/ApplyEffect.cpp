@@ -322,7 +322,8 @@ public:
 		SetReg(m, 27, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, 0.0f);
 		SetReg(m, 28, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
 		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
-		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), 0.0f, 0.0f, 0.0f);
+		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), fmaxf(kFrame.kCascades[kCascadeCount - 1].fSliceFar, 1.0f),
+		       0.0f, 0.0f);
 
 		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
 		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).

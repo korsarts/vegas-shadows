@@ -32,6 +32,9 @@ struct ShadowFrame {
 	float      fHorizonFade = 0.0f;  // 1 = sem sombra (sol rente ao horizonte)
 	float      fStrength    = 1.0f;  // luz direcional / (direcional + ambiente)
 	NiColor    kSkyColor    = { 1.0f, 1.0f, 1.0f };
+	float      fFogStart    = -1.0f;  // BSFogProperty do jogo (só para o log; -1 = sem névoa)
+	float      fFogEnd      = -1.0f;
+	float      fFogPower    = -1.0f;
 
 	// Cascatas
 	NiPoint3      kCamPos      = { 0.0f, 0.0f, 0.0f };  // posição da câmera do mundo no hook

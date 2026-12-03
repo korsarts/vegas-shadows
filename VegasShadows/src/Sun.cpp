@@ -4,6 +4,8 @@
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
+#include "Bethesda/BSFogProperty.hpp"
+
 #include <cmath>
 
 namespace SunLight {
@@ -68,8 +70,10 @@ struct Glide {
 	NiPoint3 kFrom, kTo, kCurrent;
 	uint64_t ullStart = 0;
 	uint64_t ullLastUpdate = 0;
+	bool     bToFree = false;  // o alvo atual tem pitch livre (sol baixo)
 };
-Glide kGlide;
+Glide    kGlide;
+uint32_t uiStepLogs = 0;  // transições logadas (só as primeiras, para conferir no teste)
 
 float Dot(const NiPoint3& a, const NiPoint3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
@@ -107,7 +111,7 @@ NiPoint3 Smooth(const NiPoint3& arDir) {
 		return arDir;
 
 	if (!kGlide.bValid) {
-		kGlide = { true, kTarget, kTarget, kTarget, ullNow, ullNow };
+		kGlide = { true, kTarget, kTarget, kTarget, ullNow, ullNow, bFreePitch };
 		return kTarget;
 	}
 	if (Dot(kTarget, kGlide.kTo) < 0.99999f) {
@@ -115,12 +119,20 @@ NiPoint3 Smooth(const NiPoint3& arDir) {
 		const bool  bOneStep = fAngle < 1.5f * fStepRad;
 		// Pitch livre com o sol baixo: o alvo anda devagar e sem parar. Reiniciar o glide a cada
 		// passinho deixaria a sombra sempre atrás, aos arrancos; o alvo só é atualizado.
-		const bool  bDrift   = bFreePitch && fAngle < 0.5f * fStepRad;
+		// Só vale se o alvo anterior também era livre: na entrada/saída da zona livre o salto é
+		// de um passo parcial e precisa de glide (na 0.0.10 isso saltava 5° num frame).
+		const bool  bDrift   = bFreePitch && kGlide.bToFree && fAngle < 0.5f * fStepRad;
 		if (!bDrift) {
 			kGlide.kFrom    = bOneStep ? kGlide.kCurrent : kTarget;
 			kGlide.ullStart = ullNow;
+			if (uiStepLogs < 20) {
+				uiStepLogs++;
+				_MESSAGE("[sol] passo: %.1f° (%s), alvo (%.3f, %.3f, %.3f)%s", fAngle * 57.2957795f,
+				         bOneStep ? "glide" : "salto", kTarget.x, kTarget.y, kTarget.z, bFreePitch ? ", pitch livre" : "");
+			}
 		}
-		kGlide.kTo = kTarget;
+		kGlide.kTo     = kTarget;
+		kGlide.bToFree = bFreePitch;
 	}
 	const float fSeconds = Settings::fSunGlide.Float();
 	float t = 1.0f;
@@ -215,6 +227,14 @@ bool Update(ShadowFrame& arFrame) {
 	arFrame.fHorizonFade = 1.0f - SmoothStep(0.02f, 0.085f, kDir.z);
 	arFrame.fStrength    = Saturate(fLumDir / (fLumDir + fLumAmb + 1e-4f));
 	arFrame.kSkyColor    = pSky->kSkyUpper;
+	if (BSFogProperty* pFog = World::GetFogProperty()) {
+		arFrame.fFogStart = pFog->fStartDistance;
+		arFrame.fFogEnd   = pFog->fEndDistance;
+		arFrame.fFogPower = pFog->fPower;
+	}
+	else {
+		arFrame.fFogStart = arFrame.fFogEnd = arFrame.fFogPower = -1.0f;
+	}
 	return true;
 }
 
