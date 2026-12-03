@@ -26,7 +26,9 @@ constexpr DWORD    kMaxStreams = 4;
 NiD3DVertexShaderPtr spVertexShader = nullptr;
 NiD3DPixelShaderPtr  spPixelShader  = nullptr;
 
-// Render states trocados durante o pass e restaurados depois, pelo cache da engine.
+// Render states trocados durante o pass, direto no device, e restaurados com os mesmos valores
+// (D19). Pelo BSRenderState o ZFUNC não pegava: o jogo usa depth invertido e o device ficava em
+// GREATEREQUAL, que com o depth limpo em 1.0 não deixava nenhum caster passar (atlas vazio).
 constexpr D3DRENDERSTATETYPE kStates[] = {
 	D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_ALPHABLENDENABLE,
 	D3DRS_ALPHATESTENABLE, D3DRS_STENCILENABLE, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS,
@@ -59,7 +61,7 @@ struct DeviceSnapshot {
 	IDirect3DSurface9*           pRT   = nullptr;
 	IDirect3DVertexBuffer9*      pVB   = nullptr;
 	DWORD                        dwFVF = 0;
-	DWORD                        dwCull = 0, dwZFunc = 0, dwColorWrite = 0;
+	DWORD                        dwCull = 0, dwZFunc = 0, dwColorWrite = 0, dwZEnable = 0, dwZWrite = 0;
 	D3DVIEWPORT9                 kViewport = {};
 
 	void Take(IDirect3DDevice9* apDevice) {
@@ -73,6 +75,8 @@ struct DeviceSnapshot {
 		apDevice->GetRenderState(D3DRS_CULLMODE, &dwCull);
 		apDevice->GetRenderState(D3DRS_ZFUNC, &dwZFunc);
 		apDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &dwColorWrite);
+		apDevice->GetRenderState(D3DRS_ZENABLE, &dwZEnable);
+		apDevice->GetRenderState(D3DRS_ZWRITEENABLE, &dwZWrite);
 		apDevice->GetViewport(&kViewport);
 		// Só os ponteiros interessam; solta as referências já.
 		for (IUnknown* p : { (IUnknown*)pVS, (IUnknown*)pPS, (IUnknown*)pDecl, (IUnknown*)pRT, (IUnknown*)pVB })
@@ -96,9 +100,9 @@ void ProbeDraw(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeometry
 	         apBuff->m_pkIB, apBuff->m_uiBaseVertexIndex, apBuff->m_uiIndexCount);
 	_MESSAGE("[sonda] nossos: VS %p PS %p", spVertexShader->m_hShader, spPixelShader->m_hShader);
 	for (const auto& [pName, k] : { std::pair{ "antes ", &kBefore }, std::pair{ "depois", &kAfter } })
-		_MESSAGE("[sonda] %s: VS %p PS %p decl %p FVF 0x%X RT %p VB0 %p cull %u zfunc %u colorwrite 0x%X"
-		         " viewport %u,%u %ux%u", pName, k->pVS, k->pPS, k->pDecl, k->dwFVF, k->pRT, k->pVB, k->dwCull,
-		         k->dwZFunc, k->dwColorWrite, k->kViewport.X, k->kViewport.Y, k->kViewport.Width, k->kViewport.Height);
+		_MESSAGE("[sonda] %s: VS %p PS %p decl %p FVF 0x%X RT %p VB0 %p cull %u zenable %u zwrite %u zfunc %u"
+		         " colorwrite 0x%X viewport %u,%u %ux%u", pName, k->pVS, k->pPS, k->pDecl, k->dwFVF, k->pRT, k->pVB,
+		         k->dwCull, k->dwZEnable, k->dwZWrite, k->dwZFunc, k->dwColorWrite, k->kViewport.X, k->kViewport.Y, k->kViewport.Width, k->kViewport.Height);
 }
 
 } // namespace
@@ -129,7 +133,7 @@ uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFr
 	// Salvar.
 	DWORD dwOld[_countof(kStates)];
 	for (uint32_t i = 0; i < _countof(kStates); i++)
-		dwOld[i] = pState->GetRenderState(kStates[i]);
+		pDevice->GetRenderState(kStates[i], &dwOld[i]);
 	LPDIRECT3DVERTEXSHADER9      hOldVS   = pState->GetVertexShader();
 	LPDIRECT3DPIXELSHADER9       hOldPS   = pState->GetPixelShader();
 	LPDIRECT3DVERTEXDECLARATION9 hOldDecl = pState->GetDeclaration();
@@ -143,7 +147,7 @@ uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFr
 
 	// Estado do pass.
 	for (uint32_t i = 0; i < _countof(kStates); i++)
-		BSRenderState::SetRenderState(kStates[i], kPassValues[i], BSRSL_NONE);
+		pDevice->SetRenderState(kStates[i], kPassValues[i]);
 	pState->SetVertexShader(spVertexShader->m_hShader, false);
 	pState->SetPixelShader(spPixelShader->m_hShader, false);
 	pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(&arFrame.kViewProj), 4);
@@ -210,7 +214,7 @@ uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFr
 	pState->SetVertexShader(hOldVS, false);
 	pState->SetPixelShader(hOldPS, false);
 	for (uint32_t i = 0; i < _countof(kStates); i++)
-		BSRenderState::SetRenderState(kStates[i], dwOld[i], BSRSL_NONE);
+		pDevice->SetRenderState(kStates[i], dwOld[i]);
 	return uiDrawn;
 }
 
