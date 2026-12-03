@@ -17,6 +17,7 @@ enum DebugMode : uint32_t {
 	kDebug_RawMask    = 5,  // máscara antes do blur
 	kDebug_Mask       = 6,  // máscara depois do blur
 	kDebug_Cascade    = 7,  // máscara com a área de cada cascata em tom mais escuro (Near clara -> Lod escura)
+	kDebug_EngineInput = 8, // diagnóstico: 2ª entrada do Apply ligada pela engine, crua
 	kDebug_Count
 };
 

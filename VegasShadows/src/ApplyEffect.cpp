@@ -260,8 +260,12 @@ public:
 	// O DR só chama o efeito quando o mundo está sendo renderizado (accumulator principal).
 	// Interiores ficam de fora na v0.1.
 	bool IsActiveEx() {
+		// Sem os passes manuais (RTs perdidos, shaders faltando ou sem depth) o Apply leria um blur
+		// velho ou vazio: melhor ficar inativo.
 		bool bActive = Settings::bEnabled.Bool() && !BSShaderManager::bIsInInterior &&
-		               !Settings::Skip(Settings::kSkip_Effect);
+		               !Settings::Skip(Settings::kSkip_Effect) && spBlurTexture && pMaskSurf && pBlurHSurf &&
+		               kMaskShader.IsValid() && kBlurShader.IsValid() &&
+		               GetD3DTexture2D(ImageSpaceManager::GetDepthTexture());
 		FrameStats::OnEffectIsActive(bActive);
 		if (bActive)
 			CaptureMatrices();

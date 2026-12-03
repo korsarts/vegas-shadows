@@ -4,8 +4,8 @@
 // queda exponencial com a nitidez abaixo dela. Suaviza o PCF e os halos de MSAA sem vazar sombra entre
 // objetos de profundidades diferentes.
 // Modos debug, só no pass V (o H só repassa): 4 = atlas inteiro (4 cascatas, 2x2) no quadrado
-// esquerdo da tela, 5 = máscara sem blur. O Apply só lê esta saída e o depth (a engine liga só
-// 2 entradas), por isso a visualização sai daqui.
+// esquerdo da tela, 5 = máscara sem blur. O Apply só lê esta saída (luz em R, profundidade linear
+// em G), por isso a visualização sai daqui.
 
 #include "Common.hlsli"
 
