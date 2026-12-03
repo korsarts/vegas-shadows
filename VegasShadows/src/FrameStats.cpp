@@ -34,6 +34,7 @@ struct Counters {
 	uint64_t ullCells, ullRefs, ullRefsCulled, ullNodes, ullSmall, ullGeometry, ullDrawn;
 	uint64_t ullRejected[CasterWalk::kReject_Count];
 	uint64_t ullPerCascade[kCascadeCount];
+	uint64_t ullAlphaTested, ullLand;
 	uint32_t uiMaxDrawn;
 	double   dWalkMs, dDrawMs;
 	float    fMaxWalkMs, fMaxDrawMs;
@@ -79,8 +80,8 @@ void FlushIfDue(uint32_t auiFrame) {
 		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
 		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
 		         c.ullRejected[4] / n, c.ullRejected[5] / n);
-		_MESSAGE("[sombra] por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
-		         c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
+		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f | por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
+		         c.ullAlphaTested / n, c.ullLand / n, c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
 		_MESSAGE("[sol] %s real (%.3f, %.3f, %.3f) -> usada (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
 		         " | FOV ×%.2f | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
@@ -158,6 +159,8 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.ullRejected[i] += arStats.uiRejected[i];
 	for (uint32_t i = 0; i < kCascadeCount; i++)
 		c.ullPerCascade[i] += arStats.uiPerCascade[i];
+	c.ullAlphaTested += arStats.uiAlphaTested;
+	c.ullLand        += arStats.uiLand;
 	c.dWalkMs   += afWalkMs;
 	c.dDrawMs   += afDrawMs;
 	c.fMaxWalkMs = fmaxf(c.fMaxWalkMs, afWalkMs);

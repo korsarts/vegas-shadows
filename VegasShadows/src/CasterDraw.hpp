@@ -1,5 +1,6 @@
 #pragma once
-// Desenho dos casters no atlas com shaders próprios (ISVSShadowMap.vso/.pso) e as funções do jogo
+// Desenho dos casters no atlas com shaders próprios (ISVSShadowMap, e ISVSShadowMapAlpha para o
+// alpha test com a difusa em s0) e as funções do jogo
 // que só desenham (0xE745A0 shape / 0xE74840 strips). Porte de VS core/RenderPass.cpp:238-372.
 // Shaders, declaração e render states passam pelo cache da engine; streams e índices são salvos
 // e restaurados pelo device.
@@ -8,9 +9,8 @@
 #include <d3dx9math.h>
 #include <vector>
 
+#include "CasterWalk.hpp"
 #include "Gamebryo/NiPoint3.hpp"
-
-class NiGeometry;
 
 namespace CasterDraw {
 
@@ -20,7 +20,7 @@ bool HasShaders();
 
 // Um lote = uma cascata: casters, viewproj da luz (relativa à câmera) e viewport no atlas.
 struct Batch {
-	const std::vector<NiGeometry*>* pCasters;
+	const std::vector<CasterWalk::Caster>* pCasters;
 	const D3DXMATRIX*               pViewProj;
 	D3DVIEWPORT9                    kViewport;
 };

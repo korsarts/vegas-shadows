@@ -24,6 +24,19 @@ constexpr DWORD    kMaxStreams = 4;
 
 NiD3DVertexShaderPtr spVertexShader = nullptr;
 NiD3DPixelShaderPtr  spPixelShader  = nullptr;
+NiD3DVertexShaderPtr spAlphaVertexShader = nullptr;  // alpha test: UV + discard
+NiD3DPixelShaderPtr  spAlphaPixelShader  = nullptr;
+
+// Sampler s0 do alpha test (VS RenderPass.cpp:471-483): WRAP e POINT.
+constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {
+	D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MAGFILTER, D3DSAMP_MINFILTER, D3DSAMP_MIPFILTER,
+};
+constexpr DWORD kSamplerValues[] = { D3DTADDRESS_WRAP, D3DTADDRESS_WRAP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_POINT };
+static_assert(_countof(kSamplerStates) == _countof(kSamplerValues));
+
+bool HasAlphaShaders() {
+	return spAlphaVertexShader && spAlphaPixelShader && spAlphaVertexShader->m_hShader && spAlphaPixelShader->m_hShader;
+}
 
 // Render states trocados durante o pass, direto no device, e restaurados com os mesmos valores
 // (D19). Pelo BSRenderState o ZFUNC não pegava: o jogo usa depth invertido e o device ficava em
@@ -114,6 +127,10 @@ bool LoadShaders() {
 		         spVertexShader.m_pObject, spPixelShader.m_pObject);
 		return false;
 	}
+	spAlphaVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapAlpha.vso");
+	spAlphaPixelShader  = BSShader::pCreatePixelShader("VegasShadows\\ISVSShadowMapAlpha.pso");
+	if (!HasAlphaShaders())
+		_MESSAGE("ERRO: shaders do mapa com alpha test não carregados (ISVSShadowMapAlpha); alpha desenhado opaco.");
 	return true;
 }
 
@@ -150,6 +167,11 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 	pDevice->GetIndices(&pOldIB);
 	float fOldVSConst[8 * 4];  // c0-c3 world, c4-c7 viewproj
 	pDevice->GetVertexShaderConstantF(0, fOldVSConst, 8);
+	LPDIRECT3DBASETEXTURE9 pOldTexture = pState->GetTexture(0);
+	DWORD dwOldSamplers[_countof(kSamplerStates)];
+	for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
+		pDevice->GetSamplerState(0, kSamplerStates[i], &dwOldSamplers[i]);
+	bool bTouchedSampler = false;
 
 	// Estado do pass.
 	for (uint32_t i = 0; i < _countof(kStates); i++)
@@ -160,56 +182,89 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 	uint32_t    uiDrawn = 0;
 	DWORD       dwStreamsUsed = 0;
 	static bool bProbed = false;  // sonda única: a função do jogo troca shader, declaração ou RT?
+	auto DrawCaster = [&](NiGeometry* pGeo) {
+		NiGeometryData*       pData = pGeo->GetModelData();
+		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
+		if (!pBuff || !pBuff->m_uiVertCount || !pBuff->m_ppkVBChip || pBuff->m_uiStreamCount > kMaxStreams)
+			return;
+		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++) {
+			NiVBChip* pChip = pBuff->m_ppkVBChip[s];
+			if (!pChip || !pChip->m_pkVB)
+				return;
+		}
+
+		D3DXMATRIX kWorld;
+		BuildWorld(pGeo->m_kWorld, arCamPos, kWorld);
+		pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
+
+		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++)
+			pDevice->SetStreamSource(s, pBuff->m_ppkVBChip[s]->m_pkVB, 0, pBuff->m_puiVertexStride[s]);
+		if (pBuff->m_uiStreamCount > dwStreamsUsed)
+			dwStreamsUsed = pBuff->m_uiStreamCount;
+		if (pBuff->m_pkIB)
+			pDevice->SetIndices(pBuff->m_pkIB);
+		if (pBuff->m_uiFVF)
+			pState->SetFVF(pBuff->m_uiFVF, false);
+		else
+			pState->SetDeclaration(static_cast<LPDIRECT3DVERTEXDECLARATION9>(pBuff->m_hDeclaration), false);
+
+		// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
+		const uint16_t usDirty = pData->m_usDirtyFlags;
+		if (!bProbed) {
+			bProbed = true;
+			ProbeDraw(pDevice, pRenderer, pGeo, pBuff);
+		}
+		else {
+			ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
+		}
+		pData->m_usDirtyFlags = usDirty;
+		uiDrawn++;
+	};
+
+	const bool bAlpha = HasAlphaShaders();
 	for (uint32_t b = 0; b < auiCount; b++) {
 		const Batch& kBatch = apBatches[b];
 		if (kBatch.pCasters->empty())
 			continue;
 		pDevice->SetViewport(&kBatch.kViewport);
 		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(kBatch.pViewProj), 4);
-		for (NiGeometry* pGeo : *kBatch.pCasters) {
-			NiGeometryData*       pData = pGeo->GetModelData();
-			NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
-			if (!pBuff || !pBuff->m_uiVertCount || !pBuff->m_ppkVBChip || pBuff->m_uiStreamCount > kMaxStreams)
+
+		// Opacos primeiro (sem discard, early-Z); sem os shaders de alpha, tudo vai como opaco.
+		for (const CasterWalk::Caster& kCaster : *kBatch.pCasters)
+			if (!kCaster.pAlphaTexture || !bAlpha)
+				DrawCaster(kCaster.pGeometry);
+		if (!bAlpha)
+			continue;
+
+		bool bAlphaPass = false;
+		for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
+			if (!kCaster.pAlphaTexture)
 				continue;
-
-			bool bStreamsOk = true;
-			for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++) {
-				NiVBChip* pChip = pBuff->m_ppkVBChip[s];
-				if (!pChip || !pChip->m_pkVB) { bStreamsOk = false; break; }
+			if (!bAlphaPass) {
+				bAlphaPass = true;
+				pState->SetVertexShader(spAlphaVertexShader->m_hShader, false);
+				pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
+				if (!bTouchedSampler) {
+					bTouchedSampler = true;
+					for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
+						pState->SetSamplerState(0, kSamplerStates[i], kSamplerValues[i], false);
+				}
 			}
-			if (!bStreamsOk)
-				continue;
-
-			D3DXMATRIX kWorld;
-			BuildWorld(pGeo->m_kWorld, arCamPos, kWorld);
-			pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
-
-			for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++)
-				pDevice->SetStreamSource(s, pBuff->m_ppkVBChip[s]->m_pkVB, 0, pBuff->m_puiVertexStride[s]);
-			if (pBuff->m_uiStreamCount > dwStreamsUsed)
-				dwStreamsUsed = pBuff->m_uiStreamCount;
-			if (pBuff->m_pkIB)
-				pDevice->SetIndices(pBuff->m_pkIB);
-			if (pBuff->m_uiFVF)
-				pState->SetFVF(pBuff->m_uiFVF, false);
-			else
-				pState->SetDeclaration(static_cast<LPDIRECT3DVERTEXDECLARATION9>(pBuff->m_hDeclaration), false);
-
-			// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
-			const uint16_t usDirty = pData->m_usDirtyFlags;
-			if (!bProbed) {
-				bProbed = true;
-				ProbeDraw(pDevice, pRenderer, pGeo, pBuff);
-			}
-			else {
-				ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
-			}
-			pData->m_usDirtyFlags = usDirty;
-			uiDrawn++;
+			pState->SetTexture(0, kCaster.pAlphaTexture);
+			DrawCaster(kCaster.pGeometry);
+		}
+		if (bAlphaPass) {
+			pState->SetVertexShader(spVertexShader->m_hShader, false);
+			pState->SetPixelShader(spPixelShader->m_hShader, false);
 		}
 	}
 
 	// Restaurar.
+	if (bTouchedSampler) {
+		pState->SetTexture(0, pOldTexture);
+		for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
+			pState->SetSamplerState(0, kSamplerStates[i], dwOldSamplers[i], false);
+	}
 	pDevice->SetVertexShaderConstantF(0, fOldVSConst, 8);
 	for (DWORD i = 0; i < kMaxStreams; i++) {
 		if (pOldVB[i] || i < dwStreamsUsed)

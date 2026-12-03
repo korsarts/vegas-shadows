@@ -36,6 +36,7 @@ extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor q
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
+extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
 extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide entre passos (segundos; 0 = salto)

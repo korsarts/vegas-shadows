@@ -30,6 +30,7 @@ struct TESForm {
 		kType_NPC             = 0x2A,
 		kType_Creature        = 0x2B,
 		kType_LeveledCreature = 0x2C,
+		kType_Land            = 0x42,
 	};
 
 	void*    pVTable;

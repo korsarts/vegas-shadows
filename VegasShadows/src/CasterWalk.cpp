@@ -3,12 +3,15 @@
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
+#include "Bethesda/BSShaderPPLightingProperty.hpp"
 #include "Bethesda/BSShaderProperty.hpp"
 #include "Gamebryo/NiAlphaProperty.hpp"
 #include "Gamebryo/NiGeometry.hpp"
 #include "Gamebryo/NiGeometryData.hpp"
 #include "Gamebryo/NiGeometryBufferData.hpp"
+#include "Gamebryo/NiDX9TextureData.hpp"
 #include "Gamebryo/NiRTTI.hpp"
+#include "Gamebryo/NiTexture.hpp"
 
 #include <cmath>
 
@@ -61,20 +64,39 @@ bool HasFlag(const BSShaderProperty* apProp, uint32_t auiFlag) {
 
 bool IsFinite(const NiPoint3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
 
-int32_t TestGeometry(NiGeometry* apGeo) {
+static_assert(offsetof(BSShaderPPLightingProperty, ppTextures) == 0xAC);  // VS LayoutCheck.h:70
+
+// Difusa (ppTextures[0]) para o alpha test, ou nullptr (VS core/RenderPass.cpp:466-483).
+// Só lê se a propriedade for mesmo um BSShaderPPLightingProperty (RTTI): um BSShaderLightingProperty
+// (0x7C bytes) também pode ter m_eShaderType = PROP_Lighting, e +0xAC sairia do objeto.
+IDirect3DBaseTexture9* DiffuseTexture(BSShaderProperty* apShade) {
+	if (!apShade->IsKindOf<BSShaderPPLightingProperty>())
+		return nullptr;
+	auto* pLighting = static_cast<BSShaderPPLightingProperty*>(apShade);
+	NiPointer<NiTexture>* pSlot = pLighting->ppTextures[0];
+	NiTexture* pTexture = pSlot ? pSlot->m_pObject : nullptr;
+	NiDX9TextureData* pData = pTexture ? pTexture->GetDX9RendererData() : nullptr;
+	return pData ? pData->m_pkD3DTexture : nullptr;
+}
+
+// -1 = aceita (arpAlphaTexture com a difusa se houver alpha test); senão o motivo do descarte.
+// Terreno: aceito pelo flag BSSP_LANDSCAPE, sem o teste de explodidos (VS isenta o land).
+int32_t TestGeometry(NiGeometry* apGeo, bool abLand, IDirect3DBaseTexture9*& arpAlphaTexture) {
+	arpAlphaTexture = nullptr;
 	NiGeometryData* pData = apGeo->GetModelData();
 	if (!apGeo->GetShader() || !pData || !pData->m_pkBuffData || !pData->m_pkBuffData->m_uiVertCount)
 		return kReject_NoBuffer;
 	if (apGeo->GetSkinInstance())
 		return kReject_Skinned;
 
-	if (NiAlphaProperty* pAlpha = apGeo->GetAlphaProperty())
-		if (pAlpha->HasAlphaTest() || pAlpha->GetAlphaBlending())
-			return kReject_Alpha;
-
 	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
 	if (!pShade)
 		return kReject_ShaderType;
+	if (abLand) {
+		if (!HasFlag(pShade, BSSP_LANDSCAPE))
+			return kReject_ShaderType;
+		return -1;
+	}
 	switch (pShade->m_eShaderType) {
 	case NiShadeProperty::PROP_Lighting:
 	case NiShadeProperty::PROP_PPLighting:
@@ -88,6 +110,14 @@ int32_t TestGeometry(NiGeometry* apGeo) {
 	if (HasFlag(pShade, BSSP_REFRACTION) || HasFlag(pShade, BSSP_FIRE_REFRACTION) || HasFlag(pShade, BSSP_DECAL) ||
 	    HasFlag(pShade, BSSP_DYNAMIC_DECAL) || HasFlag(pShade, BSSP_ALPHA_DECAL) || HasFlag(pShade, BSSP_1ST_PERSON))
 		return kReject_ShaderFlags;
+
+	// Alpha test: discard pela difusa. Blend puro (vidro, poeira) não faz sombra. Sem difusa, opaco (VS).
+	if (NiAlphaProperty* pAlpha = apGeo->GetAlphaProperty()) {
+		if (pAlpha->HasAlphaTest())
+			arpAlphaTexture = DiffuseTexture(pShade);
+		else if (pAlpha->GetAlphaBlending())
+			return kReject_Alpha;
+	}
 
 	// Atores explodidos e afins (VS core/ShadowManagerInternal.h:46-54).
 	const float fScale = apGeo->m_kWorld.m_fScale;
@@ -103,8 +133,11 @@ constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
 
 class Walker {
 public:
-	Walker(const ShadowFrame& arFrame, float afMinRadiusTexels, CasterLists& arOut, Stats& arStats)
+	Walker(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTerrainCascades, CasterLists& arOut,
+	       Stats& arStats)
 		: rOut(arOut), rStats(arStats) {
+		const uint32_t uiTerrain = auiTerrainCascades > kCascadeCount ? kCascadeCount : auiTerrainCascades;
+		uiLandMask = kAllCascades & ~((1u << (kCascadeCount - uiTerrain)) - 1);
 		kBoxes.pFrame = &arFrame;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			kBoxes.fMinRadius[i] = afMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
@@ -114,6 +147,7 @@ public:
 		if (!apCell)
 			return;
 		rStats.uiCells++;
+		WalkLand(apCell);
 		for (auto* pEntry = &apCell->kObjects.kHead; pEntry; pEntry = pEntry->pNext) {
 			TESObjectREFR* pRef = pEntry->pItem;
 			if (!pRef || (pRef->uiFlags & World::TESForm::kFlag_NotCastShadows))
@@ -123,6 +157,8 @@ public:
 				if (ucType == World::TESForm::kType_NPC || ucType == World::TESForm::kType_Creature ||
 				    ucType == World::TESForm::kType_LeveledCreature)
 					continue;  // atores: passo 4
+				if (ucType == World::TESForm::kType_Land)
+					continue;  // o terreno vem do nó da célula (WalkLand)
 			}
 			NiNode* pRoot = pRef->GetNode();
 			if (!pRoot || (pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
@@ -147,15 +183,49 @@ private:
 	CasterLists& rOut;
 	Stats&       rStats;
 	LightBoxes   kBoxes;
+	uint32_t     uiLandMask = 0;
+	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
+
+	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120).
+	void WalkLand(TESObjectCELL* apCell) {
+		NiNode* pRoot = apCell->GetNode();
+		if (!uiLandMask || !pRoot || pRoot->m_kChildren.m_usSize <= TESObjectCELL::kNode_Land)
+			return;
+		NiAVObject* pLand = pRoot->m_kChildren.m_pBase[TESObjectCELL::kNode_Land];
+		NiNode* pLandNode = pLand ? pLand->IsNode() : nullptr;
+		if (!pLandNode || (pLandNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
+			return;
+		bool bSmall;
+		const uint32_t uiMask = kBoxes.Test(pLandNode->m_pWorldBound, uiLandMask, false, bSmall);
+		if (!uiMask)
+			return;
+		bLand = true;
+		WalkTree(pLandNode, uiMask);
+		bLand = false;
+	}
 
 	static inline std::vector<Entry> kStack;  // reaproveitada entre frames (só o hook usa)
+
+	// Uma vez: tipo de shader e flags do primeiro terreno aceito (conferir em runtime).
+	static void LogLandOnce(NiGeometry* apGeo) {
+		static bool bLogged = false;
+		if (bLogged)
+			return;
+		bLogged = true;
+		auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+		NiGeometryBufferData* pBuff = apGeo->GetModelData()->m_pkBuffData;
+		_MESSAGE("Terreno: primeira geometria %p (%s), shader tipo %u índice %u, verts %u, streams %u, raio %.0f.", apGeo,
+		         apGeo->IsTriStrips() ? "strips" : "shape", pShade ? uint32_t(pShade->m_eShaderType) : 0u,
+		         pShade ? pShade->uiShaderIndex : 0u, pBuff->m_uiVertCount, pBuff->m_uiStreamCount,
+		         apGeo->m_pWorldBound ? apGeo->m_pWorldBound->m_fRadius : 0.0f);
+	}
 
 	// Máscara do filho dentro da do pai; 0 = desligado, pequeno demais ou fora de todas as caixas.
 	uint32_t ChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
 		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)
 			return 0;
 		bool bSmall;
-		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, true, bSmall);
+		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, !bLand, bSmall);
 		if (bSmall)
 			rStats.uiSmall++;
 		return uiMask;
@@ -170,15 +240,20 @@ private:
 			NiAVObject* pObject = kEntry.pObject;
 
 			if (NiGeometry* pGeo = pObject->IsGeometry()) {
-				int32_t iReject = TestGeometry(pGeo);
+				IDirect3DBaseTexture9* pAlphaTexture = nullptr;
+				int32_t iReject = TestGeometry(pGeo, bLand, pAlphaTexture);
 				if (iReject >= 0) {
 					rStats.uiRejected[iReject]++;
 				}
 				else {
+					if (bLand)
+						LogLandOnce(pGeo);
 					rStats.uiGeometry++;
+					rStats.uiAlphaTested += pAlphaTexture != nullptr;
+					rStats.uiLand        += bLand;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back(pGeo);
+							rOut[i].push_back({ pGeo, pAlphaTexture });
 							rStats.uiPerCascade[i]++;
 						}
 					}
@@ -206,7 +281,7 @@ private:
 				NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
 				if (!pChild)
 					continue;
-				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.5f)
+				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.25f)  // VS CasterFadeMin
 					continue;
 				if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
 					kStack.push_back({ pChild, uiMask });
@@ -217,8 +292,9 @@ private:
 
 } // namespace
 
-void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, CasterLists& arCasters, Stats& arStats) {
-	for (std::vector<NiGeometry*>& rList : arCasters)
+void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTerrainCascades, CasterLists& arCasters,
+             Stats& arStats) {
+	for (std::vector<Caster>& rList : arCasters)
 		rList.clear();
 	arStats = {};
 
@@ -226,7 +302,7 @@ void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, CasterLists& a
 	if (!pTes)
 		return;
 
-	Walker kWalker(arFrame, afMinRadiusTexels, arCasters, arStats);
+	Walker kWalker(arFrame, afMinRadiusTexels, auiTerrainCascades, arCasters, arStats);
 	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;
