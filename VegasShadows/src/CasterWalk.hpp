@@ -55,9 +55,10 @@ struct LodStats {
 	uint32_t uiPrunedCulled;   // filhos podados por APP_CULLED
 	uint32_t uiPrunedOutside;  // filhos podados pelas caixas
 	uint32_t uiPrunedFade;     // filhos podados pelo fade < 0.25
+	uint32_t uiPrunedLoaded;   // só objetos: filhos dentro das células carregadas (VS LodSkipLoaded)
 	uint32_t uiRejected[kReject_Count];
 };
-constexpr uint32_t kLodPathCount = 11;  // campos de LodStats antes de uiRejected
+constexpr uint32_t kLodPathCount = 12;  // campos de LodStats antes de uiRejected
 
 struct Stats {
 	uint32_t uiCells;
@@ -76,6 +77,7 @@ struct Stats {
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
 	LodStats  kLod;
+	LodStats  kLodObj;
 };
 
 enum CasterKind : uint8_t {
@@ -114,6 +116,7 @@ struct Options {
 	uint32_t uiActorBits;        // ActorBits
 	uint32_t uiTreeBits;         // TreeBits
 	uint32_t uiLodTerrainCascades;  // em quantas cascatas, contando da última, o LOD de terreno entra (0 = nenhuma)
+	uint32_t uiLodObjectCascades;   // idem, LOD de objetos (fora das células carregadas)
 };
 
 // Preenche arCasters (reaproveitadas entre frames).

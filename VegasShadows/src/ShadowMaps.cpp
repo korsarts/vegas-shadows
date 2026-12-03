@@ -192,7 +192,8 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 
 	const CasterWalk::Options kOptions = { Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
 	                                       Settings::uActorShadows.UInt(), Settings::uTreeShadows.UInt(),
-	                                       Settings::uLodTerrain.UInt() };
+	                                       Settings::uLodTerrain.UInt(),
+	                                       Settings::uLodObjects.UInt() };
 	CasterWalk::Collect(arFrame, kOptions, kCasters, arStats);
 	return true;
 }

@@ -271,6 +271,7 @@ inline const float* SpeedTreeWindMatrices() { return reinterpret_cast<const floa
 // LOD de terreno (VS Game.h:1136-1140, GameNi.h BSShaderManager; uma fonte só: a raiz é validada em
 // runtime com IsGameObject + IsNode). Só leitura.
 inline NiNode* LodLandRoot() { return *reinterpret_cast<NiNode**>(0x011D86A8); }  // BGSTerrainManager
+inline NiNode* LodObjectRoot() { return *reinterpret_cast<NiNode**>(0x011D8690); }  // BGSTerrainManager (VS Game.h:1139)
 inline float LodLandDrop() { return *reinterpret_cast<const float*>(0x011AD808); }  // BSShaderManager::fLODLandDrop
 // BSShaderManager::kLoadedRange (NiPoint4): centro xy da área carregada, no mundo, e meia-extensão zw.
 inline const float* LoadedRange() { return reinterpret_cast<const float*>(0x011F95F4); }
