@@ -1,0 +1,23 @@
+#pragma once
+// Contadores das verificações da Fase 1, escritos no log a cada ~600 frames (iVSFrameStats):
+// o efeito roda em todo frame? o hook roda mais de uma vez por frame (cubemap do RTR)?
+// qual projeção chega ao efeito (FOV do mundo ou do viewmodel)?
+
+#include "Gamebryo/NiPoint3.hpp"
+
+class NiCamera;
+struct _D3DMATRIX;
+
+namespace FrameStats {
+
+uint32_t CurrentFrameID();
+
+void OnHook(bool abDrewAtlas, bool abBlockedByLock, bool abMainCamera);
+// arProj/arView: matrizes usadas pelo efeito; arViewCamPos: posição da câmera no mundo (NiCamera)
+// usada pela grade; apCamera: BSShaderManager::pCamera; abRenderPerspective: a projeção ainda era a do
+// mundo dentro do Render (se false, valeu a captura do IsActive).
+void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const NiPoint3& arViewCamPos,
+                    NiCamera* apCamera, bool abRenderPerspective);
+void OnEffectIsActive(bool abActive);
+
+} // namespace FrameStats

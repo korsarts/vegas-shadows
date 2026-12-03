@@ -1,11 +1,22 @@
 // Vegas Shadows: sombras do sol em tempo real para Fallout: New Vegas, sobre o Depth Resolve.
-// Fase 0: esqueleto. Carrega, exige o Depth Resolve e o Fallout Shader Loader, recusa rodar
-// junto com o Vegas Shaders / New Vegas Reloaded e registra tudo em logs\VegasShadows.log.
+// Carrega, exige o Depth Resolve e o Fallout Shader Loader, recusa rodar junto com o
+// Vegas Shaders / New Vegas Reloaded e registra tudo em logs\VegasShadows.log.
+// Fase 1: efeito de tela registrado no DR (modos debug), atlas vazio no hook por frame, reset do device.
 // GPLv3. Baseado no Depth Resolve e no Vanilla Plus AO (pr0bability).
+
+#include "ApplyEffect.hpp"
+#include "Settings.hpp"
+#include "ShadowMaps.hpp"
+#include "Version.hpp"
+
+#include "Bethesda/BSMemory.hpp"
+#include "Bethesda/BSShader.hpp"
+#include "Bethesda/ImageSpaceEffect.hpp"
+#include "Gamebryo/NiDX9Renderer.hpp"
 
 #include "nvse/PluginAPI.h"
 
-#include "Version.hpp"
+BS_ALLOCATORS
 
 IDebugLog gLog("logs\\VegasShadows.log");
 
@@ -22,16 +33,12 @@ constexpr const char* kShaderLoaderModule = "Fallout Shader Loader.dll";
 constexpr const char* kDepthResolveModule = "DepthResolve.dll";
 constexpr const char* kConflictingModules[] = { "VegasShaders.dll", "NewVegasReloaded.dll" };
 
-// Exportações guardadas para a Fase 1.
-using PrependPostDepthEffect_t = void(__cdecl*)(void* apEffect);
-using CreateShader_t           = void*;
+using PrependPostDepthEffect_t = void(__cdecl*)(ImageSpaceEffect* apEffect);
 
 NVSEMessagingInterface*   pMsgInterface          = nullptr;
 PluginHandle              uiPluginHandle         = kPluginHandle_Invalid;
 bool                      bDisabled              = false;
 PrependPostDepthEffect_t  pPrependPostDepthEffect = nullptr;
-CreateShader_t            pCreateVertexShader    = nullptr;
-CreateShader_t            pCreatePixelShader     = nullptr;
 
 void ShowError(const char* apText) {
 	_MESSAGE("ERRO: %s", apText);
@@ -81,6 +88,42 @@ bool RequireDependency(const char* apModule, const char* apDisplayName, uint32_t
 	return true;
 }
 
+// Recursos D3DPOOL_DEFAULT precisam sair antes do reset do device e voltar depois
+// (alt-tab, troca de resolução). Sem isso o Reset falha e o jogo cai.
+bool DeviceResetCallback(bool abBeforeReset, void*) {
+	_MESSAGE("Reset do device: %s", abBeforeReset ? "antes" : "depois");
+	if (!abBeforeReset) {
+		NiDX9Renderer* pRenderer = NiDX9Renderer::GetSingleton();
+		if (!pRenderer || !pRenderer->GetD3DDevice()) {
+			_MESSAGE("ERRO: device indisponível no callback de reset.");
+			return false;
+		}
+	}
+	ShadowMaps::OnDeviceReset(abBeforeReset);
+	ApplyEffect::OnDeviceReset(abBeforeReset);
+	return true;
+}
+
+void DeferredInit() {
+	Settings::Load();
+
+	ImageSpaceEffect* pEffect = ApplyEffect::Init();
+	pPrependPostDepthEffect(pEffect);
+	_MESSAGE("Efeito registrado no Depth Resolve (PrependPostDepthEffect).");
+
+	if (!ShadowMaps::Init())
+		_MESSAGE("Aviso: atlas/hook indisponível; só o efeito de tela vai rodar.");
+
+	NiDX9Renderer::GetSingleton()->AddResetNotificationFunc(DeviceResetCallback, nullptr);
+	_MESSAGE("DeferredInit: pronto.");
+}
+
+// "Shader Loader" tipo 0: o usuário pediu a recarga dos shaders com o jogo aberto.
+void ShaderLoaderHandler(NVSEMessagingInterface::Message* apMsg) {
+	if (apMsg->type == 0 && !bDisabled)
+		ApplyEffect::ReloadShaders();
+}
+
 void MessageHandler(NVSEMessagingInterface::Message* apMsg) {
 	switch (apMsg->type) {
 	case NVSEMessagingInterface::kMessage_PostLoad:
@@ -98,7 +141,7 @@ void MessageHandler(NVSEMessagingInterface::Message* apMsg) {
 			_MESSAGE("DeferredInit: desativado, nada a fazer.");
 			break;
 		}
-		_MESSAGE("DeferredInit: pronto (Fase 0, nenhum efeito registrado).");
+		DeferredInit();
 		break;
 	default:
 		break;
@@ -130,11 +173,11 @@ EXTERN_DLL_EXPORT bool NVSEPlugin_Load(NVSEInterface* nvse) {
 		return false;
 
 	pPrependPostDepthEffect = reinterpret_cast<PrependPostDepthEffect_t>(GetProcAddress(hDepthResolve, "PrependPostDepthEffect"));
-	pCreateVertexShader     = reinterpret_cast<CreateShader_t>(GetProcAddress(hShaderLoader, "CreateVertexShader"));
-	pCreatePixelShader      = reinterpret_cast<CreateShader_t>(GetProcAddress(hShaderLoader, "CreatePixelShader"));
+	BSShader::pCreateVertexShader = reinterpret_cast<pfn_CreateVertexShader*>(GetProcAddress(hShaderLoader, "CreateVertexShader"));
+	BSShader::pCreatePixelShader  = reinterpret_cast<pfn_CreatePixelShader*>(GetProcAddress(hShaderLoader, "CreatePixelShader"));
 	_MESSAGE("PrependPostDepthEffect = %p, CreateVertexShader = %p, CreatePixelShader = %p",
-	         pPrependPostDepthEffect, pCreateVertexShader, pCreatePixelShader);
-	if (!pPrependPostDepthEffect || !pCreateVertexShader || !pCreatePixelShader) {
+	         pPrependPostDepthEffect, BSShader::pCreateVertexShader, BSShader::pCreatePixelShader);
+	if (!pPrependPostDepthEffect || !BSShader::pCreateVertexShader || !BSShader::pCreatePixelShader) {
 		ShowError("Exportações do Depth Resolve ou do Shader Loader não encontradas.\nO Vegas Shadows foi desativado.");
 		return false;
 	}
@@ -145,6 +188,8 @@ EXTERN_DLL_EXPORT bool NVSEPlugin_Load(NVSEInterface* nvse) {
 		_MESSAGE("ERRO: não foi possível registrar o listener NVSE.");
 		return false;
 	}
+	if (!pMsgInterface->RegisterListener(uiPluginHandle, "Shader Loader", ShaderLoaderHandler))
+		_MESSAGE("Aviso: listener do Shader Loader não registrado (sem recarga a quente).");
 
 	_MESSAGE("Carregado.");
 	return true;
