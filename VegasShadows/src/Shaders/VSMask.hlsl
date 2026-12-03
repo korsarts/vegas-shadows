@@ -94,8 +94,11 @@ float SampleCascade(float3 pos, float3 normal, float offset, float i) {
     return ShadowPCF3x3(quad + uv01 * AtlasData.y, clip.z - AtlasData.z, quad);
 }
 
-float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
+// cascade, nDotL e blend saem para os modos debug 9 e 10.
+float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float nDotLOut, out float blendOut) {
     cascade = -1.0f;
+    nDotLOut = 1.0f;
+    blendOut = 0.0f;
     if (AtlasData.w < 0.5f)
         return 1.0f;
 
@@ -117,11 +120,13 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
 
     float3 normal = ReconstructNormal(uv, pos, viewZ);
     float nDotL = saturate(dot(normal, SunData.xyz));
+    nDotLOut = nDotL;
     float slope = Mode.y > 0.5f ? sqrt(saturate(1.0f - nDotL * nDotL)) : 1.0f - nDotL;
 
     // Faixa de transição no fim da esfera (VS Shadow.hlsl:63-64).
     float band = max(0.1f * radius, min(CascadeParams.x, radius));
     float blend = smoothstep(radius - band, radius, dist);
+    blendOut = cascade > 2.5f ? 0.0f : blend;
 
     float4 pick = float4(cascade == 0.0f, cascade == 1.0f, cascade == 2.0f, cascade == 3.0f);
     float offset0 = dot(NormalOffset, pick);
@@ -150,8 +155,10 @@ PixelOutput Main(PixelInput input) {
 
     float light = 1.0f;
     float cascade = -1.0f;
+    float nDotL = 1.0f;
+    float blend = 0.0f;
     if (depth > SkyDepth) {
-        light = SunLight(input.uv, depth, viewZ, cascade);
+        light = SunLight(input.uv, depth, viewZ, cascade, nDotL, blend);
         // Fim do alcance: a sombra some nos últimos 20 % pela distância à câmera, e não pela borda
         // da esfera (que anda com a câmera e dava pop-in nas encostas distantes).
         light = lerp(light, 1.0f, smoothstep(0.8f * CascadeParams.y, CascadeParams.y, viewZ));
@@ -164,6 +171,13 @@ PixelOutput Main(PixelInput input) {
     }
     else if (Mode.x == 7.0f) {
         light *= cascade < 0.0f ? 1.0f : 0.85f - 0.15f * cascade;  // tom por cascata: 0,85 / 0,7 / 0,55 / 0,4
+    }
+    else if (Mode.x == 9.0f) {
+        light = depth > SkyDepth ? nDotL : 1.0f;  // N·L da normal reconstruída, sem sombra
+    }
+    else if (Mode.x == 10.0f) {
+        // Tom por cascata sem a sombra; branco na faixa de transição.
+        light = cascade < 0.0f ? 1.0f : (blend > 0.0f ? 1.0f : 0.85f - 0.15f * cascade);
     }
 
     output.color = float4(light, saturate(viewZ / DepthParams.y), 0.0f, 1.0f);

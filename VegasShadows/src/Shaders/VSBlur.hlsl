@@ -26,7 +26,7 @@ PixelOutput Main(PixelInput input) {
     output.color = float4(center.r, center.g, 0.0f, 1.0f);
 
     bool final = BlurParams.w > 0.5f;
-    if (DebugParams.x == 4.0f || DebugParams.x == 5.0f) {
+    if (DebugParams.x == 4.0f || DebugParams.x == 5.0f || DebugParams.x >= 9.0f) {
         if (final && DebugParams.x == 4.0f) {
             float2 square = float2(input.uv.x * DebugParams.y, input.uv.y);
             float stored = tex2Dlod(ShadowAtlas, float4(square, 0, 0)).x;

@@ -28,8 +28,18 @@ VertexOutput Main(VertexData vertex) {
 
 #else
 
+// Slope-scaled bias: o hardware não aplica D3DRS_SLOPESCALEDEPTHBIAS ao R32F (o valor vem do PS),
+// então somamos aqui k × (variação de z por texel da luz), com teto para paredes quase paralelas ao sol.
+float4 SlopeBias : register(c0);  // x = k (texels), y = teto da variação (clip z por texel)
+
+float BiasedDepth(float2 depth) {
+    float z = depth.x / depth.y;
+    float s = min(max(abs(ddx(z)), abs(ddy(z))), SlopeBias.y);
+    return z + SlopeBias.x * s;
+}
+
 float4 Main(float2 depth : TEXCOORD0) : COLOR0 {
-    return float4(depth.x / depth.y, 0.0f, 0.0f, 1.0f);
+    return float4(BiasedDepth(depth), 0.0f, 0.0f, 1.0f);
 }
 
 #endif

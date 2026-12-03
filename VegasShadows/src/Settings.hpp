@@ -18,6 +18,8 @@ enum DebugMode : uint32_t {
 	kDebug_Mask       = 6,  // máscara depois do blur
 	kDebug_Cascade    = 7,  // máscara com a área de cada cascata em tom mais escuro (Near clara -> Lod escura)
 	kDebug_EngineInput = 8, // diagnóstico: 2ª entrada do Apply ligada pela engine, crua
+	kDebug_NdotL      = 9,  // N·L da normal reconstruída (sem sombra)
+	kDebug_CascadeOnly = 10, // tom por cascata sem a sombra; 1,0 na faixa de transição
 	kDebug_Count
 };
 
@@ -45,6 +47,7 @@ extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide en
 extern CustomGameSetting fDepthBias;       // fVSDepthBias: bias constante da comparação, em clip z do mapa (× 2R em unidades)
 extern CustomGameSetting fNormalOffset;    // fVSNormalOffset: normal offset em texels da cascata (× inclinação)
 extern CustomGameSetting uSlopeMode;       // iVSSlopeMode: inclinação do normal offset, 0 = 1 - N·L, 1 = sen θ (padrão, D26)
+extern CustomGameSetting fSlopeBias;       // fVSSlopeBias: slope-scaled bias no atlas, em texels × (variação de z por texel)
 
 void Load();
 

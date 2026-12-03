@@ -1,4 +1,5 @@
 #include "CasterDraw.hpp"
+#include "Settings.hpp"
 
 #include "Game/World.hpp"
 
@@ -314,6 +315,8 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 	pDevice->GetIndices(&pOldIB);
 	float fOldVSConst[kSavedVSConsts * 4];
 	pDevice->GetVertexShaderConstantF(0, fOldVSConst, kSavedVSConsts);
+	float fOldPSConst[4];
+	pDevice->GetPixelShaderConstantF(0, fOldPSConst, 1);
 	LPDIRECT3DBASETEXTURE9 pOldTexture = pState->GetTexture(0);
 	DWORD dwOldSamplers[_countof(kSamplerStates)];
 	for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
@@ -436,6 +439,11 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 			continue;
 		pDevice->SetViewport(&kBatch.kViewport);
 		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(kBatch.pViewProj), 4);
+		// Slope-scaled bias (PS c0, todos os PS do atlas). Ortho de 2R em xy e z: 1 texel numa rampa de 45°
+		// varia 1/res em clip z; teto em tan θ = 8.
+		const float fRes = float(kBatch.kViewport.Width ? kBatch.kViewport.Width : 1);
+		const float fSlopeBias[4] = { fmaxf(Settings::fSlopeBias.Float(), 0.0f), 8.0f / fRes, 0.0f, 0.0f };
+		pDevice->SetPixelShaderConstantF(0, fSlopeBias, 1);
 
 		// 1) Opacos estáticos (sem discard, early-Z); sem os shaders de alpha, o alpha vai como opaco.
 		pState->SetVertexShader(spVertexShader->m_hShader, false);
@@ -516,6 +524,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 			pState->SetSamplerState(0, kSamplerStates[i], dwOldSamplers[i], false);
 	}
 	pDevice->SetVertexShaderConstantF(0, fOldVSConst, kSavedVSConsts);
+	pDevice->SetPixelShaderConstantF(0, fOldPSConst, 1);
 	for (DWORD i = 0; i < kMaxStreams; i++) {
 		if (pOldVB[i] || i < dwStreamsUsed)
 			pDevice->SetStreamSource(i, pOldVB[i], uiOldOffset[i], uiOldStride[i]);
