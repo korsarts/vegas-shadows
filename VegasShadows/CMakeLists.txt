@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.25)
+cmake_policy(SET CMP0091 NEW)
+cmake_policy(SET CMP0141 NEW)
+project(VegasShadows CXX)
+
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(EXT  "${CMAKE_CURRENT_SOURCE_DIR}/external")
+set(D3DX "${ROOT}/third_party/d3dx/build/native")
+if(NOT EXISTS "${D3DX}/include/d3dx9math.h")
+  message(FATAL_ERROR "Rode tools/fetch-deps.sh antes (falta o D3DX).")
+endif()
+
+# Opções comuns a todos os alvos nativos do jogo (mesmas do DR/VPAO).
+function(vs_game_target tgt)
+  target_compile_options(${tgt} PRIVATE /std:c++latest /utf-8 /Gy
+    "$<$<CONFIG:Release,RelWithDebInfo>:/O2;/Oi>"
+    "/FIshared/Defines.hpp")
+  target_compile_definitions(${tgt} PRIVATE
+    WIN32 _WINDOWS _USRDLL GAME RUNTIME RUNTIME_VERSION=0x040020D0
+    WIN32_LEAN_AND_MEAN NOMINMAX
+    "$<$<CONFIG:Release,RelWithDebInfo>:NDEBUG>")
+  target_include_directories(${tgt} PRIVATE
+    "${EXT}/dr" "${EXT}/dr/shared" "${EXT}/dr/nvse"
+    "${EXT}/dr/internal" "${EXT}/dr/internal/Game"
+    "${D3DX}/include" "${VS_CASEFIX_DIR}")
+  target_link_options(${tgt} PRIVATE /DEBUG "$<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF;/OPT:ICF>")
+endfunction()
+
+add_library(VegasShadows SHARED
+  src/Main.cpp
+  "${EXT}/dr/shared/Utils/DebugLog.cpp"
+  "${EXT}/dr/shared/SafeWrite/SafeWrite.cpp")
+vs_game_target(VegasShadows)
+target_include_directories(VegasShadows PRIVATE src)
+target_link_libraries(VegasShadows PRIVATE d3d9 dxguid version user32
+  "${D3DX}/release/lib/x86/d3dx9.lib")
+
+# DLL falsa chamada VegasShaders.dll, só para testar a detecção de conflito.
+option(VS_BUILD_TESTS "Gerar as DLLs de teste" ON)
+if(VS_BUILD_TESTS)
+  add_library(fake_vs SHARED tests/fake_vs/FakeVS.cpp)
+  vs_game_target(fake_vs)
+  set_target_properties(fake_vs PROPERTIES OUTPUT_NAME VegasShaders)
+endif()

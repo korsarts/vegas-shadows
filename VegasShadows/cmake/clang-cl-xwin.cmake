@@ -33,7 +33,7 @@ set(_xw_inc
 string(JOIN " " _xw_inc_str ${_xw_inc})
 
 # Ruído típico de código MSVC compilado com clang.
-set(_quiet "-Wno-microsoft -Wno-ignored-pragma-optimize -Wno-pragma-pack -Wno-unused-command-line-argument -Wno-invalid-offsetof -Wno-nonportable-include-path -Wno-ignored-attributes -Wno-unknown-pragmas -Wno-deprecated-declarations -Wno-language-extension-token -Wno-gnu-anonymous-struct -Wno-nested-anon-types")
+set(_quiet "-Wno-microsoft -Wno-ignored-pragma-optimize -Wno-pragma-pack -Wno-unused-command-line-argument -Wno-invalid-offsetof -Wno-nonportable-include-path -Wno-ignored-attributes -Wno-unknown-pragmas -Wno-deprecated-declarations -Wno-language-extension-token -Wno-gnu-anonymous-struct -Wno-nested-anon-types -Wno-delayed-template-parsing-in-cxx20 -Wno-new-returns-null -Wno-ignored-pragmas")
 
 # Compatibilidade com o MSVC exigida pelo código do DR/VPAO:
 #  /Zc:twoPhase-            templates com membros inexistentes ainda não instanciados (BSString.hpp)
