@@ -1,6 +1,5 @@
 #include "CasterDraw.hpp"
 
-#include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
 #include "Bethesda/BSRenderState.hpp"
@@ -122,8 +121,13 @@ bool HasShaders() {
 	return spVertexShader && spPixelShader && spVertexShader->m_hShader && spPixelShader->m_hShader;
 }
 
-uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFrame) {
-	if (!HasShaders() || arCasters.empty())
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos) {
+	if (!HasShaders() || !auiCount)
+		return 0;
+	uint32_t uiTotal = 0;
+	for (uint32_t b = 0; b < auiCount; b++)
+		uiTotal += uint32_t(apBatches[b].pCasters->size());
+	if (!uiTotal)
 		return 0;
 
 	NiDX9Renderer*    pRenderer = NiDX9Renderer::GetSingleton();
@@ -150,51 +154,57 @@ uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFr
 		pDevice->SetRenderState(kStates[i], kPassValues[i]);
 	pState->SetVertexShader(spVertexShader->m_hShader, false);
 	pState->SetPixelShader(spPixelShader->m_hShader, false);
-	pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(&arFrame.kViewProj), 4);
 
 	uint32_t    uiDrawn = 0;
 	DWORD       dwStreamsUsed = 0;
 	static bool bProbed = false;  // sonda única: a função do jogo troca shader, declaração ou RT?
-	for (NiGeometry* pGeo : arCasters) {
-		NiGeometryData*       pData = pGeo->GetModelData();
-		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
-		if (!pBuff || !pBuff->m_uiVertCount || !pBuff->m_ppkVBChip || pBuff->m_uiStreamCount > kMaxStreams)
+	for (uint32_t b = 0; b < auiCount; b++) {
+		const Batch& kBatch = apBatches[b];
+		if (kBatch.pCasters->empty())
 			continue;
+		pDevice->SetViewport(&kBatch.kViewport);
+		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(kBatch.pViewProj), 4);
+		for (NiGeometry* pGeo : *kBatch.pCasters) {
+			NiGeometryData*       pData = pGeo->GetModelData();
+			NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
+			if (!pBuff || !pBuff->m_uiVertCount || !pBuff->m_ppkVBChip || pBuff->m_uiStreamCount > kMaxStreams)
+				continue;
 
-		bool bStreamsOk = true;
-		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++) {
-			NiVBChip* pChip = pBuff->m_ppkVBChip[s];
-			if (!pChip || !pChip->m_pkVB) { bStreamsOk = false; break; }
+			bool bStreamsOk = true;
+			for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++) {
+				NiVBChip* pChip = pBuff->m_ppkVBChip[s];
+				if (!pChip || !pChip->m_pkVB) { bStreamsOk = false; break; }
+			}
+			if (!bStreamsOk)
+				continue;
+
+			D3DXMATRIX kWorld;
+			BuildWorld(pGeo->m_kWorld, arCamPos, kWorld);
+			pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
+
+			for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++)
+				pDevice->SetStreamSource(s, pBuff->m_ppkVBChip[s]->m_pkVB, 0, pBuff->m_puiVertexStride[s]);
+			if (pBuff->m_uiStreamCount > dwStreamsUsed)
+				dwStreamsUsed = pBuff->m_uiStreamCount;
+			if (pBuff->m_pkIB)
+				pDevice->SetIndices(pBuff->m_pkIB);
+			if (pBuff->m_uiFVF)
+				pState->SetFVF(pBuff->m_uiFVF, false);
+			else
+				pState->SetDeclaration(static_cast<LPDIRECT3DVERTEXDECLARATION9>(pBuff->m_hDeclaration), false);
+
+			// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
+			const uint16_t usDirty = pData->m_usDirtyFlags;
+			if (!bProbed) {
+				bProbed = true;
+				ProbeDraw(pDevice, pRenderer, pGeo, pBuff);
+			}
+			else {
+				ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
+			}
+			pData->m_usDirtyFlags = usDirty;
+			uiDrawn++;
 		}
-		if (!bStreamsOk)
-			continue;
-
-		D3DXMATRIX kWorld;
-		BuildWorld(pGeo->m_kWorld, arFrame.kCamPos, kWorld);
-		pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
-
-		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++)
-			pDevice->SetStreamSource(s, pBuff->m_ppkVBChip[s]->m_pkVB, 0, pBuff->m_puiVertexStride[s]);
-		if (pBuff->m_uiStreamCount > dwStreamsUsed)
-			dwStreamsUsed = pBuff->m_uiStreamCount;
-		if (pBuff->m_pkIB)
-			pDevice->SetIndices(pBuff->m_pkIB);
-		if (pBuff->m_uiFVF)
-			pState->SetFVF(pBuff->m_uiFVF, false);
-		else
-			pState->SetDeclaration(static_cast<LPDIRECT3DVERTEXDECLARATION9>(pBuff->m_hDeclaration), false);
-
-		// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
-		const uint16_t usDirty = pData->m_usDirtyFlags;
-		if (!bProbed) {
-			bProbed = true;
-			ProbeDraw(pDevice, pRenderer, pGeo, pBuff);
-		}
-		else {
-			ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
-		}
-		pData->m_usDirtyFlags = usDirty;
-		uiDrawn++;
 	}
 
 	// Restaurar.

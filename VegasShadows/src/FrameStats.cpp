@@ -33,7 +33,10 @@ struct Counters {
 	uint32_t uiShadowValid;
 	uint64_t ullCells, ullRefs, ullRefsCulled, ullNodes, ullSmall, ullGeometry, ullDrawn;
 	uint64_t ullRejected[CasterWalk::kReject_Count];
+	uint64_t ullPerCascade[kCascadeCount];
 	uint32_t uiMaxDrawn;
+	double   dWalkMs, dDrawMs;
+	float    fMaxWalkMs, fMaxDrawMs;
 	ShadowFrame kLast;
 };
 
@@ -76,11 +79,15 @@ void FlushIfDue(uint32_t auiFrame) {
 		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
 		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
 		         c.ullRejected[4] / n, c.ullRejected[5] / n);
+		_MESSAGE("[sombra] por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
+		         c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
+		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
 		_MESSAGE("[sol] dir (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
-		         " | cascata raio %.1f texel %.2f centro (%.1f, %.1f, %.1f)",
+		         " | FOV ×%.2f | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
 		         f.kSunDir.x, f.kSunDir.y, f.kSunDir.z, f.fDayLight, f.fFade, f.fHorizonFade, f.fStrength,
-		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fRadius, f.fTexelWorld, f.fCenter[0], f.fCenter[1],
-		         f.fCenter[2]);
+		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fFovFactor, f.kCascades[0].fRadius,
+		         f.kCascades[1].fRadius, f.kCascades[2].fRadius, f.kCascades[3].fRadius, f.kCascades[0].fTexelWorld,
+		         f.kCascades[1].fTexelWorld, f.kCascades[2].fTexelWorld, f.kCascades[3].fTexelWorld);
 	}
 	uiStartFrame = auiFrame;
 	kCounters    = {};
@@ -131,7 +138,8 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
 	}
 }
 
-void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn) {
+void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
+              float afDrawMs) {
 	Counters& c = kCounters;
 	c.uiShadowFrames++;
 	c.kLast = arFrame;
@@ -147,6 +155,12 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 	c.ullDrawn      += auiDrawn;
 	for (uint32_t i = 0; i < CasterWalk::kReject_Count; i++)
 		c.ullRejected[i] += arStats.uiRejected[i];
+	for (uint32_t i = 0; i < kCascadeCount; i++)
+		c.ullPerCascade[i] += arStats.uiPerCascade[i];
+	c.dWalkMs   += afWalkMs;
+	c.dDrawMs   += afDrawMs;
+	c.fMaxWalkMs = fmaxf(c.fMaxWalkMs, afWalkMs);
+	c.fMaxDrawMs = fmaxf(c.fMaxDrawMs, afDrawMs);
 	if (auiDrawn > c.uiMaxDrawn)
 		c.uiMaxDrawn = auiDrawn;
 }

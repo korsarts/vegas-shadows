@@ -7,8 +7,20 @@
 #include "Gamebryo/NiColor.hpp"
 #include "Gamebryo/NiPoint3.hpp"
 
+constexpr uint32_t kCascadeCount = 4;  // Near, Middle, Far, Lod: quadrantes (i % 2, i / 2) do atlas
+
+struct ShadowCascade {
+	D3DXMATRIX kLightView;            // relativa à câmera
+	D3DXMATRIX kViewProj;             // relativa à câmera, com texel snap
+	float      fCenter[3]  = {};      // centro da esfera, relativo à câmera
+	float      fRadius     = 0.0f;
+	float      fTexelWorld = 0.0f;    // tamanho de um texel em unidades do jogo
+	float      fSliceNear  = 0.0f;    // fatia do frustum coberta (distância à câmera)
+	float      fSliceFar   = 0.0f;
+};
+
 struct ShadowFrame {
-	bool       bValid       = false;  // atlas desenhado neste frame com uma cascata válida
+	bool       bValid       = false;  // atlas desenhado neste frame com as 4 cascatas válidas
 	uint32_t   uiFrame      = 0;
 
 	// Sol
@@ -19,14 +31,11 @@ struct ShadowFrame {
 	float      fStrength    = 1.0f;  // luz direcional / (direcional + ambiente)
 	NiColor    kSkyColor    = { 1.0f, 1.0f, 1.0f };
 
-	// Cascata Near
-	NiPoint3   kCamPos      = { 0.0f, 0.0f, 0.0f };  // posição da câmera do mundo no hook
-	D3DXMATRIX kLightView;                           // relativa à câmera
-	D3DXMATRIX kViewProj;                            // relativa à câmera, com texel snap
-	float      fCenter[3]   = {};                    // centro da esfera, relativo à câmera
-	float      fRadius      = 0.0f;
-	float      fTexelWorld  = 0.0f;                  // tamanho de um texel em unidades do jogo
-	uint32_t   uiCascadeRes = 0;
+	// Cascatas
+	NiPoint3      kCamPos      = { 0.0f, 0.0f, 0.0f };  // posição da câmera do mundo no hook
+	ShadowCascade kCascades[kCascadeCount];
+	float         fFovFactor   = 1.0f;                  // raio × tan(FOV padrão / 2) / tan(FOV atual / 2)
+	uint32_t      uiCascadeRes = 0;
 };
 
 extern ShadowFrame g_kShadowFrame;

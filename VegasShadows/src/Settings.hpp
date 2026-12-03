@@ -13,10 +13,10 @@ enum DebugMode : uint32_t {
 	kDebug_Depth      = 1,  // depth linear (céu preto)
 	kDebug_WorldGrid  = 2,  // posição reconstruída: grade de 1 m fixa no mundo
 	kDebug_BlendTest  = 3,  // xadrez multiplicado sobre a cena (testa o blend e o ponto de inserção)
-	kDebug_Atlas      = 4,  // atlas: quadrante Near à esquerda da tela
+	kDebug_Atlas      = 4,  // atlas inteiro (4 cascatas, 2×2) num quadrado à esquerda da tela
 	kDebug_RawMask    = 5,  // máscara antes do blur
 	kDebug_Mask       = 6,  // máscara depois do blur
-	kDebug_Cascade    = 7,  // máscara com a área coberta pela cascata escurecida
+	kDebug_Cascade    = 7,  // máscara com a área de cada cascata em tom mais escuro (Near clara -> Lod escura)
 	kDebug_Count
 };
 
@@ -25,8 +25,10 @@ extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting bFrameStats; // iVSFrameStats
 
-// Sombra (Fase 2). Ajustáveis ao vivo, exceto a resolução, lida só na carga.
-extern CustomGameSetting fNearDistance;    // fVSNearDistance: alcance da cascata Near (unidades do jogo)
+// Sombra. Ajustáveis ao vivo, exceto a resolução, lida só na carga.
+extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
+extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos
+extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu

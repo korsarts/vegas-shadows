@@ -6,7 +6,9 @@ CustomGameSetting bEnabled;
 CustomGameSetting uDebugMode;
 CustomGameSetting uDump;
 CustomGameSetting bFrameStats;
-CustomGameSetting fNearDistance;
+CustomGameSetting fDistance;
+CustomGameSetting fCascadeLambda;
+CustomGameSetting fHandoverBlend;
 CustomGameSetting fDarkness;
 CustomGameSetting fMinRadiusTexels;
 CustomGameSetting fSkyTint;
@@ -30,7 +32,7 @@ float ReadFloat(const char* apSection, const char* apKey, float afDefault) {
 }
 } // namespace
 
-// Fase 1/2: opções de teste e da sombra. O INI completo (simpleini) e o MCM entram na Fase 5.
+// Opções de teste e da sombra. O INI completo (simpleini) e o MCM entram na Fase 5.
 void Load() {
 	const bool bIni = GetFileAttributesA(kIniPath) != INVALID_FILE_ATTRIBUTES;
 	_MESSAGE("Configuração: %s", bIni ? kIniPath : "INI não encontrado, usando os padrões");
@@ -40,7 +42,9 @@ void Load() {
 	uDump.Initialize("iVSDump", 0u);
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 
-	fNearDistance.Initialize("fVSNearDistance", ReadFloat("Shadows", "fNearDistance", 3000.0f));
+	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 6000.0f));
+	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.9f));
+	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	fMinRadiusTexels.Initialize("fVSMinRadiusTexels", ReadFloat("Shadows", "fMinRadiusTexels", 2.0f));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
@@ -49,8 +53,10 @@ void Load() {
 
 	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u",
 	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool());
-	_MESSAGE("  fVSNearDistance=%.0f fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
-	         fNearDistance.Float(), fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
+	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSHandoverBlend=%.0f", fDistance.Float(), fCascadeLambda.Float(),
+	         fHandoverBlend.Float());
+	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
+	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
 }
 

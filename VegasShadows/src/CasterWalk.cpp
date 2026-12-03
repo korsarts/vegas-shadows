@@ -19,25 +19,39 @@ namespace {
 using World::TESObjectCELL;
 using World::TESObjectREFR;
 
-// Caixa da luz em espaço relativo à câmera.
-struct LightBox {
-	const D3DXMATRIX* pView;
-	float             fHalf;   // meia largura da caixa (raio da cascata)
-	float             fDepth;  // 2r: profundidade da caixa a partir do olho
+// Caixas das 4 cascatas em espaço relativo à câmera.
+struct LightBoxes {
+	const ShadowFrame* pFrame;
+	float              fMinRadius[kCascadeCount];
 
-	// Esfera dentro da caixa? Só corta o lado longe em z: o que fica entre o sol e o olho
-	// ainda faz sombra (o VS do mapa achata em z = 0).
-	bool Contains(const NiBound* apBound, const NiPoint3& arCamPos) const {
+	// Máscara das cascatas (dentro de auiMask) cuja caixa contém a esfera e em que ela não é
+	// pequena demais. Em z só corta o lado longe: o que fica entre o sol e o olho ainda faz
+	// sombra (o VS do mapa achata em z = 0). Sem bound, passa em todas.
+	uint32_t Test(const NiBound* apBound, uint32_t auiMask, bool abCheckSize, bool& arbSmall) const {
+		arbSmall = false;
 		if (!apBound)
-			return true;
+			return auiMask;
 		const float fR = apBound->m_fRadius;
-		D3DXVECTOR3 kRel(apBound->m_kCenter.x - arCamPos.x, apBound->m_kCenter.y - arCamPos.y,
-		                 apBound->m_kCenter.z - arCamPos.z);
-		D3DXVECTOR3 v;
-		D3DXVec3TransformCoord(&v, &kRel, pView);
-		if (fabsf(v.x) > fHalf + fR || fabsf(v.y) > fHalf + fR)
-			return false;
-		return -v.z - fR <= fDepth;  // olhando para -z (RH)
+		const NiPoint3& kCam = pFrame->kCamPos;
+		const D3DXVECTOR3 kRel(apBound->m_kCenter.x - kCam.x, apBound->m_kCenter.y - kCam.y,
+		                       apBound->m_kCenter.z - kCam.z);
+		uint32_t uiOut = 0;
+		bool     bAnyInside = false;
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			if (!(auiMask & (1u << i)))
+				continue;
+			const ShadowCascade& c = pFrame->kCascades[i];
+			D3DXVECTOR3 v;
+			D3DXVec3TransformCoord(&v, &kRel, &c.kLightView);
+			if (fabsf(v.x) > c.fRadius + fR || fabsf(v.y) > c.fRadius + fR || -v.z - fR > 2.0f * c.fRadius)
+				continue;  // olhando para -z (RH)
+			bAnyInside = true;
+			if (abCheckSize && fR < fMinRadius[i])
+				continue;
+			uiOut |= 1u << i;
+		}
+		arbSmall = bAnyInside && !uiOut;
+		return uiOut;
 	}
 };
 
@@ -85,13 +99,15 @@ int32_t TestGeometry(NiGeometry* apGeo) {
 	return -1;
 }
 
+constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
+
 class Walker {
 public:
-	Walker(const ShadowFrame& arFrame, float afMinRadius, std::vector<NiGeometry*>& arOut, Stats& arStats)
-		: kFrame(arFrame), fMinRadius(afMinRadius), rOut(arOut), rStats(arStats) {
-		kBox.pView  = &arFrame.kLightView;
-		kBox.fHalf  = arFrame.fRadius;
-		kBox.fDepth = 2.0f * arFrame.fRadius;
+	Walker(const ShadowFrame& arFrame, float afMinRadiusTexels, CasterLists& arOut, Stats& arStats)
+		: rOut(arOut), rStats(arStats) {
+		kBoxes.pFrame = &arFrame;
+		for (uint32_t i = 0; i < kCascadeCount; i++)
+			kBoxes.fMinRadius[i] = afMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
 	}
 
 	void WalkCell(TESObjectCELL* apCell) {
@@ -106,47 +122,52 @@ public:
 				uint8_t ucType = pBase->ucFormType;
 				if (ucType == World::TESForm::kType_NPC || ucType == World::TESForm::kType_Creature ||
 				    ucType == World::TESForm::kType_LeveledCreature)
-					continue;  // atores: Fase 3
+					continue;  // atores: passo 4
 			}
 			NiNode* pRoot = pRef->GetNode();
 			if (!pRoot || (pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
 				continue;
 			rStats.uiRefs++;
-			if (!kBox.Contains(pRoot->m_pWorldBound, kFrame.kCamPos)) {
+			bool bSmall;
+			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, kAllCascades, false, bSmall);
+			if (!uiMask) {
 				rStats.uiRefsCulled++;
 				continue;
 			}
-			WalkTree(pRoot);
+			WalkTree(pRoot, uiMask);
 		}
 	}
 
 private:
-	const ShadowFrame&        kFrame;
-	float                     fMinRadius;
-	std::vector<NiGeometry*>& rOut;
-	Stats&                    rStats;
-	LightBox                  kBox;
+	struct Entry {
+		NiAVObject* pObject;
+		uint32_t    uiMask;
+	};
 
-	static inline std::vector<NiAVObject*> kStack;  // reaproveitada entre frames (só o hook usa)
+	CasterLists& rOut;
+	Stats&       rStats;
+	LightBoxes   kBoxes;
 
-	// Objeto pequeno demais, fora da caixa ou desligado.
-	bool Skip(NiAVObject* apObject) {
+	static inline std::vector<Entry> kStack;  // reaproveitada entre frames (só o hook usa)
+
+	// Máscara do filho dentro da do pai; 0 = desligado, pequeno demais ou fora de todas as caixas.
+	uint32_t ChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
 		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)
-			return true;
-		const NiBound* pBound = apObject->m_pWorldBound;
-		if (pBound && pBound->m_fRadius < fMinRadius) {
+			return 0;
+		bool bSmall;
+		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, true, bSmall);
+		if (bSmall)
 			rStats.uiSmall++;
-			return true;
-		}
-		return !kBox.Contains(pBound, kFrame.kCamPos);
+		return uiMask;
 	}
 
-	void WalkTree(NiNode* apRoot) {
+	void WalkTree(NiNode* apRoot, uint32_t auiMask) {
 		kStack.clear();
-		kStack.push_back(apRoot);
+		kStack.push_back({ apRoot, auiMask });
 		while (!kStack.empty()) {
-			NiAVObject* pObject = kStack.back();
+			const Entry kEntry = kStack.back();
 			kStack.pop_back();
+			NiAVObject* pObject = kEntry.pObject;
 
 			if (NiGeometry* pGeo = pObject->IsGeometry()) {
 				int32_t iReject = TestGeometry(pGeo);
@@ -155,7 +176,12 @@ private:
 				}
 				else {
 					rStats.uiGeometry++;
-					rOut.push_back(pGeo);
+					for (uint32_t i = 0; i < kCascadeCount; i++) {
+						if (kEntry.uiMask & (1u << i)) {
+							rOut[i].push_back(pGeo);
+							rStats.uiPerCascade[i]++;
+						}
+					}
 				}
 				continue;
 			}
@@ -169,19 +195,21 @@ private:
 				int32_t iIndex = static_cast<World::NiSwitchNodeView*>(pNode)->iIndex;
 				if (iIndex >= 0 && iIndex < pNode->m_kChildren.m_usSize) {
 					NiAVObject* pChild = pNode->m_kChildren.m_pBase[iIndex];
-					if (pChild && !Skip(pChild))
-						kStack.push_back(pChild);
+					if (pChild)
+						if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
+							kStack.push_back({ pChild, uiMask });
 				}
 				continue;
 			}
 
 			for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++) {
 				NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
-				if (!pChild || Skip(pChild))
+				if (!pChild)
 					continue;
 				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.5f)
 					continue;
-				kStack.push_back(pChild);
+				if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
+					kStack.push_back({ pChild, uiMask });
 			}
 		}
 	}
@@ -189,15 +217,16 @@ private:
 
 } // namespace
 
-void Collect(const ShadowFrame& arFrame, float afMinRadius, std::vector<NiGeometry*>& arCasters, Stats& arStats) {
-	arCasters.clear();
+void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, CasterLists& arCasters, Stats& arStats) {
+	for (std::vector<NiGeometry*>& rList : arCasters)
+		rList.clear();
 	arStats = {};
 
 	World::TES* pTes = World::TES::Get();
 	if (!pTes)
 		return;
 
-	Walker kWalker(arFrame, afMinRadius, arCasters, arStats);
+	Walker kWalker(arFrame, afMinRadiusTexels, arCasters, arStats);
 	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;

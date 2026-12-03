@@ -56,7 +56,7 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts  = 14;
+constexpr uint32_t kMaskConsts  = 31;
 constexpr uint32_t kBlurConsts  = 2;
 constexpr uint32_t kApplyConsts = 10;
 
@@ -280,30 +280,37 @@ public:
 
 		// O atlas foi feito com a câmera do hook; o efeito reconstrói relativo à câmera atual.
 		// pos_hook = pos_efeito + (câmera_efeito - câmera_hook).
-		D3DXMATRIX kShadowViewProj = kFrame.kViewProj;
-		float      fCenter[3]      = { kFrame.fCenter[0], kFrame.fCenter[1], kFrame.fCenter[2] };
+		float fDelta[3] = { 0.0f, 0.0f, 0.0f };
 		if (bShadow) {
-			const float fDelta[3] = { fViewCamPos[0] - kFrame.kCamPos.x, fViewCamPos[1] - kFrame.kCamPos.y,
-			                          fViewCamPos[2] - kFrame.kCamPos.z };
-			D3DXMATRIX kShift;
-			D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
-			kShadowViewProj = kShift * kFrame.kViewProj;
-			for (uint32_t i = 0; i < 3; i++)
-				fCenter[i] -= fDelta[i];
+			fDelta[0] = fViewCamPos[0] - kFrame.kCamPos.x;
+			fDelta[1] = fViewCamPos[1] - kFrame.kCamPos.y;
+			fDelta[2] = fViewCamPos[2] - kFrame.kCamPos.z;
 		}
-		const uint32_t uiAtlas     = ShadowMaps::GetAtlasSize();
-		const float    fNormalBias = 2.5f * kFrame.fTexelWorld;
-		const float    fQuadScale  = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
+		D3DXMATRIX kShift;
+		D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
+
+		const uint32_t uiAtlas    = ShadowMaps::GetAtlasSize();
+		const float    fQuadScale = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
 
 		float* m = kConsts.fMask;
 		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
 		SetReg(m, 1, fMode, 0.0f, 0.0f, 0.0f);
 		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
-		SetMatrix(m, 3, kInvViewProj);      // c3-c6
-		SetMatrix(m, 7, kShadowViewProj);   // c7-c10
-		SetReg(m, 11, fCenter[0], fCenter[1], fCenter[2], kFrame.fRadius);
-		SetReg(m, 12, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, fNormalBias);
-		SetReg(m, 13, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
+		SetMatrix(m, 3, kInvViewProj);  // c3-c6
+		float fOffsets[kCascadeCount];
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			const ShadowCascade& c = kFrame.kCascades[i];
+			const D3DXMATRIX kShadowViewProj = kShift * c.kViewProj;
+			SetMatrix(m, 7 + 4 * i, kShadowViewProj);  // c7-c22
+			// Sem sombra, raio 0: nenhum pixel cai numa cascata.
+			SetReg(m, 23 + i, c.fCenter[0] - fDelta[0], c.fCenter[1] - fDelta[1], c.fCenter[2] - fDelta[2],
+			       bShadow ? c.fRadius : 0.0f);  // c23-c26
+			fOffsets[i] = 2.5f * c.fTexelWorld;
+		}
+		SetReg(m, 27, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, 0.0f);
+		SetReg(m, 28, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
+		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
+		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), 0.0f, 0.0f, 0.0f);
 
 		float* b = kConsts.fBlur;
 		SetReg(b, 0, 1.0f / uiWidth, 1.0f / uiHeight, Settings::fBlurSharpness.Float(), 0.0f);

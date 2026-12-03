@@ -4,10 +4,13 @@
 // Shaders, declaração e render states passam pelo cache da engine; streams e índices são salvos
 // e restaurados pelo device.
 
+#include <d3d9.h>
+#include <d3dx9math.h>
 #include <vector>
 
+#include "Gamebryo/NiPoint3.hpp"
+
 class NiGeometry;
-struct ShadowFrame;
 
 namespace CasterDraw {
 
@@ -15,8 +18,15 @@ namespace CasterDraw {
 bool LoadShaders();
 bool HasShaders();
 
-// Desenha os casters no viewport atual (render target, depth e viewport já ligados pelo chamador).
-// Retorna o número de geometrias desenhadas.
-uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFrame);
+// Um lote = uma cascata: casters, viewproj da luz (relativa à câmera) e viewport no atlas.
+struct Batch {
+	const std::vector<NiGeometry*>* pCasters;
+	const D3DXMATRIX*               pViewProj;
+	D3DVIEWPORT9                    kViewport;
+};
+
+// Desenha os lotes em sequência (render target e depth já ligados pelo chamador; o viewport fica
+// no do último lote e o chamador o restaura). Retorna o número de desenhos feitos.
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos);
 
 } // namespace CasterDraw

@@ -1,11 +1,13 @@
 #pragma once
-// Travessia das células carregadas para a cascata Near. Porte de VS core/ShadowSunCascades.cpp:85-274.
-// Fase 2: só geometria estática opaca (sem terreno, LOD, árvores, atores nem alpha).
+// Travessia das células carregadas para as 4 cascatas, numa passada só: cada objeto carrega a máscara
+// das cascatas cuja caixa o contém e em que ele não é pequeno demais. Porte de VS core/ShadowSunCascades.cpp:85-274.
+// Até aqui: só geometria estática opaca (sem terreno, LOD, árvores, atores nem alpha).
+
+#include "ShadowFrame.hpp"
 
 #include <vector>
 
 class NiGeometry;
-struct ShadowFrame;
 
 namespace CasterWalk {
 
@@ -25,11 +27,15 @@ struct Stats {
 	uint32_t uiRefsCulled;   // fora da caixa
 	uint32_t uiNodes;
 	uint32_t uiSmall;        // abaixo do raio mínimo
-	uint32_t uiGeometry;     // aceitas
+	uint32_t uiGeometry;     // aceitas (uma vez, mesmo que entrem em várias cascatas)
+	uint32_t uiPerCascade[kCascadeCount];
 	uint32_t uiRejected[kReject_Count];
 };
 
-// Preenche arCasters (reaproveitado entre frames). afMinRadius em unidades do jogo.
-void Collect(const ShadowFrame& arFrame, float afMinRadius, std::vector<NiGeometry*>& arCasters, Stats& arStats);
+using CasterLists = std::vector<NiGeometry*>[kCascadeCount];
+
+// Preenche arCasters (reaproveitadas entre frames). O raio mínimo da cascata i é
+// afMinRadiusTexels × texel_i, ×10 nas duas de longe (VS ShadowsExterior.cpp:327).
+void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, CasterLists& arCasters, Stats& arStats);
 
 } // namespace CasterWalk
