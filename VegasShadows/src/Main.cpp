@@ -119,11 +119,27 @@ void DeferredInit() {
 	_MESSAGE("DeferredInit: pronto.");
 }
 
-// "Shader Loader" tipo 0: o usuário pediu a recarga dos shaders com o jogo aberto.
+// "Shader Loader" tipo 0: o usuário pediu a recarga dos shaders com o jogo aberto. Os outros tipos chegam
+// o tempo todo (quase todo frame): até a 0.0.22 um if sem chaves recarregava o atlas em cada um deles.
 void ShaderLoaderHandler(NVSEMessagingInterface::Message* apMsg) {
-	if (apMsg->type == 0 && !bDisabled)
-		ApplyEffect::ReloadShaders();
-		ShadowMaps::ReloadShaders();
+	if (apMsg->type == 0) {
+		if (!bDisabled) {
+			ApplyEffect::ReloadShaders();
+			ShadowMaps::ReloadShaders();
+		}
+		return;
+	}
+	// Diagnóstico: cada tipo diferente de 0, uma vez (até 8 tipos).
+	static uint32_t uiSeen[8] = {};
+	static uint32_t uiSeenCount = 0;
+	for (uint32_t i = 0; i < uiSeenCount; i++)
+		if (uiSeen[i] == apMsg->type)
+			return;
+	if (uiSeenCount < _countof(uiSeen)) {
+		uiSeen[uiSeenCount++] = apMsg->type;
+		_MESSAGE("Shader Loader: mensagem tipo %u (dado %u bytes) ignorada; só o tipo 0 recarrega.", apMsg->type,
+		         apMsg->dataLen);
+	}
 }
 
 void MessageHandler(NVSEMessagingInterface::Message* apMsg) {

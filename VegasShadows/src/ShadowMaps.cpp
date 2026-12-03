@@ -235,12 +235,15 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 
 } // namespace
 
+bool bShadersLoaded = false;  // Init chegou a carregar os shaders do atlas
+
 bool Init() {
 	uiCascadeRes = Settings::CascadeRes();
 	uiAtlasSize  = 2 * uiCascadeRes;
 	if (!CreateResources())
 		return false;
 	CasterDraw::LoadShaders();
+	bShadersLoaded = true;
 
 	if (*reinterpret_cast<uint8_t*>(kHookSite) != 0xE8) {
 		_MESSAGE("ERRO: 0x%08X não é um CALL (byte 0x%02X). Hook não instalado.", kHookSite,
@@ -268,7 +271,8 @@ void OnDeviceReset(bool abBeforeReset) {
 }
 
 void ReloadShaders() {
-	CasterDraw::LoadShaders();
+	if (bShadersLoaded)  // tipo 0 antes do DeferredInit ou depois de um Init que falhou: nada a recarregar
+		CasterDraw::LoadShaders();
 }
 
 IDirect3DTexture9* GetAtlasD3D() {

@@ -270,6 +270,7 @@ void LogDeclaration(const char* apTag, void* ahDecl) {
 }
 
 bool LoadShaders() {
+	_MESSAGE("Shaders do atlas (re)carregados.");  // uma vez na carga e uma por recarga manual (tipo 0)
 	spVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMap.vso");
 	spPixelShader  = BSShader::pCreatePixelShader("VegasShadows\\ISVSShadowMap.pso");
 	if (!HasShaders()) {
