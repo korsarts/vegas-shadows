@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Configura (se preciso) e compila. Alvos: vs (padrão: VegasShadows), dr (Depth Resolve), fxcw.
-#   tools/build.sh [vs|dr|fxcw] [Release|RelWithDebInfo|Debug]
+# Configura (se preciso) e compila. Alvos: vs (padrão: VegasShadows), dr (Depth Resolve), fxcw,
+# jipfix (JIP Name Suffix Fix).
+#   tools/build.sh [vs|dr|fxcw|jipfix] [Release|RelWithDebInfo|Debug]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TC="$ROOT/VegasShadows/cmake/clang-cl-xwin.cmake"
@@ -9,6 +10,7 @@ case "$what" in
   vs)   src="$ROOT/VegasShadows" ;;
   dr)   src="$ROOT/tools/build-dr" ;;
   fxcw) src="$ROOT/tools/fxcw" ;;
+  jipfix) src="$ROOT/JIPNameSuffixFix" ;;
   *) echo "alvo desconhecido: $what" >&2; exit 2 ;;
 esac
 bld="$ROOT/build/$what"

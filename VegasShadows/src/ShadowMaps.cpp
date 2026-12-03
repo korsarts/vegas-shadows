@@ -8,6 +8,7 @@
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
 #include "Sun.hpp"
+#include "Game/World.hpp"
 
 #include "Bethesda/BSRenderState.hpp"
 #include "Bethesda/BSShaderManager.hpp"
@@ -15,6 +16,7 @@
 #include "Gamebryo/NiCamera.hpp"
 #include "Gamebryo/NiDX9Renderer.hpp"
 
+#include <cmath>
 #include <vector>
 
 ShadowFrame g_kShadowFrame;
@@ -118,7 +120,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 			kBatches[i].kViewport = { (i % 2) * uiCascadeRes, (i / 2) * uiCascadeRes, uiCascadeRes, uiCascadeRes,
 			                          0.0f, 1.0f };
 		}
-		uiDrawn = CasterDraw::Draw(kBatches, kCascadeCount, arFrame.kCamPos);
+		uiDrawn = CasterDraw::Draw(kBatches, kCascadeCount, arFrame);
 	}
 
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, dwOldColorWrite, BSRSL_NONE);
@@ -149,6 +151,26 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	return uiDrawn;
 }
 
+// Área carregada (relativa à câmera das cascatas, meia-extensão − 15) e drop do LOD de terreno, como o
+// VS (core/RenderPass.cpp:714-723). Valor não finito ou extensão não positiva = sem drop.
+void ReadLodLand(ShadowFrame& arFrame) {
+	const float* pRange = World::LoadedRange();
+	const float  fDrop  = World::LodLandDrop();
+	float fRange[4] = { pRange[0] - arFrame.kCamPos.x, pRange[1] - arFrame.kCamPos.y, pRange[2] - 15.0f, pRange[3] - 15.0f };
+	bool bOk = std::isfinite(fDrop);
+	for (float f : fRange)
+		bOk = bOk && std::isfinite(f);
+	if (!bOk || fRange[2] <= 0.0f || fRange[3] <= 0.0f) {
+		fRange[2] = fRange[3] = 0.0f;
+		arFrame.fLodLandDrop = 0.0f;
+	}
+	else {
+		arFrame.fLodLandDrop = fDrop;
+	}
+	for (int i = 0; i < 4; i++)
+		arFrame.fLoadedRange[i] = fRange[i];
+}
+
 // Sol + cascata + travessia. Retorna false se não há sombra a desenhar neste frame.
 bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 	if (!SunLight::Update(arFrame))
@@ -166,8 +188,13 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 	                       arFrame))
 		return false;
 
-	CasterWalk::Collect(arFrame, Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
-	                    Settings::uActorShadows.UInt(), kCasters, arStats);
+	ReadLodLand(arFrame);
+
+	const CasterWalk::Options kOptions = { Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
+	                                       Settings::uActorShadows.UInt(), Settings::uTreeShadows.UInt(),
+	                                       Settings::uLodTerrain.UInt(),
+	                                       Settings::uLodObjects.UInt() };
+	CasterWalk::Collect(arFrame, kOptions, kCasters, arStats);
 	return true;
 }
 
@@ -208,12 +235,15 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 
 } // namespace
 
+bool bShadersLoaded = false;  // Init chegou a carregar os shaders do atlas
+
 bool Init() {
 	uiCascadeRes = Settings::CascadeRes();
 	uiAtlasSize  = 2 * uiCascadeRes;
 	if (!CreateResources())
 		return false;
 	CasterDraw::LoadShaders();
+	bShadersLoaded = true;
 
 	if (*reinterpret_cast<uint8_t*>(kHookSite) != 0xE8) {
 		_MESSAGE("ERRO: 0x%08X não é um CALL (byte 0x%02X). Hook não instalado.", kHookSite,
@@ -241,7 +271,8 @@ void OnDeviceReset(bool abBeforeReset) {
 }
 
 void ReloadShaders() {
-	CasterDraw::LoadShaders();
+	if (bShadersLoaded)  // tipo 0 antes do DeferredInit ou depois de um Init que falhou: nada a recarregar
+		CasterDraw::LoadShaders();
 }
 
 IDirect3DTexture9* GetAtlasD3D() {

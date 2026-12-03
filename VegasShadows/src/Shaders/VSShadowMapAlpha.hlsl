@@ -33,10 +33,15 @@ VertexOutput Main(VertexData vertex) {
 
 sampler2D Diffuse : register(s0);
 
+float4 SlopeBias : register(c0);  // como em VSShadowMap.hlsl: x = k (texels), y = teto da variação
+
 float4 Main(float2 depth : TEXCOORD0, float2 uv : TEXCOORD1) : COLOR0 {
+    // Derivadas antes do discard (fluxo uniforme).
+    float z = depth.x / depth.y;
+    float s = min(max(abs(ddx(z)), abs(ddy(z))), SlopeBias.y);
     if (tex2D(Diffuse, uv).a < 0.5f)
         discard;
-    return float4(depth.x / depth.y, 0.0f, 0.0f, 1.0f);
+    return float4(z + SlopeBias.x * s, 0.0f, 0.0f, 1.0f);
 }
 
 #endif

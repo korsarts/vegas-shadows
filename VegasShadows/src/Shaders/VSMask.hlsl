@@ -2,7 +2,7 @@
 // Reconstrói a posição a partir do INTZ, estima a normal por 3 amostras, escolhe a cascata pela
 // distância ao centro de cada esfera, desloca a posição pela normal (normal offset) e amostra o
 // quadrante da cascata com PCF 3x3 B-spline. Na faixa de transição mistura a cascata seguinte
-// (lerp de duas amostras, com o mesmo offset); no fim do alcance, fade pela distância à câmera.
+// (lerp de duas amostras, cada cascata com o seu normal offset); no fim do alcance, fade pela distância à câmera.
 // Referências: VS hlsl/NewVegas/Effects/SunShadows.fx.hlsl:152-274, Shaders/Includes/Shadow.hlsl:63-64, :415-600.
 
 #include "Common.hlsli"
@@ -13,7 +13,7 @@ sampler2D DepthBuffer : register(s0);
 sampler2D ShadowAtlas : register(s1);
 
 float4 DepthParams : register(c0);                // (near, far, far - near, near * far)
-float4 Mode : register(c1);                       // x = modo debug
+float4 Mode : register(c1);                       // x = modo debug, y = inclinação do normal offset (0 = 1 - N·L, 1 = sen θ), z = piso da inclinação
 float4 ScreenSize : register(c2);                 // (w, h, 1/w, 1/h)
 row_major float4x4 InvViewProj : register(c3);    // c3-c6: viewproj relativa à câmera, invertida
 row_major float4x4 ShadowViewProj[4] : register(c7); // c7-c22: luz por cascata, relativa à câmera do efeito
@@ -94,8 +94,11 @@ float SampleCascade(float3 pos, float3 normal, float offset, float i) {
     return ShadowPCF3x3(quad + uv01 * AtlasData.y, clip.z - AtlasData.z, quad);
 }
 
-float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
+// cascade, nDotL e blend saem para os modos debug 9 e 10.
+float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float nDotLOut, out float blendOut) {
     cascade = -1.0f;
+    nDotLOut = 1.0f;
+    blendOut = 0.0f;
     if (AtlasData.w < 0.5f)
         return 1.0f;
 
@@ -116,11 +119,25 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
         return 1.0f;
 
     float3 normal = ReconstructNormal(uv, pos, viewZ);
-    float slope = saturate(1.0f - dot(normal, SunData.xyz));
+    float nDotLRaw = dot(normal, SunData.xyz);
+    float nDotL = saturate(nDotLRaw);
+    nDotLOut = nDotL;
+    // Face de costas para o sol fica fora da máscara (D31). O jogo já deixa essa face só com o
+    // ambiente, e o apply é calibrado para levar a face acesa ao nível do ambiente: aqui o neutro é
+    // luz = 1. Antes, o atlas decidia, com resultado dependente da câmera (troca de cascata, offset
+    // máximo, saída do quadrante), e a parede clareava ou escurecia ao girar a câmera (19º teste).
+    // A rampa fica abaixo de zero para o ruído da normal no chão com sol baixo (N·L ≈ 0,05) não piscar.
+    float facing = smoothstep(-0.1f, -0.02f, nDotLRaw);
+    float slope = Mode.y > 0.5f ? sqrt(saturate(1.0f - nDotL * nDotL)) : 1.0f - nDotL;
+    // Piso: com o sol a pino, o plano voltado para ele tem inclinação ≈ 0 e ficava só com o bias
+    // constante. Ali a normal ≈ direção do sol, então o piso age como bias de profundidade sem deslocar
+    // a sombra de lado.
+    slope = max(slope, Mode.z);
 
     // Faixa de transição no fim da esfera (VS Shadow.hlsl:63-64).
     float band = max(0.1f * radius, min(CascadeParams.x, radius));
     float blend = smoothstep(radius - band, radius, dist);
+    blendOut = cascade > 2.5f ? 0.0f : blend;
 
     float4 pick = float4(cascade == 0.0f, cascade == 1.0f, cascade == 2.0f, cascade == 3.0f);
     float offset0 = dot(NormalOffset, pick);
@@ -128,17 +145,18 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
         // Última cascata: sem fade na borda da esfera (ela anda com a câmera). A esfera contém a
         // fatia inteira, então o fim do alcance fica por conta do fade pela distância em Main.
         float lit = SampleCascade(pos, normal, offset0 * slope, cascade);
-        return lit < 0.0f ? 1.0f : lit;
+        return lerp(1.0f, lit < 0.0f ? 1.0f : lit, facing);
     }
 
+    // Cada cascata com o próprio offset: com o offset da anterior, a seguinte trazia a acne dela
+    // para a faixa de transição (12º teste).
     float offset1 = dot(NormalOffset, pick.wxyz);  // cascata seguinte
-    float offset = lerp(offset0, offset1, blend) * slope;
-    float lit0 = SampleCascade(pos, normal, offset, cascade);
+    float lit0 = SampleCascade(pos, normal, offset0 * slope, cascade);
     lit0 = lit0 < 0.0f ? 1.0f : lit0;
     if (blend <= 0.0f)
-        return lit0;
-    float lit1 = SampleCascade(pos, normal, offset, cascade + 1.0f);
-    return lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend);
+        return lerp(1.0f, lit0, facing);
+    float lit1 = SampleCascade(pos, normal, offset1 * slope, cascade + 1.0f);
+    return lerp(1.0f, lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend), facing);
 }
 
 PixelOutput Main(PixelInput input) {
@@ -149,8 +167,10 @@ PixelOutput Main(PixelInput input) {
 
     float light = 1.0f;
     float cascade = -1.0f;
+    float nDotL = 1.0f;
+    float blend = 0.0f;
     if (depth > SkyDepth) {
-        light = SunLight(input.uv, depth, viewZ, cascade);
+        light = SunLight(input.uv, depth, viewZ, cascade, nDotL, blend);
         // Fim do alcance: a sombra some nos últimos 20 % pela distância à câmera, e não pela borda
         // da esfera (que anda com a câmera e dava pop-in nas encostas distantes).
         light = lerp(light, 1.0f, smoothstep(0.8f * CascadeParams.y, CascadeParams.y, viewZ));
@@ -163,6 +183,13 @@ PixelOutput Main(PixelInput input) {
     }
     else if (Mode.x == 7.0f) {
         light *= cascade < 0.0f ? 1.0f : 0.85f - 0.15f * cascade;  // tom por cascata: 0,85 / 0,7 / 0,55 / 0,4
+    }
+    else if (Mode.x == 9.0f) {
+        light = depth > SkyDepth ? nDotL : 1.0f;  // N·L da normal reconstruída, sem sombra
+    }
+    else if (Mode.x == 10.0f) {
+        // Tom por cascata sem a sombra; branco na faixa de transição.
+        light = cascade < 0.0f ? 1.0f : (blend > 0.0f ? 1.0f : 0.85f - 0.15f * cascade);
     }
 
     output.color = float4(light, saturate(viewZ / DepthParams.y), 0.0f, 1.0f);

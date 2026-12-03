@@ -18,6 +18,8 @@ enum DebugMode : uint32_t {
 	kDebug_Mask       = 6,  // máscara depois do blur
 	kDebug_Cascade    = 7,  // máscara com a área de cada cascata em tom mais escuro (Near clara -> Lod escura)
 	kDebug_EngineInput = 8, // diagnóstico: 2ª entrada do Apply ligada pela engine, crua
+	kDebug_NdotL      = 9,  // N·L da normal reconstruída (sem sombra)
+	kDebug_CascadeOnly = 10, // tom por cascata sem a sombra; 1,0 na faixa de transição
 	kDebug_Count
 };
 
@@ -37,10 +39,18 @@ extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa p
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
 extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
+extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando da última) em que o LOD de terreno faz sombra
+extern CustomGameSetting uLodObjects;      // iVSLodObjects: cascatas (contando da última) em que o LOD de objetos faz sombra
 extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
+extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
 extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide entre passos (segundos; 0 = salto)
+extern CustomGameSetting fDepthBias;       // fVSDepthBias: bias constante da comparação, em clip z do mapa (× 2R em unidades)
+extern CustomGameSetting fNormalOffset;    // fVSNormalOffset: normal offset em texels da cascata (× inclinação)
+extern CustomGameSetting uSlopeMode;       // iVSSlopeMode: inclinação do normal offset, 0 = 1 - N·L, 1 = sen θ (padrão, D26)
+extern CustomGameSetting fSlopeBias;       // fVSSlopeBias: slope-scaled bias no atlas, em texels × (variação de z por texel) (padrão 3, D28)
+extern CustomGameSetting fSlopeMin;        // fVSSlopeMin: piso (0..1) da inclinação do normal offset (padrão 1 = offset cheio, D29)
 
 void Load();
 

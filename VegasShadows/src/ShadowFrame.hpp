@@ -41,6 +41,11 @@ struct ShadowFrame {
 	ShadowCascade kCascades[kCascadeCount];
 	float         fFovFactor   = 1.0f;                  // raio × tan(FOV padrão / 2) / tan(FOV atual / 2)
 	uint32_t      uiCascadeRes = 0;
+
+	// LOD de terreno (lidos no hook, finitos): área carregada relativa a kCamPos, com a meia-extensão
+	// menos 15 (VS RenderPass.cpp:719-723), e o fLODLandDrop do jogo. Extensão 0 = sem drop.
+	float         fLoadedRange[4] = {};
+	float         fLodLandDrop    = 0.0f;
 };
 
 extern ShadowFrame g_kShadowFrame;

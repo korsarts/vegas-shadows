@@ -11,6 +11,7 @@
 #include <cstddef>
 
 class BSFogProperty;
+class NiTexture;
 
 namespace World {
 
@@ -231,6 +232,57 @@ struct NiSwitchNodeView : NiNode {
 	static constexpr uint32_t kRTTI = 0x11F5EB4;
 };
 ASSERT_OFFSET(NiSwitchNodeView, iIndex, 0xB0);
+
+// SpeedTree (VS GameNi.h:1109-1120, Game.h:1105-1114, LayoutCheck.h:89-91,629-634; uma fonte só:
+// as leituras passam por validação em runtime). Folha: geometria com m_eShaderType = PROP_SpeedTreeLeaf,
+// neta do BSTreeNode (BSTreeNode -> nó das folhas, 2º filho -> geometria).
+struct BSTreeModelView {
+	uint8_t     pad00[0x30];
+	NiTexture*  pLeavesTexture;  // NiSourceTexture
+};
+ASSERT_OFFSET(BSTreeModelView, pLeavesTexture, 0x30);
+
+struct BSTreeNodeView : NiNode {
+	uint8_t          padAC[0xE4 - 0xAC];
+	BSTreeModelView* pTreeModel;
+};
+ASSERT_OFFSET(BSTreeNodeView, pTreeModel, 0xE4);
+
+struct SpeedTreeLeafData {
+	uint32_t     unk00;
+	uint32_t     unk04;
+	const float* pLeafBase;  // float4[48]: cantos dos cartões
+};
+ASSERT_OFFSET(SpeedTreeLeafData, pLeafBase, 0x08);
+
+struct SpeedTreeLeafShaderPropertyView {
+	uint8_t            pad00[0x88];
+	SpeedTreeLeafData* pLeafData;
+};
+ASSERT_OFFSET(SpeedTreeLeafShaderPropertyView, pLeafData, 0x88);
+
+constexpr uint32_t kLeafBaseCount = 48;
+
+// Constantes do vento das árvores, atualizadas pelo jogo (VS Game.h:1045-1047). Só leitura.
+inline const float* SpeedTreeRockParams() { return reinterpret_cast<const float*>(0x01200658); }    // 1 float4
+inline const float* SpeedTreeRustleParams() { return reinterpret_cast<const float*>(0x01200668); }  // 1 float4
+inline const float* SpeedTreeWindMatrices() { return reinterpret_cast<const float*>(0x01200688); }  // 16 float4
+
+// LOD de terreno (VS Game.h:1136-1140, GameNi.h BSShaderManager; uma fonte só: a raiz é validada em
+// runtime com IsGameObject + IsNode). Só leitura.
+inline NiNode* LodLandRoot() { return *reinterpret_cast<NiNode**>(0x011D86A8); }  // BGSTerrainManager
+inline NiNode* LodObjectRoot() { return *reinterpret_cast<NiNode**>(0x011D8690); }  // BGSTerrainManager (VS Game.h:1139)
+inline float LodLandDrop() { return *reinterpret_cast<const float*>(0x011AD808); }  // BSShaderManager::fLODLandDrop
+// BSShaderManager::kLoadedRange (NiPoint4): centro xy da área carregada, no mundo, e meia-extensão zw.
+inline const float* LoadedRange() { return reinterpret_cast<const float*>(0x011F95F4); }
+
+// Vtables da engine ficam no .rdata do jogo: ponteiro fora disso = objeto podre.
+inline bool IsGameObject(const void* apObject) {
+	if (!apObject)
+		return false;
+	const uintptr_t uiVTable = *reinterpret_cast<const uintptr_t*>(apObject);
+	return uiVTable >= 0x00FDF000u && uiVTable < 0x01183000u;
+}
 
 // Névoa atual: ShadowSceneNode[BSShaderManager::GetFogIndex()]->spFog (+0x134). Acesso direto,
 // sem os headers do ShadowSceneNode (que puxam BSSimpleArray/qsort do CRT).
