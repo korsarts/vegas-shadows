@@ -8,6 +8,7 @@
 #include "Gamebryo/NiDX9Renderer.hpp"
 
 #include <cmath>
+#include <cstring>
 
 namespace FrameStats {
 
@@ -35,6 +36,8 @@ struct Counters {
 	uint64_t ullRejected[CasterWalk::kReject_Count];
 	uint64_t ullPerCascade[kCascadeCount];
 	uint64_t ullAlphaTested, ullLand, ullSkinned, ullActors, ullBranches, ullLeaves;
+	uint64_t ullLandPath[12];  // LandStats sem o vetor de descartes, na ordem da struct
+	uint64_t ullLandRejected[CasterWalk::kReject_Count];
 	uint32_t uiMaxDrawn;
 	double   dWalkMs, dDrawMs;
 	float    fMaxWalkMs, fMaxDrawMs;
@@ -83,6 +86,13 @@ void FlushIfDue(uint32_t auiFrame) {
 		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
 		         c.ullAlphaTested / n, c.ullLand / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
+		const uint64_t* l = c.ullLandPath;
+		const uint64_t* r = c.ullLandRejected;
+		_MESSAGE("[terreno] médias: células %.1f (sem raiz %.1f, poucos filhos %.1f, sem nó do terreno %.1f, culled %.1f,"
+		         " fora das caixas %.1f, percorridas %.1f) | nós %.1f, geometrias %.1f | podados: culled %.1f, caixas %.1f,"
+		         " fade %.1f | descartes: sem buffer %.1f, skinned %.1f, alpha %.1f, shader %.1f, flags %.1f, explodidos %.1f",
+		         l[0] / n, l[1] / n, l[2] / n, l[3] / n, l[4] / n, l[5] / n, l[6] / n, l[7] / n, l[8] / n, l[9] / n,
+		         l[10] / n, l[11] / n, r[0] / n, r[1] / n, r[2] / n, r[3] / n, r[4] / n, r[5] / n);
 		_MESSAGE("[sol] %s real (%.3f, %.3f, %.3f) -> usada (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
 		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
 		         f.bMoon ? "lua" : "sol", f.kRawSunDir.x, f.kRawSunDir.y, f.kRawSunDir.z,
@@ -159,6 +169,13 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.ullRejected[i] += arStats.uiRejected[i];
 	for (uint32_t i = 0; i < kCascadeCount; i++)
 		c.ullPerCascade[i] += arStats.uiPerCascade[i];
+	static_assert(sizeof(CasterWalk::LandStats) == sizeof(uint32_t) * (12 + CasterWalk::kReject_Count));
+	uint32_t pLand[12];
+	memcpy(pLand, &arStats.kLand, sizeof(pLand));
+	for (uint32_t i = 0; i < 12; i++)
+		c.ullLandPath[i] += pLand[i];
+	for (uint32_t i = 0; i < CasterWalk::kReject_Count; i++)
+		c.ullLandRejected[i] += arStats.kLand.uiRejected[i];
 	c.ullAlphaTested += arStats.uiAlphaTested;
 	c.ullLand        += arStats.uiLand;
 	c.ullSkinned     += arStats.uiSkinned;

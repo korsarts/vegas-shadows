@@ -24,6 +24,23 @@ enum Reject : uint32_t {
 	kReject_Count
 };
 
+// Caminho do terreno das células (diagnóstico da 0.0.14): onde ele se perde, por frame.
+struct LandStats {
+	uint32_t uiCells;          // células em que WalkLand rodou com cascatas de terreno ligadas
+	uint32_t uiNoRoot;         // célula sem nó raiz
+	uint32_t uiFewChildren;    // raiz com filhos <= kNode_Land
+	uint32_t uiNoLandNode;     // filho kNode_Land nulo ou que não é NiNode
+	uint32_t uiCulled;         // nó do terreno com APP_CULLED
+	uint32_t uiOutside;        // nó do terreno fora de todas as caixas
+	uint32_t uiWalked;         // nó do terreno percorrido
+	uint32_t uiNodes;          // nós dentro do terreno
+	uint32_t uiGeometry;       // geometrias vistas dentro do terreno (aceitas ou não)
+	uint32_t uiPrunedCulled;   // filhos podados por APP_CULLED
+	uint32_t uiPrunedOutside;  // filhos podados pelas caixas
+	uint32_t uiPrunedFade;     // filhos podados pelo fade < 0.25
+	uint32_t uiRejected[kReject_Count];
+};
+
 struct Stats {
 	uint32_t uiCells;
 	uint32_t uiRefs;
@@ -39,6 +56,7 @@ struct Stats {
 	uint32_t uiLeaves;       // das aceitas, folhas SpeedTree
 	uint32_t uiPerCascade[kCascadeCount];
 	uint32_t uiRejected[kReject_Count];
+	LandStats kLand;
 };
 
 enum CasterKind : uint8_t {

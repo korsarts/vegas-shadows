@@ -1,6 +1,7 @@
 #include "CasterWalk.hpp"
 
 #include "CasterDraw.hpp"
+#include "FrameStats.hpp"
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
@@ -311,6 +312,120 @@ uint32_t CollectActorNodes(NiNode** appOut, uint32_t auiMax, World::TESObjectREF
 
 constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
 
+// --- Diagnóstico do terreno (0.0.14) ---------------------------------------------------------------
+// Enquanto nenhum terreno foi aceito, despeja a estrutura do nó raiz de uma célula nova a cada
+// kLandDumpEvery frames, até kLandDumpMax células. A leitura toda fica num Impl noinline chamado de
+// dentro do __try (a estrutura é justamente o que está em dúvida).
+constexpr uint32_t kLandDumpMax   = 12;
+constexpr uint32_t kLandDumpEvery = 120;
+constexpr uint32_t kLandDumpLines = 40;  // linhas da subárvore do terreno por célula
+
+bool g_bLandAccepted = false;  // algum terreno já foi aceito: para os dumps
+
+const char* RejectName(int32_t aiReject) {
+	static const char* const kNames[kReject_Count] = { "sem buffer", "skinned", "alpha", "shader", "flags", "explodido", "árvore sem dados" };
+	return aiReject < 0 ? "aceita" : aiReject < int32_t(kReject_Count) ? kNames[aiReject] : "?";
+}
+
+void DumpLandObject(NiAVObject* apObject, const LightBoxes& arBoxes, uint32_t auiDepth, uint32_t& aruiLines) {
+	if (!apObject || aruiLines >= kLandDumpLines)
+		return;
+	aruiLines++;
+	bool bSmall;
+	const uint32_t uiMask = arBoxes.Test(apObject->m_pWorldBound, kAllCascades, false, bSmall);
+	const bool bCulled = (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) != 0;
+	const float fRadius = apObject->m_pWorldBound ? apObject->m_pWorldBound->m_fRadius : -1.0f;
+	NiNode* pNode = apObject->IsNode();
+
+	if (NiGeometry* pGeo = apObject->IsGeometry()) {
+		auto* pShade = pGeo->GetShadeProperty<BSShaderProperty>();
+		NiGeometryData* pData = pGeo->GetModelData();
+		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
+		IDirect3DBaseTexture9* pAlpha = nullptr;
+		bool bBranch = false;
+		const int32_t iAsLand   = TestGeometry(pGeo, true, false, pAlpha, bBranch);
+		const int32_t iAsStatic = TestGeometry(pGeo, false, false, pAlpha, bBranch);
+		_MESSAGE("[terreno] %*s%s %p culled %s raio %.0f máscara %X | shade %p (%s) tipo %u índice %u flags %08X %08X landscape %s"
+		         " | dados %p buffer %p verts %u streams %u skin %p | como terreno: %s, como estático: %s",
+		         int(auiDepth * 2), "", apObject->GetRTTIName(), apObject, bCulled ? "sim" : "não", fRadius, uiMask, pShade,
+		         pShade ? pShade->GetRTTIName() : "-", pShade ? uint32_t(pShade->m_eShaderType) : 0u,
+		         pShade ? pShade->uiShaderIndex : 0u, pShade ? pShade->ulFlags[0].GetField() : 0u,
+		         pShade ? pShade->ulFlags[1].GetField() : 0u, pShade && HasFlag(pShade, BSSP_LANDSCAPE) ? "sim" : "não",
+		         pData, pBuff, pBuff ? pBuff->m_uiVertCount : 0u, pBuff ? pBuff->m_uiStreamCount : 0u,
+		         pGeo->GetSkinInstance(), RejectName(iAsLand), RejectName(iAsStatic));
+		return;
+	}
+	_MESSAGE("[terreno] %*s%s %p culled %s raio %.0f máscara %X filhos %u", int(auiDepth * 2), "",
+	         apObject->GetRTTIName(), apObject, bCulled ? "sim" : "não", fRadius, uiMask,
+	         pNode ? uint32_t(pNode->m_kChildren.m_usSize) : 0u);
+	if (!pNode || auiDepth >= 4)
+		return;
+	for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize && aruiLines < kLandDumpLines; i++)
+		DumpLandObject(pNode->m_kChildren.m_pBase[i], arBoxes, auiDepth + 1, aruiLines);
+}
+
+__declspec(noinline) void DumpLandCellImpl(TESObjectCELL* apCell, const LightBoxes& arBoxes, uint32_t auiLandMask) {
+	const uint32_t uiFormID = *reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(apCell) + 0x0C);
+	NiNode* pRoot = apCell->GetNode();
+	_MESSAGE("[terreno] célula %p form %08X: renderData %p, raiz %p (%s), filhos size %u esize %u max %u, máscara do terreno %X",
+	         apCell, uiFormID, apCell->pRenderData, pRoot, pRoot ? pRoot->GetRTTIName() : "-",
+	         pRoot ? uint32_t(pRoot->m_kChildren.m_usSize) : 0u, pRoot ? uint32_t(pRoot->m_kChildren.m_usESize) : 0u,
+	         pRoot ? uint32_t(pRoot->m_kChildren.m_usMaxSize) : 0u, auiLandMask);
+	if (!pRoot)
+		return;
+	const uint32_t uiChildren = pRoot->m_kChildren.m_usSize < 16 ? pRoot->m_kChildren.m_usSize : 16;
+	for (uint32_t i = 0; i < uiChildren; i++) {
+		NiAVObject* pChild = pRoot->m_kChildren.m_pBase[i];
+		if (!pChild) {
+			_MESSAGE("[terreno]   filho %u: nulo", i);
+			continue;
+		}
+		bool bSmall;
+		const uint32_t uiMask = arBoxes.Test(pChild->m_pWorldBound, kAllCascades, false, bSmall);
+		NiNode* pNode = pChild->IsNode();
+		const NiBound* pBound = pChild->m_pWorldBound;
+		_MESSAGE("[terreno]   filho %u: %s %p culled %s filhos %u centro (%.0f, %.0f, %.0f) raio %.0f máscara %X", i,
+		         pChild->GetRTTIName(), pChild, (pChild->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não",
+		         pNode ? uint32_t(pNode->m_kChildren.m_usSize) : 0u, pBound ? pBound->m_kCenter.x : 0.0f,
+		         pBound ? pBound->m_kCenter.y : 0.0f, pBound ? pBound->m_kCenter.z : 0.0f, pBound ? pBound->m_fRadius : -1.0f,
+		         uiMask);
+	}
+	if (pRoot->m_kChildren.m_usSize > TESObjectCELL::kNode_Land) {
+		_MESSAGE("[terreno]   subárvore do filho %u:", TESObjectCELL::kNode_Land);
+		uint32_t uiLines = 0;
+		DumpLandObject(pRoot->m_kChildren.m_pBase[TESObjectCELL::kNode_Land], arBoxes, 2, uiLines);
+		if (uiLines >= kLandDumpLines)
+			_MESSAGE("[terreno]   (subárvore cortada em %u linhas)", kLandDumpLines);
+	}
+}
+
+void DumpLandCell(TESObjectCELL* apCell, const LightBoxes& arBoxes, uint32_t auiLandMask) {
+	__try {
+		DumpLandCellImpl(apCell, arBoxes, auiLandMask);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		_MESSAGE("[terreno] ERRO: leitura da célula %p falhou no meio do dump.", apCell);
+	}
+}
+
+// Uma célula nova a cada kLandDumpEvery frames, enquanto nenhum terreno foi aceito.
+void MaybeDumpLand(TESObjectCELL* apCell, const LightBoxes& arBoxes, uint32_t auiLandMask) {
+	static TESObjectCELL* apDumped[kLandDumpMax];
+	static uint32_t       uiDumped    = 0;
+	static uint32_t       uiLastFrame = 0;
+	if (g_bLandAccepted || uiDumped >= kLandDumpMax)
+		return;
+	const uint32_t uiFrame = FrameStats::CurrentFrameID();
+	if (uiDumped && uiFrame - uiLastFrame < kLandDumpEvery)
+		return;
+	for (uint32_t i = 0; i < uiDumped; i++)
+		if (apDumped[i] == apCell)
+			return;
+	apDumped[uiDumped++] = apCell;
+	uiLastFrame = uiFrame;
+	DumpLandCell(apCell, arBoxes, auiLandMask);
+}
+
 class Walker {
 public:
 	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, Stats& arStats)
@@ -388,17 +503,37 @@ private:
 
 	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120).
 	void WalkLand(TESObjectCELL* apCell) {
-		NiNode* pRoot = apCell->GetNode();
-		if (!uiLandMask || !pRoot || pRoot->m_kChildren.m_usSize <= TESObjectCELL::kNode_Land)
+		if (!uiLandMask)
 			return;
+		LandStats& rLand = rStats.kLand;
+		rLand.uiCells++;
+		MaybeDumpLand(apCell, kBoxes, uiLandMask);
+		NiNode* pRoot = apCell->GetNode();
+		if (!pRoot) {
+			rLand.uiNoRoot++;
+			return;
+		}
+		if (pRoot->m_kChildren.m_usSize <= TESObjectCELL::kNode_Land) {
+			rLand.uiFewChildren++;
+			return;
+		}
 		NiAVObject* pLand = pRoot->m_kChildren.m_pBase[TESObjectCELL::kNode_Land];
 		NiNode* pLandNode = pLand ? pLand->IsNode() : nullptr;
-		if (!pLandNode || (pLandNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
+		if (!pLandNode) {
+			rLand.uiNoLandNode++;
 			return;
+		}
+		if (pLandNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) {
+			rLand.uiCulled++;
+			return;
+		}
 		bool bSmall;
 		const uint32_t uiMask = kBoxes.Test(pLandNode->m_pWorldBound, uiLandMask, false, bSmall);
-		if (!uiMask)
+		if (!uiMask) {
+			rLand.uiOutside++;
 			return;
+		}
+		rLand.uiWalked++;
 		bLand = true;
 		WalkTree(pLandNode, uiMask);
 		bLand = false;
@@ -435,14 +570,18 @@ private:
 
 	// Máscara do filho dentro da do pai; 0 = desligado, pequeno demais ou fora de todas as caixas.
 	uint32_t ChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
-		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)
+		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) {
+			rStats.kLand.uiPrunedCulled += bLand;
 			return 0;
+		}
 		if (bActor)
 			return auiParentMask;
 		bool bSmall;
 		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, !bLand, bSmall);
 		if (bSmall)
 			rStats.uiSmall++;
+		if (!uiMask)
+			rStats.kLand.uiPrunedOutside += bLand;
 		return uiMask;
 	}
 
@@ -471,12 +610,17 @@ private:
 				else {
 					iReject = TestGeometry(pGeo, bLand, (uiTreeBits & kTrees_Branches) != 0, pAlphaTexture, bBranch);
 				}
+				rStats.kLand.uiGeometry += bLand;
 				if (iReject >= 0) {
 					rStats.uiRejected[iReject]++;
+					if (bLand)
+						rStats.kLand.uiRejected[iReject]++;
 				}
 				else {
-					if (bLand)
+					if (bLand) {
 						LogLandOnce(pGeo);
+						g_bLandAccepted = true;
+					}
 					if (bBranch)
 						LogBranchOnce(pGeo);
 					rStats.uiGeometry++;
@@ -499,6 +643,7 @@ private:
 			if (!pNode)
 				continue;
 			rStats.uiNodes++;
+			rStats.kLand.uiNodes += bLand;
 
 			if (pNode->IsKindOf(reinterpret_cast<const NiRTTI*>(World::NiSwitchNodeView::kRTTI))) {
 				int32_t iIndex = static_cast<World::NiSwitchNodeView*>(pNode)->iIndex;
@@ -515,8 +660,10 @@ private:
 				NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
 				if (!pChild)
 					continue;
-				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.25f)  // VS CasterFadeMin
+				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.25f) {  // VS CasterFadeMin
+					rStats.kLand.uiPrunedFade += bLand;
 					continue;
+				}
 				if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
 					kStack.push_back({ pChild, uiMask });
 			}
