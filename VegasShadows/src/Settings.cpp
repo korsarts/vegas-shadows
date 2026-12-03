@@ -6,12 +6,20 @@ CustomGameSetting bEnabled;
 CustomGameSetting uDebugMode;
 CustomGameSetting uDump;
 CustomGameSetting bFrameStats;
-CustomGameSetting fNearDistance;
+CustomGameSetting uDebugSkip;
+CustomGameSetting fDistance;
+CustomGameSetting fCascadeLambda;
+CustomGameSetting fHandoverBlend;
 CustomGameSetting fDarkness;
 CustomGameSetting fMinRadiusTexels;
 CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
 CustomGameSetting uCascadeRes;
+CustomGameSetting uTerrainCascades;
+CustomGameSetting uActorShadows;
+CustomGameSetting bQuantizeSun;
+CustomGameSetting fSunStep;
+CustomGameSetting fSunGlide;
 
 namespace {
 constexpr const char* kIniPath = ".\\Data\\NVSE\\Plugins\\VegasShadows.ini";
@@ -30,7 +38,7 @@ float ReadFloat(const char* apSection, const char* apKey, float afDefault) {
 }
 } // namespace
 
-// Fase 1/2: opções de teste e da sombra. O INI completo (simpleini) e o MCM entram na Fase 5.
+// Opções de teste e da sombra. O INI completo (simpleini) e o MCM entram na Fase 5.
 void Load() {
 	const bool bIni = GetFileAttributesA(kIniPath) != INVALID_FILE_ATTRIBUTES;
 	_MESSAGE("Configuração: %s", bIni ? kIniPath : "INI não encontrado, usando os padrões");
@@ -38,20 +46,32 @@ void Load() {
 	bEnabled.Initialize("iVSEnabled", static_cast<uint32_t>(ReadUInt("General", "bEnabled", 1) != 0));
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
 	uDump.Initialize("iVSDump", 0u);
+	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 
-	fNearDistance.Initialize("fVSNearDistance", ReadFloat("Shadows", "fNearDistance", 3000.0f));
+	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 10000.0f));
+	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.5f));
+	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	fMinRadiusTexels.Initialize("fVSMinRadiusTexels", ReadFloat("Shadows", "fMinRadiusTexels", 2.0f));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
+	uTerrainCascades.Initialize("iVSTerrainCascades", ReadUInt("Shadows", "uTerrainCascades", 4));
+	uActorShadows.Initialize("iVSActorShadows", ReadUInt("Shadows", "uActorShadows", 3));
+	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 1) != 0));
+	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
+	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
 
-	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u",
-	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool());
-	_MESSAGE("  fVSNearDistance=%.0f fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
-	         fNearDistance.Float(), fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
+	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
+	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
+	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSHandoverBlend=%.0f", fDistance.Float(), fCascadeLambda.Float(),
+	         fHandoverBlend.Float());
+	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
+	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
+	_MESSAGE("  iVSTerrainCascades=%u iVSActorShadows=%u", uTerrainCascades.UInt(), uActorShadows.UInt());
+	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f", bQuantizeSun.Bool(), fSunStep.Float(), fSunGlide.Float());
 }
 
 } // namespace Settings

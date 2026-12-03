@@ -21,7 +21,8 @@ void OnHook(bool abDrewAtlas, bool abBlockedByLock, bool abMainCamera);
 void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const NiPoint3& arViewCamPos,
                     NiCamera* apCamera, bool abRenderPerspective);
 void OnEffectIsActive(bool abActive);
-// Fase 2: resultado do hook (sol, cascata, travessia e casters desenhados).
-void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn);
+// Resultado do hook: sol, cascatas, travessia, desenhos e tempo de CPU (travessia e atlas, em ms).
+void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
+              float afDrawMs);
 
 } // namespace FrameStats

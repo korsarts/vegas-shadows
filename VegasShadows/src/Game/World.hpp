@@ -25,11 +25,12 @@ struct TList {
 };
 
 struct TESForm {
-	enum : uint32_t { kFlag_NotCastShadows = 0x200 };
+	enum : uint32_t { kFlag_NotCastShadows = 0x200, kFlag_Disabled = 0x800 };
 	enum : uint8_t {
 		kType_NPC             = 0x2A,
 		kType_Creature        = 0x2B,
 		kType_LeveledCreature = 0x2C,
+		kType_Land            = 0x42,
 	};
 
 	void*    pVTable;
@@ -106,10 +107,25 @@ struct SkyObject {
 };
 ASSERT_OFFSET(SkyObject, pRootNode, 0x04);
 
+// Lua (VS Game.h:647-652, LayoutCheck.h:195-199). Disco = MoonMesh, ou ShadowMesh na falta dele.
+struct Moon : SkyObject {
+	NiNode*     pMoonNode;    // APP_CULLED = lua escondida
+	NiNode*     pShadowNode;
+	NiAVObject* pMoonMesh;
+	NiAVObject* pShadowMesh;
+};
+ASSERT_OFFSET(Moon, pMoonNode, 0x08);
+ASSERT_OFFSET(Moon, pMoonMesh, 0x10);
+ASSERT_OFFSET(Moon, pShadowMesh, 0x14);
+
 struct Sky {
-	uint8_t    pad00[0x28];
+	void*      pVTable;
+	NiNode*    pSkyRoot;      // centro do domo do céu
+	uint8_t    pad08[0x28 - 0x08];
 	SkyObject* pSun;
-	uint8_t    pad2C[0x3C - 0x2C];
+	void*      pClouds;
+	Moon*      pMasserMoon;
+	uint8_t    pad34[0x3C - 0x34];
 	NiColor    kSkyUpper;
 	uint8_t    pad48[0x60 - 0x48];
 	NiColor    kSunAmbient;
@@ -123,7 +139,9 @@ struct Sky {
 	float GetSunsetBegin() { return ThisCall<float>(0x595FC0, this); }
 	float GetSunsetEnd() { return ThisCall<float>(0x596030, this); }
 };
+ASSERT_OFFSET(Sky, pSkyRoot, 0x04);
 ASSERT_OFFSET(Sky, pSun, 0x28);
+ASSERT_OFFSET(Sky, pMasserMoon, 0x30);
 ASSERT_OFFSET(Sky, kSkyUpper, 0x3C);
 ASSERT_OFFSET(Sky, kSunAmbient, 0x60);
 ASSERT_OFFSET(Sky, kSunDirectional, 0x6C);
@@ -147,6 +165,40 @@ ASSERT_OFFSET(TES, pSky, 0x68);
 struct PlayerCharacter : TESObjectREFR {
 	static PlayerCharacter* Get() { return *reinterpret_cast<PlayerCharacter**>(0x11DEA3C); }
 };
+
+// Listas de processamento dos atores (objeto estático em 0x11E0E80; VS ShadowCharacterAndRefl.cpp:38-58).
+// Nível n: ppActors[uiBegin[n] .. uiEnd[n]); 0 = high, 1 = middle-high, 2 = middle-low, 3 = low.
+// Atores persistentes não estão nas listas das células: os casters de atores vêm daqui.
+struct ProcessLists {
+	uint8_t         pad00[0x08];
+	TESObjectREFR** ppActors;
+	uint8_t         pad0C[0x14 - 0x0C];
+	uint32_t        uiBegin[4];
+	uint32_t        uiEnd[4];
+
+	static ProcessLists* Get() { return reinterpret_cast<ProcessLists*>(0x11E0E80); }
+};
+ASSERT_OFFSET(ProcessLists, ppActors, 0x08);
+ASSERT_OFFSET(ProcessLists, uiBegin, 0x14);
+ASSERT_OFFSET(ProcessLists, uiEnd, 0x24);
+
+// BSDismemberSkinInstance: NiSkinInstance (0x34) + partições de desmembramento (VS GameNi.h:618-633).
+struct DismemberPartition {
+	uint8_t  ucEnabled;
+	uint8_t  ucStartCap;
+	uint16_t usBodyPart;
+};
+struct BSDismemberSkinInstanceView {
+	uint8_t             pad00[0x34];
+	int32_t             iPartitions;
+	DismemberPartition* pPartitions;
+	uint8_t             ucIsRenderable;  // OR de todos os ucEnabled
+
+	static constexpr uint32_t kRTTI = 0x11F49D8;
+};
+ASSERT_OFFSET(BSDismemberSkinInstanceView, iPartitions, 0x34);
+ASSERT_OFFSET(BSDismemberSkinInstanceView, pPartitions, 0x38);
+ASSERT_OFFSET(BSDismemberSkinInstanceView, ucIsRenderable, 0x3C);
 
 struct TESGlobal {
 	uint8_t pad00[0x24];

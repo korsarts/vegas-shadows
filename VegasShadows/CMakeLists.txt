@@ -88,7 +88,7 @@ endif()
 # Shaders: HLSL -> fxc (Wine, tools/fxc.sh) -> build/vs/shaders/IS<nome>.vso|.pso.
 # O deploy copia para Shaders/Loose/VegasShadows/, de onde o Shader Loader carrega.
 set(VS_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-set(VS_SHADERS VSMask VSBlur VSApply VSShadowMap)
+set(VS_SHADERS VSMask VSBlur VSApply VSShadowMap VSShadowMapAlpha VSShadowMapSkinned)
 set(VS_SHADER_OUTPUTS "")
 file(GLOB VS_SHADER_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src/Shaders/*.hlsli")
 foreach(name IN LISTS VS_SHADERS)

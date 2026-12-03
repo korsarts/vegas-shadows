@@ -1,15 +1,16 @@
 #pragma once
-// Cascata Near: fatia do frustum da câmera do mundo -> esfera envolvente -> matrizes da luz com
-// texel snap. Porte de VS effects/ShadowsExteriors/ShadowsExterior.cpp:1881-1941 e :1973-2120.
-// Fase 2: só a cascata 0; sem quantização/glide do sol nem ajuste de FOV na mira.
+// 4 cascatas: splits log/uniforme, por fatia a esfera envolvente e as matrizes da luz com texel snap.
+// Porte de VS effects/ShadowsExteriors/ShadowsExterior.cpp:1881-1942 (splits) e :1973-2120 (matrizes).
 
 class NiCamera;
 struct ShadowFrame;
 
 namespace Cascades {
 
-// Usa arFrame.kSunDir; preenche kCamPos, kLightView, kViewProj, fCenter, fRadius, fTexelWorld.
-// afDistance: profundidade da fatia a partir do near (unidades do jogo).
-bool ComputeNear(NiCamera* apCamera, float afDistance, uint32_t auiResolution, ShadowFrame& arFrame);
+// Usa arFrame.kSunDir; preenche kCamPos, kCascades, fFovFactor e uiCascadeRes.
+// afFovDeg: FOV atual da câmera do mundo (SceneGraph); o raio cresce na mira para não trocar de
+// resolução ao fazer zoom. afDistance: alcance a partir do near; afLambda: 0 = uniforme, 1 = log.
+bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, uint32_t auiResolution,
+             ShadowFrame& arFrame);
 
 } // namespace Cascades

@@ -13,10 +13,11 @@ enum DebugMode : uint32_t {
 	kDebug_Depth      = 1,  // depth linear (céu preto)
 	kDebug_WorldGrid  = 2,  // posição reconstruída: grade de 1 m fixa no mundo
 	kDebug_BlendTest  = 3,  // xadrez multiplicado sobre a cena (testa o blend e o ponto de inserção)
-	kDebug_Atlas      = 4,  // atlas: quadrante Near à esquerda da tela
+	kDebug_Atlas      = 4,  // atlas inteiro (4 cascatas, 2×2) num quadrado à esquerda da tela
 	kDebug_RawMask    = 5,  // máscara antes do blur
 	kDebug_Mask       = 6,  // máscara depois do blur
-	kDebug_Cascade    = 7,  // máscara com a área coberta pela cascata escurecida
+	kDebug_Cascade    = 7,  // máscara com a área de cada cascata em tom mais escuro (Near clara -> Lod escura)
+	kDebug_EngineInput = 8, // diagnóstico: 2ª entrada do Apply ligada pela engine, crua
 	kDebug_Count
 };
 
@@ -24,20 +25,33 @@ extern CustomGameSetting bEnabled;    // iVSEnabled
 extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting bFrameStats; // iVSFrameStats
+extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo
 
-// Sombra (Fase 2). Ajustáveis ao vivo, exceto a resolução, lida só na carga.
-extern CustomGameSetting fNearDistance;    // fVSNearDistance: alcance da cascata Near (unidades do jogo)
+// Sombra. Ajustáveis ao vivo, exceto a resolução, lida só na carga.
+extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
+extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos
+extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
+extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
+extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
+extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles
+extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
+extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide entre passos (segundos; 0 = salto)
 
 void Load();
 
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 inline uint32_t CascadeRes() { uint32_t u = uCascadeRes.UInt(); return u < 512 ? 512 : (u > 4096 ? 4096 : u); }
 // Dump: o hook salva o atlas e passa para 2; o efeito salva a máscara e o blur e volta para 0.
+enum DebugSkip : uint32_t {
+	kSkip_Casters = 1,  // o hook limpa o atlas mas não desenha os casters
+	kSkip_Effect  = 2,  // o efeito fica inativo (o hook continua desenhando o atlas)
+};
+inline bool Skip(uint32_t auiBit) { return (uDebugSkip.UInt() & auiBit) != 0; }
 inline uint32_t DumpStage() { return uDump.UInt(); }
 inline void     SetDumpStage(uint32_t auiStage) { uDump.uValue.u = auiStage; }
 

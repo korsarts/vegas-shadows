@@ -56,7 +56,7 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts  = 14;
+constexpr uint32_t kMaskConsts  = 31;
 constexpr uint32_t kBlurConsts  = 2;
 constexpr uint32_t kApplyConsts = 10;
 
@@ -68,7 +68,9 @@ uint32_t uiHeight = 0;
 // Máscara e blur: texturas próprias em D3DPOOL_DEFAULT (liberadas/recriadas no reset).
 IDirect3DTexture9* pMaskTex  = nullptr;
 IDirect3DSurface9* pMaskSurf = nullptr;
-IDirect3DTexture9* pBlurTex  = nullptr;  // referência própria (o wrapper tem outra)
+IDirect3DTexture9* pBlurHTex  = nullptr;  // pass H do blur
+IDirect3DSurface9* pBlurHSurf = nullptr;
+IDirect3DTexture9* pBlurTex  = nullptr;  // pass V (final); referência própria (o wrapper tem outra)
 IDirect3DSurface9* pBlurSurf = nullptr;
 NiTexturePtr       spBlurTexture = nullptr;
 
@@ -93,6 +95,8 @@ IDirect3DTexture9* GetD3DTexture2D(NiTexture* apTexture) {
 void ReleaseMaskTextures() {
 	if (pMaskSurf) { pMaskSurf->Release(); pMaskSurf = nullptr; }
 	if (pMaskTex)  { pMaskTex->Release();  pMaskTex  = nullptr; }
+	if (pBlurHSurf) { pBlurHSurf->Release(); pBlurHSurf = nullptr; }
+	if (pBlurHTex)  { pBlurHTex->Release();  pBlurHTex  = nullptr; }
 	if (pBlurSurf) { pBlurSurf->Release(); pBlurSurf = nullptr; }
 	if (pBlurTex)  { pBlurTex->Release();  pBlurTex  = nullptr; }
 	spBlurTexture = nullptr;
@@ -111,20 +115,21 @@ bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf) {
 
 void CreateMaskTextures() {
 	ReleaseMaskTextures();
-	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
+	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurHTex, pBlurHSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
 		ReleaseMaskTextures();
 		return;
 	}
 	pBlurTex->AddRef();  // a referência criada vai para o wrapper
 	spBlurTexture = BSD3DTexture::CreateObject(pBlurTex);
-	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, %p; NiTexture do blur %p)", uiWidth, uiHeight, pMaskTex,
-	         pBlurTex, spBlurTexture.m_pObject);
+	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, H %p, V %p; NiTexture do blur %p)", uiWidth, uiHeight,
+	         pMaskTex, pBlurHTex, pBlurTex, spBlurTexture.m_pObject);
 }
 
 // Constantes dos três passes, calculadas uma vez por frame.
 struct PassConstants {
 	float fMask[kMaskConsts * 4];
-	float fBlur[kBlurConsts * 4];
+	float fBlurH[kBlurConsts * 4];
+	float fBlurV[kBlurConsts * 4];
 	float fApply[kApplyConsts * 4];
 };
 
@@ -203,7 +208,7 @@ public:
 	}
 
 	void RenderManualPasses() {
-		if (!pMaskSurf || !pBlurSurf)
+		if (!pMaskSurf || !pBlurHSurf || !pBlurSurf)
 			return;
 		IDirect3DTexture9* pDepth = GetD3DTexture2D(ImageSpaceManager::GetDepthTexture());
 		IDirect3DTexture9* pAtlas = ShadowMaps::GetAtlasD3D();
@@ -213,7 +218,9 @@ public:
 
 		FullscreenPass::Draw(kMaskShader, pMaskSurf, uiWidth, uiHeight, pDepth, pAtlasOrDepth, kConsts.fMask,
 		                     kMaskConsts);
-		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pMaskTex, pAtlasOrDepth, kConsts.fBlur,
+		FullscreenPass::Draw(kBlurShader, pBlurHSurf, uiWidth, uiHeight, pMaskTex, pAtlasOrDepth, kConsts.fBlurH,
+		                     kBlurConsts);
+		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pBlurHTex, pAtlasOrDepth, kConsts.fBlurV,
 		                     kBlurConsts);
 
 		if (Settings::DumpStage() == 2) {
@@ -253,7 +260,12 @@ public:
 	// O DR só chama o efeito quando o mundo está sendo renderizado (accumulator principal).
 	// Interiores ficam de fora na v0.1.
 	bool IsActiveEx() {
-		bool bActive = Settings::bEnabled.Bool() && !BSShaderManager::bIsInInterior;
+		// Sem os passes manuais (RTs perdidos, shaders faltando ou sem depth) o Apply leria um blur
+		// velho ou vazio: melhor ficar inativo.
+		bool bActive = Settings::bEnabled.Bool() && !BSShaderManager::bIsInInterior &&
+		               !Settings::Skip(Settings::kSkip_Effect) && spBlurTexture && pMaskSurf && pBlurHSurf &&
+		               kMaskShader.IsValid() && kBlurShader.IsValid() &&
+		               GetD3DTexture2D(ImageSpaceManager::GetDepthTexture());
 		FrameStats::OnEffectIsActive(bActive);
 		if (bActive)
 			CaptureMatrices();
@@ -280,34 +292,47 @@ public:
 
 		// O atlas foi feito com a câmera do hook; o efeito reconstrói relativo à câmera atual.
 		// pos_hook = pos_efeito + (câmera_efeito - câmera_hook).
-		D3DXMATRIX kShadowViewProj = kFrame.kViewProj;
-		float      fCenter[3]      = { kFrame.fCenter[0], kFrame.fCenter[1], kFrame.fCenter[2] };
+		float fDelta[3] = { 0.0f, 0.0f, 0.0f };
 		if (bShadow) {
-			const float fDelta[3] = { fViewCamPos[0] - kFrame.kCamPos.x, fViewCamPos[1] - kFrame.kCamPos.y,
-			                          fViewCamPos[2] - kFrame.kCamPos.z };
-			D3DXMATRIX kShift;
-			D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
-			kShadowViewProj = kShift * kFrame.kViewProj;
-			for (uint32_t i = 0; i < 3; i++)
-				fCenter[i] -= fDelta[i];
+			fDelta[0] = fViewCamPos[0] - kFrame.kCamPos.x;
+			fDelta[1] = fViewCamPos[1] - kFrame.kCamPos.y;
+			fDelta[2] = fViewCamPos[2] - kFrame.kCamPos.z;
 		}
-		const uint32_t uiAtlas     = ShadowMaps::GetAtlasSize();
-		const float    fNormalBias = 2.5f * kFrame.fTexelWorld;
-		const float    fQuadScale  = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
+		D3DXMATRIX kShift;
+		D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
+
+		const uint32_t uiAtlas    = ShadowMaps::GetAtlasSize();
+		const float    fQuadScale = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
 
 		float* m = kConsts.fMask;
 		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
 		SetReg(m, 1, fMode, 0.0f, 0.0f, 0.0f);
 		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
-		SetMatrix(m, 3, kInvViewProj);      // c3-c6
-		SetMatrix(m, 7, kShadowViewProj);   // c7-c10
-		SetReg(m, 11, fCenter[0], fCenter[1], fCenter[2], kFrame.fRadius);
-		SetReg(m, 12, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, fNormalBias);
-		SetReg(m, 13, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
+		SetMatrix(m, 3, kInvViewProj);  // c3-c6
+		float fOffsets[kCascadeCount];
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			const ShadowCascade& c = kFrame.kCascades[i];
+			const D3DXMATRIX kShadowViewProj = kShift * c.kViewProj;
+			SetMatrix(m, 7 + 4 * i, kShadowViewProj);  // c7-c22
+			// Sem sombra, raio 0: nenhum pixel cai numa cascata.
+			SetReg(m, 23 + i, c.fCenter[0] - fDelta[0], c.fCenter[1] - fDelta[1], c.fCenter[2] - fDelta[2],
+			       bShadow ? c.fRadius : 0.0f);  // c23-c26
+			fOffsets[i] = 2.5f * c.fTexelWorld;
+		}
+		SetReg(m, 27, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, 0.0f);
+		SetReg(m, 28, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
+		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
+		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), fmaxf(kFrame.kCascades[kCascadeCount - 1].fSliceFar, 1.0f),
+		       0.0f, 0.0f);
 
-		float* b = kConsts.fBlur;
-		SetReg(b, 0, 1.0f / uiWidth, 1.0f / uiHeight, Settings::fBlurSharpness.Float(), 0.0f);
-		SetReg(b, 1, fMode, fAspect, fQuadScale, ShadowMaps::GetAtlasD3D() ? 1.0f : 0.0f);
+		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
+		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).
+		const float fHasAtlas = ShadowMaps::GetAtlasD3D() ? 1.0f : 0.0f;
+		const float fSharp    = fmaxf(Settings::fBlurSharpness.Float(), 0.0f);  // negativo daria exp -> inf
+		SetReg(kConsts.fBlurH, 0, 1.0f / uiWidth, 0.0f, fSharp, 0.0f);
+		SetReg(kConsts.fBlurH, 1, fMode, fAspect, 0.02f, fHasAtlas);
+		SetReg(kConsts.fBlurV, 0, 0.0f, 1.0f / uiHeight, fSharp, 1.0f);
+		SetReg(kConsts.fBlurV, 1, fMode, fAspect, 0.02f, fHasAtlas);
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.
 		float fFogStart = 500000.0f, fFogEnd = 600000.0f, fFogPower = 1.0f;

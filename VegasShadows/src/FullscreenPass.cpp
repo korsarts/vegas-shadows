@@ -24,6 +24,8 @@ constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {
 constexpr DWORD kSamplerValues[] = { D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_NONE };
 static_assert(_countof(kSamplerStates) == _countof(kSamplerValues));
 
+constexpr uint32_t kMaxPSConsts = 64;
+
 struct Vertex {
 	float x, y, z, w;
 	float u, v;
@@ -62,6 +64,12 @@ void Draw(const Shader& arShader, IDirect3DSurface9* apTarget, uint32_t auiWidth
 	pDevice->GetRenderTarget(0, &pOldRT);
 	D3DVIEWPORT9 kOldViewport;
 	pDevice->GetViewport(&kOldViewport);
+	RECT kOldScissor;  // SetRenderTarget reseta viewport e scissor
+	pDevice->GetScissorRect(&kOldScissor);
+	// DrawPrimitiveUP deixa a stream 0 em NULL.
+	IDirect3DVertexBuffer9* pOldVB = nullptr;
+	UINT uiOldOffset = 0, uiOldStride = 0;
+	pDevice->GetStreamSource(0, &pOldVB, &uiOldOffset, &uiOldStride);
 	DWORD dwOldStates[_countof(kStates)];
 	for (uint32_t i = 0; i < _countof(kStates); i++)
 		pDevice->GetRenderState(kStates[i], &dwOldStates[i]);
@@ -76,6 +84,13 @@ void Draw(const Shader& arShader, IDirect3DSurface9* apTarget, uint32_t auiWidth
 	LPDIRECT3DPIXELSHADER9       hOldPS   = pState->GetPixelShader();
 	LPDIRECT3DVERTEXDECLARATION9 hOldDecl = pState->GetDeclaration();
 	uint32_t                     uiOldFVF = pState->GetFVF();
+	// Constantes: VS c0-c1 e PS c0..auiConstCount (limitado a kMaxPSConsts).
+	const uint32_t uiPSConsts = apConstants ? (auiConstCount < kMaxPSConsts ? auiConstCount : kMaxPSConsts) : 0;
+	float fOldVSConst[2 * 4];
+	float fOldPSConst[kMaxPSConsts * 4];
+	pDevice->GetVertexShaderConstantF(0, fOldVSConst, 2);
+	if (uiPSConsts)
+		pDevice->GetPixelShaderConstantF(0, fOldPSConst, uiPSConsts);
 
 	// Estado do pass.
 	pDevice->SetRenderTarget(0, apTarget);
@@ -95,8 +110,8 @@ void Draw(const Shader& arShader, IDirect3DSurface9* apTarget, uint32_t auiWidth
 	// VS comum (Common.hlsli): c0 = GeometryOffset (meio pixel do D3D9), c1 = TextureOffset.
 	const float fVSConst[8] = { 0.5f / auiWidth, 0.5f / auiHeight, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 	pDevice->SetVertexShaderConstantF(0, fVSConst, 2);
-	if (apConstants && auiConstCount)
-		pDevice->SetPixelShaderConstantF(0, apConstants, auiConstCount);
+	if (uiPSConsts)
+		pDevice->SetPixelShaderConstantF(0, apConstants, uiPSConsts);
 
 	const Vertex kQuad[4] = {
 		{ -1.0f,  1.0f, 0.0f, 1.0f, 0.0f, 0.0f },
@@ -107,6 +122,9 @@ void Draw(const Shader& arShader, IDirect3DSurface9* apTarget, uint32_t auiWidth
 	pDevice->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, kQuad, sizeof(Vertex));
 
 	// Restaurar.
+	pDevice->SetVertexShaderConstantF(0, fOldVSConst, 2);
+	if (uiPSConsts)
+		pDevice->SetPixelShaderConstantF(0, fOldPSConst, uiPSConsts);
 	if (hOldDecl)
 		pState->SetDeclaration(hOldDecl, false);
 	else
@@ -120,10 +138,14 @@ void Draw(const Shader& arShader, IDirect3DSurface9* apTarget, uint32_t auiWidth
 	}
 	for (uint32_t i = 0; i < _countof(kStates); i++)
 		BSRenderState::SetRenderState(kStates[i], dwOldStates[i], BSRSL_NONE);
-	pDevice->SetViewport(&kOldViewport);
 	pDevice->SetRenderTarget(0, pOldRT);
 	if (pOldRT)
 		pOldRT->Release();
+	pDevice->SetViewport(&kOldViewport);
+	pDevice->SetScissorRect(&kOldScissor);
+	pDevice->SetStreamSource(0, pOldVB, uiOldOffset, uiOldStride);
+	if (pOldVB)
+		pOldVB->Release();
 }
 
 bool DumpRenderTarget(IDirect3DSurface9* apSurface, const char* apPath) {

@@ -37,7 +37,15 @@ uint32_t           uiOrigTarget     = 0;
 uint32_t           uiLastAtlasFrame = UINT32_MAX;
 bool               bLoggedFirstDraw = false;
 
-std::vector<NiGeometry*> kCasters;
+CasterWalk::CasterLists kCasters;
+
+// Tempo de CPU em ms entre dois QueryPerformanceCounter.
+float ElapsedMs(const LARGE_INTEGER& arStart, const LARGE_INTEGER& arEnd) {
+	static LARGE_INTEGER kFreq = {};
+	if (!kFreq.QuadPart)
+		QueryPerformanceFrequency(&kFreq);
+	return float(double(arEnd.QuadPart - arStart.QuadPart) * 1000.0 / double(kFreq.QuadPart));
+}
 
 void ReleaseResources() {
 	if (pAtlasSurface) { pAtlasSurface->Release(); pAtlasSurface = nullptr; }
@@ -70,7 +78,7 @@ bool IsMainCamera() {
 	return pWorld && pCurrent && pWorld->GetCamera() == pCurrent;
 }
 
-// Liga o atlas, limpa em branco (= longe), desenha os casters no quadrante 0 e restaura tudo:
+// Liga o atlas, limpa em branco (= longe), desenha cada cascata no seu quadrante e restaura tudo:
 // RTs 0-3 (o Clear limpa todos os RTs ligados), depth-stencil, viewport, scissor e máscara de cor.
 uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
@@ -84,6 +92,8 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 		pDevice->GetRenderTarget(i, &pOldRT[i]);  // falha (nullptr) nos slots vazios
 	pDevice->GetDepthStencilSurface(&pOldDepth);
 	pDevice->GetViewport(&kOldViewport);
+	RECT kOldScissorRect;  // SetRenderTarget reseta viewport e scissor
+	pDevice->GetScissorRect(&kOldScissorRect);
 	pDevice->GetRenderState(D3DRS_SCISSORTESTENABLE, &dwOldScissor);
 	pDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &dwOldColorWrite);
 
@@ -100,10 +110,15 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	pDevice->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0xFFFFFFFF, 1.0f, 0);
 
 	uint32_t uiDrawn = 0;
-	if (arFrame.bValid) {
-		D3DVIEWPORT9 kNear = { 0, 0, uiCascadeRes, uiCascadeRes, 0.0f, 1.0f };  // quadrante (0, 0)
-		pDevice->SetViewport(&kNear);
-		uiDrawn = CasterDraw::Draw(kCasters, arFrame);
+	if (arFrame.bValid && !Settings::Skip(Settings::kSkip_Casters)) {
+		CasterDraw::Batch kBatches[kCascadeCount];
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			kBatches[i].pCasters  = &kCasters[i];
+			kBatches[i].pViewProj = &arFrame.kCascades[i].kViewProj;
+			kBatches[i].kViewport = { (i % 2) * uiCascadeRes, (i / 2) * uiCascadeRes, uiCascadeRes, uiCascadeRes,
+			                          0.0f, 1.0f };
+		}
+		uiDrawn = CasterDraw::Draw(kBatches, kCascadeCount, arFrame.kCamPos);
 	}
 
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, dwOldColorWrite, BSRSL_NONE);
@@ -118,13 +133,18 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	if (pOldDepth)
 		pOldDepth->Release();
 	pDevice->SetViewport(&kOldViewport);
+	pDevice->SetScissorRect(&kOldScissorRect);
 
 	if (!bLoggedFirstDraw && arFrame.bValid) {
 		bLoggedFirstDraw = true;
-		_MESSAGE("Primeiro atlas com sombra (frame %u): %u casters, raio %.1f, texel %.2f, sol (%.3f, %.3f, %.3f),"
-		         " câmera (%.1f, %.1f, %.1f).", FrameStats::CurrentFrameID(), uiDrawn, arFrame.fRadius,
-		         arFrame.fTexelWorld, arFrame.kSunDir.x, arFrame.kSunDir.y, arFrame.kSunDir.z,
-		         arFrame.kCamPos.x, arFrame.kCamPos.y, arFrame.kCamPos.z);
+		_MESSAGE("Primeiro atlas com sombra (frame %u): %u desenhos, sol (%.3f, %.3f, %.3f), câmera (%.1f, %.1f, %.1f),"
+		         " FOV ×%.2f.", FrameStats::CurrentFrameID(), uiDrawn, arFrame.kSunDir.x, arFrame.kSunDir.y,
+		         arFrame.kSunDir.z, arFrame.kCamPos.x, arFrame.kCamPos.y, arFrame.kCamPos.z, arFrame.fFovFactor);
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			const ShadowCascade& c = arFrame.kCascades[i];
+			_MESSAGE("  cascata %u: fatia %.0f-%.0f, raio %.1f, texel %.2f, %u casters", i, c.fSliceNear, c.fSliceFar,
+			         c.fRadius, c.fTexelWorld, uint32_t(kCasters[i].size()));
+		}
 	}
 	return uiDrawn;
 }
@@ -141,11 +161,13 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 
 	SceneGraph* pWorld  = TESMain::GetWorldSceneGraph();
 	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
-	if (!Cascades::ComputeNear(pCamera, Settings::fNearDistance.Float(), uiCascadeRes, arFrame))
+	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
+	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(), uiCascadeRes,
+	                       arFrame))
 		return false;
 
-	const float fMinRadius = Settings::fMinRadiusTexels.Float() * arFrame.fTexelWorld;
-	CasterWalk::Collect(arFrame, fMinRadius, kCasters, arStats);
+	CasterWalk::Collect(arFrame, Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
+	                    Settings::uActorShadows.UInt(), kCasters, arStats);
 	return true;
 }
 
@@ -160,14 +182,18 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 		}
 		else {
 			CasterWalk::Stats kStats = {};
+			LARGE_INTEGER kT0, kT1, kT2;
+			QueryPerformanceCounter(&kT0);
 			g_kShadowFrame.bValid  = PrepareFrame(g_kShadowFrame, kStats);
 			g_kShadowFrame.uiFrame = uiFrame;
+			QueryPerformanceCounter(&kT1);
 			uint32_t uiDrawn = DrawAtlas(g_kShadowFrame);
+			QueryPerformanceCounter(&kT2);
 			if (Settings::DumpStage() == 1) {
 				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
 				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame
 			}
-			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn);
+			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn, ElapsedMs(kT0, kT1), ElapsedMs(kT1, kT2));
 			uiLastAtlasFrame = uiFrame;
 			bDrew = true;
 		}
