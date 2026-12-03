@@ -118,7 +118,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 			kBatches[i].kViewport = { (i % 2) * uiCascadeRes, (i / 2) * uiCascadeRes, uiCascadeRes, uiCascadeRes,
 			                          0.0f, 1.0f };
 		}
-		uiDrawn = CasterDraw::Draw(kBatches, kCascadeCount, arFrame.kCamPos);
+		uiDrawn = CasterDraw::Draw(kBatches, kCascadeCount, arFrame.kCamPos, arFrame.kSunDir);
 	}
 
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, dwOldColorWrite, BSRSL_NONE);
@@ -166,8 +166,9 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 	                       arFrame))
 		return false;
 
-	CasterWalk::Collect(arFrame, Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
-	                    Settings::uActorShadows.UInt(), kCasters, arStats);
+	const CasterWalk::Options kOptions = { Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
+	                                       Settings::uActorShadows.UInt(), Settings::uTreeShadows.UInt() };
+	CasterWalk::Collect(arFrame, kOptions, kCasters, arStats);
 	return true;
 }
 

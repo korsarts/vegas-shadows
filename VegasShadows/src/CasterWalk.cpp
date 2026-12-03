@@ -1,5 +1,6 @@
 #include "CasterWalk.hpp"
 
+#include "CasterDraw.hpp"
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
@@ -82,8 +83,11 @@ IDirect3DBaseTexture9* DiffuseTexture(BSShaderProperty* apShade) {
 
 // -1 = aceita (arpAlphaTexture com a difusa se houver alpha test); senão o motivo do descarte.
 // Terreno: aceito pelo flag BSSP_LANDSCAPE, sem o teste de explodidos (VS isenta o land).
-int32_t TestGeometry(NiGeometry* apGeo, bool abLand, IDirect3DBaseTexture9*& arpAlphaTexture) {
+// abBranches: troncos e galhos SpeedTree aceitos (como estáticos opacos, sem vento). arbBranch = é um.
+int32_t TestGeometry(NiGeometry* apGeo, bool abLand, bool abBranches, IDirect3DBaseTexture9*& arpAlphaTexture,
+                     bool& arbBranch) {
 	arpAlphaTexture = nullptr;
+	arbBranch       = false;
 	NiGeometryData* pData = apGeo->GetModelData();
 	if (!apGeo->GetShader() || !pData || !pData->m_pkBuffData || !pData->m_pkBuffData->m_uiVertCount)
 		return kReject_NoBuffer;
@@ -102,6 +106,11 @@ int32_t TestGeometry(NiGeometry* apGeo, bool abLand, IDirect3DBaseTexture9*& arp
 	case NiShadeProperty::PROP_Lighting:
 	case NiShadeProperty::PROP_PPLighting:
 	case NiShadeProperty::PROP_Lighting30:
+		break;
+	case NiShadeProperty::PROP_SpeedTreeBranch:
+		if (!abBranches)
+			return kReject_ShaderType;
+		arbBranch = true;
 		break;
 	default:
 		return kReject_ShaderType;
@@ -124,6 +133,87 @@ int32_t TestGeometry(NiGeometry* apGeo, bool abLand, IDirect3DBaseTexture9*& arp
 	const float fScale = apGeo->m_kWorld.m_fScale;
 	if (!std::isfinite(fScale) || fabsf(fScale) > 1000.0f)
 		return kReject_Exploded;
+	if (const NiBound* pBound = apGeo->m_pWorldBound)
+		if (!std::isfinite(pBound->m_fRadius) || pBound->m_fRadius > 1e6f || !IsFinite(pBound->m_kCenter))
+			return kReject_Exploded;
+	return -1;
+}
+
+bool IsLeaf(NiGeometry* apGeo) {
+	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+	return pShade && pShade->m_eShaderType == NiShadeProperty::PROP_SpeedTreeLeaf;
+}
+
+// Dados da folha: leafBase da propriedade e textura das folhas do BSTreeNode (avô da geometria),
+// como o VS (core/RenderPass.cpp:666-680). Offsets de uma fonte só: o nó tem que ser um objeto da
+// engine (vtable no .rdata) e um fade node. noinline e chamada de dentro do __try de ReadLeafData:
+// o clang-cl só protege as chamadas feitas dentro do __try (lição da 0.0.12).
+__declspec(noinline) bool ReadLeafDataImpl(NiGeometry* apGeo, const float*& arpLeafBase, IDirect3DBaseTexture9*& arpTexture,
+                                           World::BSTreeNodeView*& arpNode) {
+	auto* pShade = reinterpret_cast<World::SpeedTreeLeafShaderPropertyView*>(apGeo->GetShadeProperty<BSShaderProperty>());
+	World::SpeedTreeLeafData* pLeafData = pShade ? pShade->pLeafData : nullptr;
+	arpLeafBase = pLeafData ? pLeafData->pLeafBase : nullptr;
+	NiNode* pLeaves = apGeo->m_pkParent;
+	NiNode* pTree   = pLeaves ? pLeaves->m_pkParent : nullptr;
+	if (!arpLeafBase || !World::IsGameObject(pTree) || !pTree->IsFadeNode())
+		return false;
+	// O nó das folhas é o 2º filho do BSTreeNode (VS Hooks/Shadows.cpp:35-38): sem RTTI do BSTreeNode,
+	// isso separa a árvore de um BSFadeNode comum (menor que 0xE4).
+	if (pTree->m_kChildren.m_usSize < 2 || pTree->m_kChildren.m_pBase[1] != pLeaves)
+		return false;
+	// O Draw copia os 48 float4 para o device fora do __try: as duas pontas têm que ser legíveis aqui.
+	volatile float fProbe = arpLeafBase[0] + arpLeafBase[World::kLeafBaseCount * 4 - 1];
+	(void)fProbe;
+	arpNode = static_cast<World::BSTreeNodeView*>(pTree);
+	World::BSTreeModelView* pModel = arpNode->pTreeModel;
+	if (!World::IsGameObject(pModel))
+		return false;
+	NiTexture* pTexture = pModel->pLeavesTexture;
+	NiDX9TextureData* pData = World::IsGameObject(pTexture) ? pTexture->GetDX9RendererData() : nullptr;
+	if (!World::IsGameObject(pData))
+		return false;
+	arpTexture = pData ? pData->m_pkD3DTexture : nullptr;
+	return arpTexture != nullptr;
+}
+
+bool ReadLeafData(NiGeometry* apGeo, const float*& arpLeafBase, IDirect3DBaseTexture9*& arpTexture,
+                  World::BSTreeNodeView*& arpNode) {
+	arpLeafBase = nullptr;
+	arpTexture  = nullptr;
+	arpNode     = nullptr;
+	__try {
+		return ReadLeafDataImpl(apGeo, arpLeafBase, arpTexture, arpNode);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		return false;
+	}
+}
+
+// Folha SpeedTree: buffer próprio, sem flags que a excluam, com leafBase e textura (sem textura não há
+// recorte e o cartão sairia em bloco: fica de fora).
+int32_t TestLeaf(NiGeometry* apGeo, IDirect3DBaseTexture9*& arpTexture, const float*& arpLeafBase) {
+	NiGeometryData* pData = apGeo->GetModelData();
+	if (!apGeo->GetShader() || !pData || !pData->m_pkBuffData || !pData->m_pkBuffData->m_uiVertCount)
+		return kReject_NoBuffer;
+	World::BSTreeNodeView* pNode = nullptr;
+	const bool bOk = ReadLeafData(apGeo, arpLeafBase, arpTexture, pNode);
+
+	static bool bLogged = false;  // uma vez: ponteiros e declaração da primeira folha
+	if (!bLogged) {
+		bLogged = true;
+		_MESSAGE("Folha SpeedTree: primeira geometria %p (%s), nó da árvore %p, leafBase %p, textura %p, verts %u,"
+		         " streams %u, FVF 0x%X -> %s", apGeo, apGeo->IsTriStrips() ? "strips" : "shape", pNode, arpLeafBase,
+		         arpTexture, pData->m_pkBuffData->m_uiVertCount, pData->m_pkBuffData->m_uiStreamCount,
+		         pData->m_pkBuffData->m_uiFVF, bOk ? "aceita" : "descartada");
+		CasterDraw::LogDeclaration("Folha SpeedTree", pData->m_pkBuffData->m_hDeclaration);
+		if (arpLeafBase && bOk)
+			_MESSAGE("Folha SpeedTree: leafBase[0] (%.2f, %.2f, %.2f, %.2f), [1] (%.2f, %.2f, %.2f, %.2f)", arpLeafBase[0],
+			         arpLeafBase[1], arpLeafBase[2], arpLeafBase[3], arpLeafBase[4], arpLeafBase[5], arpLeafBase[6],
+			         arpLeafBase[7]);
+	}
+	if (!bOk)
+		return kReject_TreeData;
+
 	if (const NiBound* pBound = apGeo->m_pWorldBound)
 		if (!std::isfinite(pBound->m_fRadius) || pBound->m_fRadius > 1e6f || !IsFinite(pBound->m_kCenter))
 			return kReject_Exploded;
@@ -223,14 +313,13 @@ constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
 
 class Walker {
 public:
-	Walker(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTerrainCascades, CasterLists& arOut,
-	       Stats& arStats)
-		: rOut(arOut), rStats(arStats) {
-		const uint32_t uiTerrain = auiTerrainCascades > kCascadeCount ? kCascadeCount : auiTerrainCascades;
+	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, Stats& arStats)
+		: rOut(arOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits) {
+		const uint32_t uiTerrain = arOptions.uiTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiTerrainCascades;
 		uiLandMask = kAllCascades & ~((1u << (kCascadeCount - uiTerrain)) - 1);
 		kBoxes.pFrame = &arFrame;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
-			kBoxes.fMinRadius[i] = afMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
+			kBoxes.fMinRadius[i] = arOptions.fMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
 	}
 
 	// Ator: culling só pela raiz (o bound da geometria skinned fica velho); os filhos herdam a máscara.
@@ -292,6 +381,7 @@ private:
 	CasterLists& rOut;
 	Stats&       rStats;
 	LightBoxes   kBoxes;
+	uint32_t     uiTreeBits;
 	uint32_t     uiLandMask = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
 	bool         bActor     = false;  // percorrendo um ator: filhos herdam a máscara da raiz
@@ -317,6 +407,19 @@ private:
 	static inline std::vector<Entry> kStack;  // reaproveitada entre frames (só o hook usa)
 
 	// Uma vez: tipo de shader e flags do primeiro terreno aceito (conferir em runtime).
+	// Uma vez: declaração do primeiro tronco/galho SpeedTree aceito.
+	static void LogBranchOnce(NiGeometry* apGeo) {
+		static bool bLogged = false;
+		if (bLogged)
+			return;
+		bLogged = true;
+		NiGeometryBufferData* pBuff = apGeo->GetModelData()->m_pkBuffData;
+		_MESSAGE("Tronco SpeedTree: primeira geometria %p (%s), verts %u, streams %u, FVF 0x%X, raio %.0f.", apGeo,
+		         apGeo->IsTriStrips() ? "strips" : "shape", pBuff->m_uiVertCount, pBuff->m_uiStreamCount, pBuff->m_uiFVF,
+		         apGeo->m_pWorldBound ? apGeo->m_pWorldBound->m_fRadius : 0.0f);
+		CasterDraw::LogDeclaration("Tronco SpeedTree", pBuff->m_hDeclaration);
+	}
+
 	static void LogLandOnce(NiGeometry* apGeo) {
 		static bool bLogged = false;
 		if (bLogged)
@@ -353,21 +456,38 @@ private:
 
 			if (NiGeometry* pGeo = pObject->IsGeometry()) {
 				IDirect3DBaseTexture9* pAlphaTexture = nullptr;
-				const bool bSkinned = bActor && pGeo->GetSkinInstance();
-				int32_t iReject = bSkinned ? TestSkinned(pGeo, pAlphaTexture) : TestGeometry(pGeo, bLand, pAlphaTexture);
+				const float*           pLeafBase     = nullptr;
+				CasterKind             eKind         = kKind_Static;
+				bool                   bBranch       = false;
+				int32_t                iReject;
+				if (bActor && pGeo->GetSkinInstance()) {
+					eKind   = kKind_Skinned;
+					iReject = TestSkinned(pGeo, pAlphaTexture);
+				}
+				else if (!bLand && IsLeaf(pGeo)) {
+					eKind   = kKind_Leaf;
+					iReject = (uiTreeBits & kTrees_Leaves) ? TestLeaf(pGeo, pAlphaTexture, pLeafBase) : kReject_ShaderType;
+				}
+				else {
+					iReject = TestGeometry(pGeo, bLand, (uiTreeBits & kTrees_Branches) != 0, pAlphaTexture, bBranch);
+				}
 				if (iReject >= 0) {
 					rStats.uiRejected[iReject]++;
 				}
 				else {
 					if (bLand)
 						LogLandOnce(pGeo);
+					if (bBranch)
+						LogBranchOnce(pGeo);
 					rStats.uiGeometry++;
-					rStats.uiAlphaTested += pAlphaTexture != nullptr;
+					rStats.uiAlphaTested += eKind != kKind_Leaf && pAlphaTexture != nullptr;
 					rStats.uiLand        += bLand;
-					rStats.uiSkinned     += bSkinned;
+					rStats.uiSkinned     += eKind == kKind_Skinned;
+					rStats.uiBranches    += bBranch;
+					rStats.uiLeaves      += eKind == kKind_Leaf;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture, bSkinned });
+							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind });
 							rStats.uiPerCascade[i]++;
 						}
 					}
@@ -406,8 +526,8 @@ private:
 
 } // namespace
 
-void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTerrainCascades, uint32_t auiActorBits,
-             CasterLists& arCasters, Stats& arStats) {
+void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, Stats& arStats) {
+	const uint32_t uiActorBits = arOptions.uiActorBits;
 	for (std::vector<Caster>& rList : arCasters)
 		rList.clear();
 	arStats = {};
@@ -416,19 +536,19 @@ void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTe
 	if (!pTes)
 		return;
 
-	Walker kWalker(arFrame, afMinRadiusTexels, auiTerrainCascades, arCasters, arStats);
+	Walker kWalker(arFrame, arOptions, arCasters, arStats);
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;
 
 	// Atores: ProcessLists (os persistentes não estão nas listas das células) e o jogador à parte.
-	if (auiActorBits & kActors_Npcs) {
+	if (uiActorBits & kActors_Npcs) {
 		static NiNode* apNodes[512];
 		const uint32_t uiNodes = CollectActorNodes(apNodes, _countof(apNodes), pPlayer);
 		for (uint32_t i = 0; i < uiNodes; i++)
 			kWalker.WalkActor(apNodes[i]);
 	}
-	if ((auiActorBits & kActors_Player) && pPlayer) {
+	if ((uiActorBits & kActors_Player) && pPlayer) {
 		NiNode* pNode = pPlayer->GetNode();
 		const uint32_t uiSkinned = kWalker.WalkActor(pNode);
 		static bool bLogged = false;

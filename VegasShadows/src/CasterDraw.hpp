@@ -1,6 +1,7 @@
 #pragma once
-// Desenho dos casters no atlas com shaders próprios (ISVSShadowMap, e ISVSShadowMapAlpha para o
-// alpha test com a difusa em s0) e as funções do jogo
+// Desenho dos casters no atlas com shaders próprios (ISVSShadowMap; ISVSShadowMapAlpha para o
+// alpha test com a difusa em s0; ISVSShadowMapSkinned para os atores; ISVSShadowMapLeaf para as
+// folhas SpeedTree) e as funções do jogo
 // que só desenham (0xE745A0 shape / 0xE74840 strips). Porte de VS core/RenderPass.cpp:238-372.
 // Shaders, declaração e render states passam pelo cache da engine; streams e índices são salvos
 // e restaurados pelo device.
@@ -26,7 +27,11 @@ struct Batch {
 };
 
 // Desenha os lotes em sequência (render target e depth já ligados pelo chamador; o viewport fica
-// no do último lote e o chamador o restaura). Retorna o número de desenhos feitos.
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos);
+// no do último lote e o chamador o restaura). arSunDir aponta para o sol (eixos de billboard das
+// folhas). Retorna o número de desenhos feitos.
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos, const NiPoint3& arSunDir);
+
+// Log dos elementos de uma declaração de vértices (sondas da travessia). ahDecl pode ser nulo.
+void LogDeclaration(const char* apTag, void* ahDecl);
 
 } // namespace CasterDraw

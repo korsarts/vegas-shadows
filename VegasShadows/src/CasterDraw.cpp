@@ -27,7 +27,14 @@ constexpr uint32_t kDrawShape  = 0xE745A0;  // NiDX9Renderer: desenha um NiTriSh
 constexpr uint32_t kDrawStrips = 0xE74840;  // idem para NiTriStrips
 constexpr uint32_t kDrawPartition = 0xE6D310;  // NiDX9Renderer: desenha uma partição skinned já ligada
 constexpr uint32_t kMaxBones   = 40;        // por partição: c9..c128 (3 registradores por osso)
-constexpr uint32_t kSavedVSConsts = 9 + kMaxBones * 3;  // c0-c3 world, c4-c7 viewproj, c9+ ossos
+constexpr uint32_t kSavedVSConsts = 9 + kMaxBones * 3;  // c0-c3 world, c4-c7 viewproj, c9+ ossos ou folhas
+
+// Folhas SpeedTree (layout próprio, dentro da faixa salva; o VS usa c63-c130): c9 right, c10 up (eixos de
+// billboard no espaço do modelo), c11 rock, c12 rustle, c13-c28 matrizes de vento, c29-c76 leafBase.
+constexpr uint32_t kLeafConstBase   = 9;
+constexpr uint32_t kLeafWindReg     = kLeafConstBase + 4;
+constexpr uint32_t kLeafBaseReg     = kLeafWindReg + 16;
+static_assert(kLeafBaseReg + World::kLeafBaseCount <= kSavedVSConsts);
 constexpr DWORD    kMaxStreams = 4;
 
 NiD3DVertexShaderPtr spVertexShader = nullptr;
@@ -35,6 +42,7 @@ NiD3DPixelShaderPtr  spPixelShader  = nullptr;
 NiD3DVertexShaderPtr spSkinVertexShader  = nullptr;  // skinned: ossos em c9 (PS opaco ou do alpha test)
 NiD3DVertexShaderPtr spAlphaVertexShader = nullptr;  // alpha test: UV + discard
 NiD3DPixelShaderPtr  spAlphaPixelShader  = nullptr;
+NiD3DVertexShaderPtr spLeafVertexShader  = nullptr;  // folhas SpeedTree (PS do alpha test)
 
 // Sampler s0 do alpha test (VS RenderPass.cpp:471-483): WRAP e POINT.
 constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {
@@ -106,6 +114,31 @@ bool ComputePalette(NiSkinInstance* apSkin, NiSkinPartition::Partition* apPart, 
 
 bool HasAlphaShaders() {
 	return spAlphaVertexShader && spAlphaPixelShader && spAlphaVertexShader->m_hShader && spAlphaPixelShader->m_hShader;
+}
+
+bool HasLeafShaders() {
+	return spLeafVertexShader && spLeafVertexShader->m_hShader && HasAlphaShaders();
+}
+
+// Eixos de billboard das folhas, de frente para o sol (VS core/ShadowSunCascades.cpp:296-308):
+// right = Z × sol (X com o sol a pino), up = sol × right. No mundo; cada geometria os leva ao espaço do
+// modelo, onde o VS das folhas monta os cartões (o VS os usa direto, o que erra com a árvore girada).
+void BillboardAxes(const NiPoint3& arSunDir, D3DXVECTOR3& arRight, D3DXVECTOR3& arUp) {
+	const D3DXVECTOR3 kZ(0.0f, 0.0f, 1.0f), kSun(arSunDir.x, arSunDir.y, arSunDir.z);
+	D3DXVec3Cross(&arRight, &kZ, &kSun);
+	if (D3DXVec3LengthSq(&arRight) < 1e-4f)
+		arRight = D3DXVECTOR3(1.0f, 0.0f, 0.0f);
+	D3DXVec3Normalize(&arRight, &arRight);
+	D3DXVec3Cross(&arUp, &kSun, &arRight);
+	D3DXVec3Normalize(&arUp, &arUp);
+}
+
+// Vetor do mundo para o espaço do modelo: Rᵀ·v (a escala não entra: os cantos já vêm no tamanho do modelo).
+void ToModel(const NiTransform& arXf, const D3DXVECTOR3& arV, float* apOut) {
+	for (int r = 0; r < 3; r++)
+		apOut[r] = arXf.m_Rotate.m_pEntry[0][r] * arV.x + arXf.m_Rotate.m_pEntry[1][r] * arV.y +
+		           arXf.m_Rotate.m_pEntry[2][r] * arV.z;
+	apOut[3] = 0.0f;
 }
 
 // Render states trocados durante o pass, direto no device, e restaurados com os mesmos valores
@@ -187,6 +220,22 @@ void ProbeDraw(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeometry
 		         k->dwCull, k->dwZEnable, k->dwZWrite, k->dwZFunc, k->dwColorWrite, k->kViewport.X, k->kViewport.Y, k->kViewport.Width, k->kViewport.Height);
 }
 
+void LogDeclarationElements(const char* apTag, void* ahDecl) {
+	auto* pDecl = static_cast<IDirect3DVertexDeclaration9*>(ahDecl);
+	if (!pDecl) {
+		_MESSAGE("[%s] sem declaração (FVF)", apTag);
+		return;
+	}
+	D3DVERTEXELEMENT9 kElements[MAXD3DDECLLENGTH + 1];
+	UINT uiCount = 0;
+	if (SUCCEEDED(pDecl->GetDeclaration(nullptr, &uiCount)) && uiCount <= _countof(kElements) &&
+	    SUCCEEDED(pDecl->GetDeclaration(kElements, &uiCount))) {
+		for (UINT i = 0; i < uiCount && kElements[i].Stream != 0xFF; i++)
+			_MESSAGE("[%s]   elemento: stream %u offset %u tipo %u uso %u índice %u", apTag, kElements[i].Stream,
+			         kElements[i].Offset, kElements[i].Type, kElements[i].Usage, kElements[i].UsageIndex);
+	}
+}
+
 // Primeira partição skinned: elementos da declaração (tipos de BLENDINDICES/BLENDWEIGHT) e estado do
 // device antes e depois da função de desenho do jogo.
 void ProbeSkinned(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeometry* apGeo,
@@ -195,16 +244,7 @@ void ProbeSkinned(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeome
 	_MESSAGE("[sonda skinned] geometria %p: partição com %u ossos, %u por vértice, %u verts, %u tris, streams %u, FVF 0x%X,"
 	         " decl %p", apGeo, apPart->m_usBones, apPart->m_usBonesPerVertex, apPart->m_usVertices, apPart->m_usTriangles,
 	         pBuff->m_uiStreamCount, pBuff->m_uiFVF, pBuff->m_hDeclaration);
-	if (auto* pDecl = static_cast<IDirect3DVertexDeclaration9*>(pBuff->m_hDeclaration)) {
-		D3DVERTEXELEMENT9 kElements[MAXD3DDECLLENGTH + 1];
-		UINT uiCount = 0;
-		if (SUCCEEDED(pDecl->GetDeclaration(nullptr, &uiCount)) && uiCount <= _countof(kElements) &&
-		    SUCCEEDED(pDecl->GetDeclaration(kElements, &uiCount))) {
-			for (UINT i = 0; i < uiCount && kElements[i].Stream != 0xFF; i++)
-				_MESSAGE("[sonda skinned]   elemento: stream %u offset %u tipo %u uso %u índice %u", kElements[i].Stream,
-				         kElements[i].Offset, kElements[i].Type, kElements[i].Usage, kElements[i].UsageIndex);
-		}
-	}
+	LogDeclarationElements("sonda skinned", pBuff->m_hDeclaration);
 	DeviceSnapshot kBefore, kAfter;
 	kBefore.Take(apDevice);
 	ThisCall(kDrawPartition, apRenderer, pBuff, apPart, nullptr);
@@ -215,6 +255,10 @@ void ProbeSkinned(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeome
 }
 
 } // namespace
+
+void LogDeclaration(const char* apTag, void* ahDecl) {
+	LogDeclarationElements(apTag, ahDecl);
+}
 
 bool LoadShaders() {
 	spVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMap.vso");
@@ -231,6 +275,9 @@ bool LoadShaders() {
 	spAlphaPixelShader  = BSShader::pCreatePixelShader("VegasShadows\\ISVSShadowMapAlpha.pso");
 	if (!HasAlphaShaders())
 		_MESSAGE("ERRO: shaders do mapa com alpha test não carregados (ISVSShadowMapAlpha); alpha desenhado opaco.");
+	spLeafVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapLeaf.vso");
+	if (!HasLeafShaders())
+		_MESSAGE("ERRO: shader das folhas SpeedTree não carregado (ISVSShadowMapLeaf, ou falta o do alpha test); folhas sem sombra.");
 	return true;
 }
 
@@ -238,7 +285,7 @@ bool HasShaders() {
 	return spVertexShader && spPixelShader && spVertexShader->m_hShader && spPixelShader->m_hShader;
 }
 
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos) {
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos, const NiPoint3& arSunDir) {
 	if (!HasShaders() || !auiCount)
 		return 0;
 	uint32_t uiTotal = 0;
@@ -380,6 +427,9 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 
 	const bool bAlpha = HasAlphaShaders();
 	const bool bSkin  = HasSkinShaders();
+	const bool bLeaf  = HasLeafShaders();
+	D3DXVECTOR3 kBillboardRight, kBillboardUp;
+	BillboardAxes(arSunDir, kBillboardRight, kBillboardUp);
 	for (uint32_t b = 0; b < auiCount; b++) {
 		const Batch& kBatch = apBatches[b];
 		if (kBatch.pCasters->empty())
@@ -391,14 +441,14 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		pState->SetVertexShader(spVertexShader->m_hShader, false);
 		pState->SetPixelShader(spPixelShader->m_hShader, false);
 		for (const CasterWalk::Caster& kCaster : *kBatch.pCasters)
-			if (!kCaster.bSkinned && (!kCaster.pAlphaTexture || !bAlpha))
+			if (kCaster.eKind == CasterWalk::kKind_Static && (!kCaster.pAlphaTexture || !bAlpha))
 				DrawCaster(kCaster.pGeometry);
 
 		// 2) Estáticos com alpha test.
 		if (bAlpha) {
 			bool bAlphaPass = false;
 			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-				if (kCaster.bSkinned || !kCaster.pAlphaTexture)
+				if (kCaster.eKind != CasterWalk::kKind_Static || !kCaster.pAlphaTexture)
 					continue;
 				if (!bAlphaPass) {
 					bAlphaPass = true;
@@ -415,7 +465,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		if (bSkin) {
 			bool bSkinPass = false;
 			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-				if (!kCaster.bSkinned)
+				if (kCaster.eKind != CasterWalk::kKind_Skinned)
 					continue;
 				if (!bSkinPass) {
 					bSkinPass = true;
@@ -428,6 +478,33 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 					pState->SetTexture(0, kCaster.pAlphaTexture);
 				}
 				DrawSkinned(kCaster.pGeometry);
+			}
+		}
+
+		// 4) Folhas SpeedTree: cartões montados no VS, recorte pela textura das folhas. Vento e eixos
+		// por lote (o skinned acima usa os mesmos registradores para os ossos).
+		if (bLeaf) {
+			bool bLeafPass = false;
+			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
+				if (kCaster.eKind != CasterWalk::kKind_Leaf)
+					continue;
+				if (!bLeafPass) {
+					bLeafPass = true;
+					pState->SetVertexShader(spLeafVertexShader->m_hShader, false);
+					pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
+					BindAlphaSampler();
+					pDevice->SetVertexShaderConstantF(kLeafConstBase + 2, World::SpeedTreeRockParams(), 1);
+					pDevice->SetVertexShaderConstantF(kLeafConstBase + 3, World::SpeedTreeRustleParams(), 1);
+					pDevice->SetVertexShaderConstantF(kLeafWindReg, World::SpeedTreeWindMatrices(), 16);
+				}
+				const NiTransform& kXf = kCaster.pGeometry->m_kWorld;
+				float fAxes[8];
+				ToModel(kXf, kBillboardRight, &fAxes[0]);
+				ToModel(kXf, kBillboardUp, &fAxes[4]);
+				pDevice->SetVertexShaderConstantF(kLeafConstBase, fAxes, 2);
+				pDevice->SetVertexShaderConstantF(kLeafBaseReg, kCaster.pLeafBase, World::kLeafBaseCount);
+				pState->SetTexture(0, kCaster.pAlphaTexture);
+				DrawCaster(kCaster.pGeometry);
 			}
 		}
 	}
