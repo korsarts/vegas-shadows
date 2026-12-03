@@ -260,7 +260,8 @@ public:
 	// O DR só chama o efeito quando o mundo está sendo renderizado (accumulator principal).
 	// Interiores ficam de fora na v0.1.
 	bool IsActiveEx() {
-		bool bActive = Settings::bEnabled.Bool() && !BSShaderManager::bIsInInterior;
+		bool bActive = Settings::bEnabled.Bool() && !BSShaderManager::bIsInInterior &&
+		               !Settings::Skip(Settings::kSkip_Effect);
 		FrameStats::OnEffectIsActive(bActive);
 		if (bActive)
 			CaptureMatrices();

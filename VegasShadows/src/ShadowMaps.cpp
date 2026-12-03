@@ -92,6 +92,8 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 		pDevice->GetRenderTarget(i, &pOldRT[i]);  // falha (nullptr) nos slots vazios
 	pDevice->GetDepthStencilSurface(&pOldDepth);
 	pDevice->GetViewport(&kOldViewport);
+	RECT kOldScissorRect;  // SetRenderTarget reseta viewport e scissor
+	pDevice->GetScissorRect(&kOldScissorRect);
 	pDevice->GetRenderState(D3DRS_SCISSORTESTENABLE, &dwOldScissor);
 	pDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &dwOldColorWrite);
 
@@ -108,7 +110,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	pDevice->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0xFFFFFFFF, 1.0f, 0);
 
 	uint32_t uiDrawn = 0;
-	if (arFrame.bValid) {
+	if (arFrame.bValid && !Settings::Skip(Settings::kSkip_Casters)) {
 		CasterDraw::Batch kBatches[kCascadeCount];
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			kBatches[i].pCasters  = &kCasters[i];
@@ -131,6 +133,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	if (pOldDepth)
 		pOldDepth->Release();
 	pDevice->SetViewport(&kOldViewport);
+	pDevice->SetScissorRect(&kOldScissorRect);
 
 	if (!bLoggedFirstDraw && arFrame.bValid) {
 		bLoggedFirstDraw = true;

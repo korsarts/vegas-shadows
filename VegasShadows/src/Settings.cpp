@@ -6,6 +6,7 @@ CustomGameSetting bEnabled;
 CustomGameSetting uDebugMode;
 CustomGameSetting uDump;
 CustomGameSetting bFrameStats;
+CustomGameSetting uDebugSkip;
 CustomGameSetting fDistance;
 CustomGameSetting fCascadeLambda;
 CustomGameSetting fHandoverBlend;
@@ -43,10 +44,11 @@ void Load() {
 	bEnabled.Initialize("iVSEnabled", static_cast<uint32_t>(ReadUInt("General", "bEnabled", 1) != 0));
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
 	uDump.Initialize("iVSDump", 0u);
+	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 
 	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 6000.0f));
-	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.9f));
+	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.5f));
 	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	fMinRadiusTexels.Initialize("fVSMinRadiusTexels", ReadFloat("Shadows", "fMinRadiusTexels", 2.0f));
@@ -57,8 +59,8 @@ void Load() {
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
 	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
 
-	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u",
-	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool());
+	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
+	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
 	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSHandoverBlend=%.0f", fDistance.Float(), fCascadeLambda.Float(),
 	         fHandoverBlend.Float());
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",

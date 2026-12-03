@@ -148,6 +148,8 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		pDevice->GetStreamSource(i, &pOldVB[i], &uiOldOffset[i], &uiOldStride[i]);
 	IDirect3DIndexBuffer9* pOldIB = nullptr;
 	pDevice->GetIndices(&pOldIB);
+	float fOldVSConst[8 * 4];  // c0-c3 world, c4-c7 viewproj
+	pDevice->GetVertexShaderConstantF(0, fOldVSConst, 8);
 
 	// Estado do pass.
 	for (uint32_t i = 0; i < _countof(kStates); i++)
@@ -208,6 +210,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 	}
 
 	// Restaurar.
+	pDevice->SetVertexShaderConstantF(0, fOldVSConst, 8);
 	for (DWORD i = 0; i < kMaxStreams; i++) {
 		if (pOldVB[i] || i < dwStreamsUsed)
 			pDevice->SetStreamSource(i, pOldVB[i], uiOldOffset[i], uiOldStride[i]);
