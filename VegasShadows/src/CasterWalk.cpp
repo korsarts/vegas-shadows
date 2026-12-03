@@ -11,6 +11,7 @@
 #include "Gamebryo/NiGeometryBufferData.hpp"
 #include "Gamebryo/NiDX9TextureData.hpp"
 #include "Gamebryo/NiRTTI.hpp"
+#include "Gamebryo/NiSkinInstance.hpp"
 #include "Gamebryo/NiTexture.hpp"
 
 #include <cmath>
@@ -129,6 +130,95 @@ int32_t TestGeometry(NiGeometry* apGeo, bool abLand, IDirect3DBaseTexture9*& arp
 	return -1;
 }
 
+// Geometria skinned de um ator: mesmos filtros de material, sem exigir o buffer da própria geometria
+// (cada partição tem o seu). Cabelo (PROP_Hair) entra.
+int32_t TestSkinned(NiGeometry* apGeo, IDirect3DBaseTexture9*& arpAlphaTexture) {
+	arpAlphaTexture = nullptr;
+	NiSkinInstance* pSkin = apGeo->GetSkinInstance();
+	NiSkinPartition* pPartition = pSkin->m_spSkinPartition.m_pObject;
+	if (!apGeo->GetShader() || !pSkin->m_spSkinData.m_pObject || !pSkin->m_ppkBones || !pPartition ||
+	    !pPartition->m_uiPartitions || !pPartition->m_pkPartitions)
+		return kReject_NoBuffer;
+
+	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+	if (!pShade)
+		return kReject_ShaderType;
+	switch (pShade->m_eShaderType) {
+	case NiShadeProperty::PROP_Lighting:
+	case NiShadeProperty::PROP_PPLighting:
+	case NiShadeProperty::PROP_Lighting30:
+	case NiShadeProperty::PROP_Hair:
+		break;
+	default:
+		return kReject_ShaderType;
+	}
+	if (HasFlag(pShade, BSSP_REFRACTION) || HasFlag(pShade, BSSP_FIRE_REFRACTION) || HasFlag(pShade, BSSP_DECAL) ||
+	    HasFlag(pShade, BSSP_DYNAMIC_DECAL) || HasFlag(pShade, BSSP_ALPHA_DECAL) || HasFlag(pShade, BSSP_1ST_PERSON))
+		return kReject_ShaderFlags;
+
+	// Desmembrado sem nenhuma partição visível.
+	if (pSkin->IsKindOf(*reinterpret_cast<const NiRTTI*>(World::BSDismemberSkinInstanceView::kRTTI)) &&
+	    !reinterpret_cast<World::BSDismemberSkinInstanceView*>(pSkin)->ucIsRenderable)
+		return kReject_NoBuffer;
+
+	if (NiAlphaProperty* pAlpha = apGeo->GetAlphaProperty()) {
+		if (pAlpha->HasAlphaTest())
+			arpAlphaTexture = DiffuseTexture(pShade);
+		else if (pAlpha->GetAlphaBlending())
+			return kReject_Alpha;
+	}
+
+	const float fScale = apGeo->m_kWorld.m_fScale;
+	if (!std::isfinite(fScale) || fabsf(fScale) > 1000.0f)
+		return kReject_Exploded;
+	return -1;
+}
+
+// Nós 3D dos atores das ProcessLists (high e middle-high), sem o jogador (VS ShadowCharacterAndRefl.cpp:38-58).
+// noinline e chamada de dentro do __try de CollectActorNodes: o clang-cl (/EHsc) só protege as chamadas
+// feitas dentro do __try, não os acessos do próprio corpo.
+__declspec(noinline) uint32_t CollectActorNodesImpl(NiNode** appOut, uint32_t auiMax, World::TESObjectREFR* apPlayer) {
+	uint32_t n = 0;
+	{
+		World::ProcessLists* pLists = World::ProcessLists::Get();
+		World::TESObjectREFR** ppActors = pLists->ppActors;
+		for (uint32_t uiLevel = 0; ppActors && uiLevel < 2; uiLevel++) {
+			const uint32_t uiBegin = pLists->uiBegin[uiLevel], uiEnd = pLists->uiEnd[uiLevel];
+			if (uiEnd < uiBegin || uiEnd - uiBegin > 4096)
+				continue;
+			for (uint32_t i = uiBegin; i < uiEnd && n < auiMax; i++) {
+				World::TESObjectREFR* pActor = ppActors[i];
+				if (!pActor || pActor == apPlayer ||
+				    (pActor->uiFlags & (World::TESForm::kFlag_Disabled | World::TESForm::kFlag_NotCastShadows)))
+					continue;
+				World::TESForm* pBase = pActor->pBaseForm;
+				if (!pBase || (pBase->ucFormType != World::TESForm::kType_NPC &&
+				               pBase->ucFormType != World::TESForm::kType_Creature))
+					continue;
+				if (NiNode* pNode = pActor->GetNode())
+					appOut[n++] = pNode;
+			}
+		}
+	}
+	return n;
+}
+
+uint32_t CollectActorNodes(NiNode** appOut, uint32_t auiMax, World::TESObjectREFR* apPlayer) {
+	uint32_t n = 0;
+	__try {
+		n = CollectActorNodesImpl(appOut, auiMax, apPlayer);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		static bool bLogged = false;
+		if (!bLogged) {
+			bLogged = true;
+			_MESSAGE("ERRO: leitura das ProcessLists falhou (uma vez); atores deste frame ignorados.");
+		}
+		n = 0;
+	}
+	return n;
+}
+
 constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
 
 class Walker {
@@ -141,6 +231,25 @@ public:
 		kBoxes.pFrame = &arFrame;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			kBoxes.fMinRadius[i] = afMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
+	}
+
+	// Ator: culling só pela raiz (o bound da geometria skinned fica velho); os filhos herdam a máscara.
+	// Retorna o número de geometrias skinned aceitas.
+	uint32_t WalkActor(NiNode* apRoot) {
+		if (!apRoot || (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
+			return 0;
+		if (apRoot->IsFadeNode() && static_cast<World::BSFadeNodeView*>(apRoot)->fFadeAlpha < 0.25f)
+			return 0;  // ator sumindo (fade) não faz sombra inteira
+		bool bSmall;
+		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, kAllCascades, false, bSmall);
+		if (!uiMask)
+			return 0;
+		rStats.uiActors++;
+		const uint32_t uiBefore = rStats.uiSkinned;
+		bActor = true;
+		WalkTree(apRoot, uiMask);
+		bActor = false;
+		return rStats.uiSkinned - uiBefore;
 	}
 
 	void WalkCell(TESObjectCELL* apCell) {
@@ -185,6 +294,7 @@ private:
 	LightBoxes   kBoxes;
 	uint32_t     uiLandMask = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
+	bool         bActor     = false;  // percorrendo um ator: filhos herdam a máscara da raiz
 
 	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120).
 	void WalkLand(TESObjectCELL* apCell) {
@@ -224,6 +334,8 @@ private:
 	uint32_t ChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
 		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)
 			return 0;
+		if (bActor)
+			return auiParentMask;
 		bool bSmall;
 		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, !bLand, bSmall);
 		if (bSmall)
@@ -241,7 +353,8 @@ private:
 
 			if (NiGeometry* pGeo = pObject->IsGeometry()) {
 				IDirect3DBaseTexture9* pAlphaTexture = nullptr;
-				int32_t iReject = TestGeometry(pGeo, bLand, pAlphaTexture);
+				const bool bSkinned = bActor && pGeo->GetSkinInstance();
+				int32_t iReject = bSkinned ? TestSkinned(pGeo, pAlphaTexture) : TestGeometry(pGeo, bLand, pAlphaTexture);
 				if (iReject >= 0) {
 					rStats.uiRejected[iReject]++;
 				}
@@ -251,9 +364,10 @@ private:
 					rStats.uiGeometry++;
 					rStats.uiAlphaTested += pAlphaTexture != nullptr;
 					rStats.uiLand        += bLand;
+					rStats.uiSkinned     += bSkinned;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture });
+							rOut[i].push_back({ pGeo, pAlphaTexture, bSkinned });
 							rStats.uiPerCascade[i]++;
 						}
 					}
@@ -292,8 +406,8 @@ private:
 
 } // namespace
 
-void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTerrainCascades, CasterLists& arCasters,
-             Stats& arStats) {
+void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTerrainCascades, uint32_t auiActorBits,
+             CasterLists& arCasters, Stats& arStats) {
 	for (std::vector<Caster>& rList : arCasters)
 		rList.clear();
 	arStats = {};
@@ -303,9 +417,27 @@ void Collect(const ShadowFrame& arFrame, float afMinRadiusTexels, uint32_t auiTe
 		return;
 
 	Walker kWalker(arFrame, afMinRadiusTexels, auiTerrainCascades, arCasters, arStats);
-	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
+	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;
+
+	// Atores: ProcessLists (os persistentes não estão nas listas das células) e o jogador à parte.
+	if (auiActorBits & kActors_Npcs) {
+		static NiNode* apNodes[512];
+		const uint32_t uiNodes = CollectActorNodes(apNodes, _countof(apNodes), pPlayer);
+		for (uint32_t i = 0; i < uiNodes; i++)
+			kWalker.WalkActor(apNodes[i]);
+	}
+	if ((auiActorBits & kActors_Player) && pPlayer) {
+		NiNode* pNode = pPlayer->GetNode();
+		const uint32_t uiSkinned = kWalker.WalkActor(pNode);
+		static bool bLogged = false;
+		if (!bLogged && pNode) {
+			bLogged = true;
+			_MESSAGE("Jogador: nó %p, raiz culled %s, %u geometrias skinned aceitas.", pNode,
+			         (pNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não", uiSkinned);
+		}
+	}
 
 	if (pPlayerCell && !pPlayerCell->pWorldSpace) {
 		// Sem worldspace (exterior isolado): só a célula do jogador.

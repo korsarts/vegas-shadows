@@ -10,7 +10,12 @@
 #include "Gamebryo/NiGeometry.hpp"
 #include "Gamebryo/NiGeometryBufferData.hpp"
 #include "Gamebryo/NiGeometryData.hpp"
+#include "Gamebryo/NiSkinData.hpp"
+#include "Gamebryo/NiSkinInstance.hpp"
+#include "Gamebryo/NiSkinPartition.hpp"
 #include "Gamebryo/NiVBChip.hpp"
+
+#include <cmath>
 
 #include <utility>
 
@@ -20,10 +25,14 @@ namespace {
 
 constexpr uint32_t kDrawShape  = 0xE745A0;  // NiDX9Renderer: desenha um NiTriShape já ligado
 constexpr uint32_t kDrawStrips = 0xE74840;  // idem para NiTriStrips
+constexpr uint32_t kDrawPartition = 0xE6D310;  // NiDX9Renderer: desenha uma partição skinned já ligada
+constexpr uint32_t kMaxBones   = 40;        // por partição: c9..c128 (3 registradores por osso)
+constexpr uint32_t kSavedVSConsts = 9 + kMaxBones * 3;  // c0-c3 world, c4-c7 viewproj, c9+ ossos
 constexpr DWORD    kMaxStreams = 4;
 
 NiD3DVertexShaderPtr spVertexShader = nullptr;
 NiD3DPixelShaderPtr  spPixelShader  = nullptr;
+NiD3DVertexShaderPtr spSkinVertexShader  = nullptr;  // skinned: ossos em c9 (PS opaco ou do alpha test)
 NiD3DVertexShaderPtr spAlphaVertexShader = nullptr;  // alpha test: UV + discard
 NiD3DPixelShaderPtr  spAlphaPixelShader  = nullptr;
 
@@ -33,6 +42,67 @@ constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {
 };
 constexpr DWORD kSamplerValues[] = { D3DTADDRESS_WRAP, D3DTADDRESS_WRAP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_POINT };
 static_assert(_countof(kSamplerStates) == _countof(kSamplerValues));
+
+bool HasSkinShaders() {
+	return spSkinVertexShader && spSkinVertexShader->m_hShader;
+}
+
+// Paleta de ossos da partição na CPU (D22, como o RT do VS: core/RtCore.cpp:2178-2190):
+// osso k = boneWorld(m_pusBones[k]) ∘ SkinToBone, 3 linhas (R·s | t) por osso, translação relativa a
+// apCamPos. Sem tocar no NiSkinInstance nem no kPosAdjust do jogo. false = algum osso nulo, podre ou
+// não finito (a geometria é pulada neste frame).
+// Slot de osso podre (item trocado com o Pip-Boy aberto, VS core/SkinBones.h): a vtable tem que estar
+// no .rdata do jogo (0x00FDF000-0x01183000), onde ficam todas as vtables da engine.
+// noinline e chamada de dentro do __try de ComputePalette: o clang-cl (/EHsc) só protege as chamadas
+// feitas dentro do __try, não os acessos do próprio corpo.
+__declspec(noinline) bool ComputePaletteImpl(NiSkinInstance* apSkin, NiSkinPartition::Partition* apPart,
+                                             const NiPoint3* apCamPos, float* apOut) {
+	{
+		NiSkinData* pData = apSkin->m_spSkinData.m_pObject;
+		if (!pData || !pData->m_pkBoneData || !apSkin->m_ppkBones)
+			return false;
+		for (uint32_t k = 0; k < apPart->m_usBones; k++) {
+			const uint32_t g = apPart->m_pusBones[k];
+			if (g >= pData->m_uiBones)
+				return false;
+			NiAVObject* pBone = apSkin->m_ppkBones[g];
+			if (!pBone)
+				return false;
+			const uintptr_t uiVTable = *reinterpret_cast<const uintptr_t*>(pBone);
+			if (uiVTable < 0x00FDF000u || uiVTable >= 0x01183000u)
+				return false;
+			const NiTransform& a = pBone->m_kWorld;
+			const NiTransform& b = pData->m_pkBoneData[g].m_kSkinToBone;
+			const float fScale = a.m_fScale * b.m_fScale;
+			const float fPos[3] = { a.m_Translate.x - apCamPos->x, a.m_Translate.y - apCamPos->y,
+			                        a.m_Translate.z - apCamPos->z };
+			float* m = &apOut[k * 12];
+			for (int r = 0; r < 3; r++) {
+				for (int c = 0; c < 3; c++)
+					m[r * 4 + c] = fScale * (a.m_Rotate.m_pEntry[r][0] * b.m_Rotate.m_pEntry[0][c] +
+					                         a.m_Rotate.m_pEntry[r][1] * b.m_Rotate.m_pEntry[1][c] +
+					                         a.m_Rotate.m_pEntry[r][2] * b.m_Rotate.m_pEntry[2][c]);
+				const float t = a.m_Rotate.m_pEntry[r][0] * b.m_Translate.x + a.m_Rotate.m_pEntry[r][1] * b.m_Translate.y +
+				                a.m_Rotate.m_pEntry[r][2] * b.m_Translate.z;
+				m[r * 4 + 3] = fPos[r] + a.m_fScale * t;
+			}
+			for (int i = 0; i < 12; i++)
+				if (!std::isfinite(m[i]) || fabsf(m[i]) > 1e6f)
+					return false;
+		}
+		return true;
+	}
+}
+
+bool ComputePalette(NiSkinInstance* apSkin, NiSkinPartition::Partition* apPart, const NiPoint3* apCamPos,
+                    float* apOut) {
+	__try {
+		return ComputePaletteImpl(apSkin, apPart, apCamPos, apOut);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		return false;
+	}
+}
 
 bool HasAlphaShaders() {
 	return spAlphaVertexShader && spAlphaPixelShader && spAlphaVertexShader->m_hShader && spAlphaPixelShader->m_hShader;
@@ -117,6 +187,33 @@ void ProbeDraw(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeometry
 		         k->dwCull, k->dwZEnable, k->dwZWrite, k->dwZFunc, k->dwColorWrite, k->kViewport.X, k->kViewport.Y, k->kViewport.Width, k->kViewport.Height);
 }
 
+// Primeira partição skinned: elementos da declaração (tipos de BLENDINDICES/BLENDWEIGHT) e estado do
+// device antes e depois da função de desenho do jogo.
+void ProbeSkinned(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeometry* apGeo,
+                  NiSkinPartition::Partition* apPart) {
+	NiGeometryBufferData* pBuff = apPart->m_pkBuffData;
+	_MESSAGE("[sonda skinned] geometria %p: partição com %u ossos, %u por vértice, %u verts, %u tris, streams %u, FVF 0x%X,"
+	         " decl %p", apGeo, apPart->m_usBones, apPart->m_usBonesPerVertex, apPart->m_usVertices, apPart->m_usTriangles,
+	         pBuff->m_uiStreamCount, pBuff->m_uiFVF, pBuff->m_hDeclaration);
+	if (auto* pDecl = static_cast<IDirect3DVertexDeclaration9*>(pBuff->m_hDeclaration)) {
+		D3DVERTEXELEMENT9 kElements[MAXD3DDECLLENGTH + 1];
+		UINT uiCount = 0;
+		if (SUCCEEDED(pDecl->GetDeclaration(nullptr, &uiCount)) && uiCount <= _countof(kElements) &&
+		    SUCCEEDED(pDecl->GetDeclaration(kElements, &uiCount))) {
+			for (UINT i = 0; i < uiCount && kElements[i].Stream != 0xFF; i++)
+				_MESSAGE("[sonda skinned]   elemento: stream %u offset %u tipo %u uso %u índice %u", kElements[i].Stream,
+				         kElements[i].Offset, kElements[i].Type, kElements[i].Usage, kElements[i].UsageIndex);
+		}
+	}
+	DeviceSnapshot kBefore, kAfter;
+	kBefore.Take(apDevice);
+	ThisCall(kDrawPartition, apRenderer, pBuff, apPart, nullptr);
+	kAfter.Take(apDevice);
+	for (const auto& [pName, k] : { std::pair{ "antes ", &kBefore }, std::pair{ "depois", &kAfter } })
+		_MESSAGE("[sonda skinned] %s: VS %p PS %p decl %p FVF 0x%X RT %p VB0 %p cull %u zfunc %u", pName, k->pVS, k->pPS,
+		         k->pDecl, k->dwFVF, k->pRT, k->pVB, k->dwCull, k->dwZFunc);
+}
+
 } // namespace
 
 bool LoadShaders() {
@@ -127,6 +224,9 @@ bool LoadShaders() {
 		         spVertexShader.m_pObject, spPixelShader.m_pObject);
 		return false;
 	}
+	spSkinVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapSkinned.vso");
+	if (!HasSkinShaders())
+		_MESSAGE("ERRO: shader do mapa skinned não carregado (ISVSShadowMapSkinned.vso); atores sem sombra.");
 	spAlphaVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapAlpha.vso");
 	spAlphaPixelShader  = BSShader::pCreatePixelShader("VegasShadows\\ISVSShadowMapAlpha.pso");
 	if (!HasAlphaShaders())
@@ -165,8 +265,8 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		pDevice->GetStreamSource(i, &pOldVB[i], &uiOldOffset[i], &uiOldStride[i]);
 	IDirect3DIndexBuffer9* pOldIB = nullptr;
 	pDevice->GetIndices(&pOldIB);
-	float fOldVSConst[8 * 4];  // c0-c3 world, c4-c7 viewproj
-	pDevice->GetVertexShaderConstantF(0, fOldVSConst, 8);
+	float fOldVSConst[kSavedVSConsts * 4];
+	pDevice->GetVertexShaderConstantF(0, fOldVSConst, kSavedVSConsts);
 	LPDIRECT3DBASETEXTURE9 pOldTexture = pState->GetTexture(0);
 	DWORD dwOldSamplers[_countof(kSamplerStates)];
 	for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
@@ -182,21 +282,17 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 	uint32_t    uiDrawn = 0;
 	DWORD       dwStreamsUsed = 0;
 	static bool bProbed = false;  // sonda única: a função do jogo troca shader, declaração ou RT?
-	auto DrawCaster = [&](NiGeometry* pGeo) {
-		NiGeometryData*       pData = pGeo->GetModelData();
-		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
+	static bool bProbedSkin = false;
+
+	// Liga streams, IB e declaração/FVF de um buffer; false se ele não serve.
+	auto BindBuffer = [&](NiGeometryBufferData* pBuff) -> bool {
 		if (!pBuff || !pBuff->m_uiVertCount || !pBuff->m_ppkVBChip || pBuff->m_uiStreamCount > kMaxStreams)
-			return;
+			return false;
 		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++) {
 			NiVBChip* pChip = pBuff->m_ppkVBChip[s];
 			if (!pChip || !pChip->m_pkVB)
-				return;
+				return false;
 		}
-
-		D3DXMATRIX kWorld;
-		BuildWorld(pGeo->m_kWorld, arCamPos, kWorld);
-		pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
-
 		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++)
 			pDevice->SetStreamSource(s, pBuff->m_ppkVBChip[s]->m_pkVB, 0, pBuff->m_puiVertexStride[s]);
 		if (pBuff->m_uiStreamCount > dwStreamsUsed)
@@ -207,6 +303,18 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 			pState->SetFVF(pBuff->m_uiFVF, false);
 		else
 			pState->SetDeclaration(static_cast<LPDIRECT3DVERTEXDECLARATION9>(pBuff->m_hDeclaration), false);
+		return true;
+	};
+
+	auto DrawCaster = [&](NiGeometry* pGeo) {
+		NiGeometryData*       pData = pGeo->GetModelData();
+		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
+		if (!BindBuffer(pBuff))
+			return;
+
+		D3DXMATRIX kWorld;
+		BuildWorld(pGeo->m_kWorld, arCamPos, kWorld);
+		pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
 
 		// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
 		const uint16_t usDirty = pData->m_usDirtyFlags;
@@ -221,7 +329,57 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		uiDrawn++;
 	};
 
+	// Skinned: por partição, com a paleta de ossos em c9 (o world já está nos ossos).
+	float fPalette[kMaxBones * 12];
+	auto DrawSkinned = [&](NiGeometry* pGeo) {
+		NiSkinInstance*  pSkin = pGeo->GetSkinInstance();
+		NiSkinPartition* pPart = pSkin ? pSkin->m_spSkinPartition.m_pObject : nullptr;
+		if (!pPart || !pPart->m_pkPartitions)
+			return;
+		auto* pDismember = pSkin->IsKindOf(*reinterpret_cast<const NiRTTI*>(World::BSDismemberSkinInstanceView::kRTTI))
+		                   ? reinterpret_cast<World::BSDismemberSkinInstanceView*>(pSkin) : nullptr;
+		for (uint32_t p = 0; p < pPart->m_uiPartitions; p++) {
+			NiSkinPartition::Partition& kPart = pPart->m_pkPartitions[p];
+			if (kPart.m_usBones > kMaxBones) {
+				static bool bLogged = false;
+				if (!bLogged) {
+					bLogged = true;
+					_MESSAGE("Aviso: partição skinned com %u ossos (máx. %u) pulada (geometria %p); outras assim não são logadas.",
+					         kPart.m_usBones, kMaxBones, pGeo);
+				}
+				continue;
+			}
+			if (!kPart.m_pkBuffData || !kPart.m_pusBones || !kPart.m_usBones)
+				continue;
+			if (pDismember && pDismember->pPartitions && int32_t(p) < pDismember->iPartitions &&
+			    !pDismember->pPartitions[p].ucEnabled)
+				continue;
+			if (!ComputePalette(pSkin, &kPart, &arCamPos, fPalette))
+				return;  // osso podre ou não finito: a geometria inteira fica de fora neste frame
+			if (!BindBuffer(kPart.m_pkBuffData))
+				continue;
+			pDevice->SetVertexShaderConstantF(9, fPalette, kPart.m_usBones * 3);
+			if (!bProbedSkin) {
+				bProbedSkin = true;
+				ProbeSkinned(pDevice, pRenderer, pGeo, &kPart);
+			}
+			else {
+				ThisCall(kDrawPartition, pRenderer, kPart.m_pkBuffData, &kPart, nullptr);
+			}
+			uiDrawn++;
+		}
+	};
+
+	auto BindAlphaSampler = [&]() {
+		if (bTouchedSampler)
+			return;
+		bTouchedSampler = true;
+		for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
+			pState->SetSamplerState(0, kSamplerStates[i], kSamplerValues[i], false);
+	};
+
 	const bool bAlpha = HasAlphaShaders();
+	const bool bSkin  = HasSkinShaders();
 	for (uint32_t b = 0; b < auiCount; b++) {
 		const Batch& kBatch = apBatches[b];
 		if (kBatch.pCasters->empty())
@@ -229,33 +387,48 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		pDevice->SetViewport(&kBatch.kViewport);
 		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(kBatch.pViewProj), 4);
 
-		// Opacos primeiro (sem discard, early-Z); sem os shaders de alpha, tudo vai como opaco.
+		// 1) Opacos estáticos (sem discard, early-Z); sem os shaders de alpha, o alpha vai como opaco.
+		pState->SetVertexShader(spVertexShader->m_hShader, false);
+		pState->SetPixelShader(spPixelShader->m_hShader, false);
 		for (const CasterWalk::Caster& kCaster : *kBatch.pCasters)
-			if (!kCaster.pAlphaTexture || !bAlpha)
+			if (!kCaster.bSkinned && (!kCaster.pAlphaTexture || !bAlpha))
 				DrawCaster(kCaster.pGeometry);
-		if (!bAlpha)
-			continue;
 
-		bool bAlphaPass = false;
-		for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-			if (!kCaster.pAlphaTexture)
-				continue;
-			if (!bAlphaPass) {
-				bAlphaPass = true;
-				pState->SetVertexShader(spAlphaVertexShader->m_hShader, false);
-				pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
-				if (!bTouchedSampler) {
-					bTouchedSampler = true;
-					for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
-						pState->SetSamplerState(0, kSamplerStates[i], kSamplerValues[i], false);
+		// 2) Estáticos com alpha test.
+		if (bAlpha) {
+			bool bAlphaPass = false;
+			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
+				if (kCaster.bSkinned || !kCaster.pAlphaTexture)
+					continue;
+				if (!bAlphaPass) {
+					bAlphaPass = true;
+					pState->SetVertexShader(spAlphaVertexShader->m_hShader, false);
+					pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
+					BindAlphaSampler();
 				}
+				pState->SetTexture(0, kCaster.pAlphaTexture);
+				DrawCaster(kCaster.pGeometry);
 			}
-			pState->SetTexture(0, kCaster.pAlphaTexture);
-			DrawCaster(kCaster.pGeometry);
 		}
-		if (bAlphaPass) {
-			pState->SetVertexShader(spVertexShader->m_hShader, false);
-			pState->SetPixelShader(spPixelShader->m_hShader, false);
+
+		// 3) Skinned (atores): PS opaco, ou o do alpha test (cabelo).
+		if (bSkin) {
+			bool bSkinPass = false;
+			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
+				if (!kCaster.bSkinned)
+					continue;
+				if (!bSkinPass) {
+					bSkinPass = true;
+					pState->SetVertexShader(spSkinVertexShader->m_hShader, false);
+				}
+				const bool bCut = kCaster.pAlphaTexture && bAlpha;
+				pState->SetPixelShader(bCut ? spAlphaPixelShader->m_hShader : spPixelShader->m_hShader, false);
+				if (bCut) {
+					BindAlphaSampler();
+					pState->SetTexture(0, kCaster.pAlphaTexture);
+				}
+				DrawSkinned(kCaster.pGeometry);
+			}
 		}
 	}
 
@@ -265,7 +438,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 		for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
 			pState->SetSamplerState(0, kSamplerStates[i], dwOldSamplers[i], false);
 	}
-	pDevice->SetVertexShaderConstantF(0, fOldVSConst, 8);
+	pDevice->SetVertexShaderConstantF(0, fOldVSConst, kSavedVSConsts);
 	for (DWORD i = 0; i < kMaxStreams; i++) {
 		if (pOldVB[i] || i < dwStreamsUsed)
 			pDevice->SetStreamSource(i, pOldVB[i], uiOldOffset[i], uiOldStride[i]);

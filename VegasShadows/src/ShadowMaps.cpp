@@ -166,8 +166,8 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 	                       arFrame))
 		return false;
 
-	CasterWalk::Collect(arFrame, Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(), kCasters,
-	                    arStats);
+	CasterWalk::Collect(arFrame, Settings::fMinRadiusTexels.Float(), Settings::uTerrainCascades.UInt(),
+	                    Settings::uActorShadows.UInt(), kCasters, arStats);
 	return true;
 }
 

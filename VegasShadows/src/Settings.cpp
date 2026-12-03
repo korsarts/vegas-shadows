@@ -16,6 +16,7 @@ CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
 CustomGameSetting uCascadeRes;
 CustomGameSetting uTerrainCascades;
+CustomGameSetting uActorShadows;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
 CustomGameSetting fSunGlide;
@@ -57,6 +58,7 @@ void Load() {
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
 	uTerrainCascades.Initialize("iVSTerrainCascades", ReadUInt("Shadows", "uTerrainCascades", 4));
+	uActorShadows.Initialize("iVSActorShadows", ReadUInt("Shadows", "uActorShadows", 3));
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 1) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
 	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
@@ -68,7 +70,7 @@ void Load() {
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
 	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
-	_MESSAGE("  iVSTerrainCascades=%u", uTerrainCascades.UInt());
+	_MESSAGE("  iVSTerrainCascades=%u iVSActorShadows=%u", uTerrainCascades.UInt(), uActorShadows.UInt());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f", bQuantizeSun.Bool(), fSunStep.Float(), fSunGlide.Float());
 }
 
