@@ -119,8 +119,15 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
         return 1.0f;
 
     float3 normal = ReconstructNormal(uv, pos, viewZ);
-    float nDotL = saturate(dot(normal, SunData.xyz));
+    float nDotLRaw = dot(normal, SunData.xyz);
+    float nDotL = saturate(nDotLRaw);
     nDotLOut = nDotL;
+    // Face de costas para o sol fica fora da máscara (D31). O jogo já deixa essa face só com o
+    // ambiente, e o apply é calibrado para levar a face acesa ao nível do ambiente: aqui o neutro é
+    // luz = 1. Antes, o atlas decidia, com resultado dependente da câmera (troca de cascata, offset
+    // máximo, saída do quadrante), e a parede clareava ou escurecia ao girar a câmera (19º teste).
+    // A rampa fica abaixo de zero para o ruído da normal no chão com sol baixo (N·L ≈ 0,05) não piscar.
+    float facing = smoothstep(-0.1f, -0.02f, nDotLRaw);
     float slope = Mode.y > 0.5f ? sqrt(saturate(1.0f - nDotL * nDotL)) : 1.0f - nDotL;
     // Piso: com o sol a pino, o plano voltado para ele tem inclinação ≈ 0 e ficava só com o bias
     // constante. Ali a normal ≈ direção do sol, então o piso age como bias de profundidade sem deslocar
@@ -138,7 +145,7 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
         // Última cascata: sem fade na borda da esfera (ela anda com a câmera). A esfera contém a
         // fatia inteira, então o fim do alcance fica por conta do fade pela distância em Main.
         float lit = SampleCascade(pos, normal, offset0 * slope, cascade);
-        return lit < 0.0f ? 1.0f : lit;
+        return lerp(1.0f, lit < 0.0f ? 1.0f : lit, facing);
     }
 
     // Cada cascata com o próprio offset: com o offset da anterior, a seguinte trazia a acne dela
@@ -147,9 +154,9 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
     float lit0 = SampleCascade(pos, normal, offset0 * slope, cascade);
     lit0 = lit0 < 0.0f ? 1.0f : lit0;
     if (blend <= 0.0f)
-        return lit0;
+        return lerp(1.0f, lit0, facing);
     float lit1 = SampleCascade(pos, normal, offset1 * slope, cascade + 1.0f);
-    return lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend);
+    return lerp(1.0f, lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend), facing);
 }
 
 PixelOutput Main(PixelInput input) {
