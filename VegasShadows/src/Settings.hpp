@@ -24,12 +24,13 @@ enum DebugMode : uint32_t {
 };
 
 extern CustomGameSetting bEnabled;    // iVSEnabled
+extern CustomGameSetting uPreset;     // iVSPreset: 0 = personalizado, 1-4 = Low/Medium/High/Ultra (aplicado ao mudar)
 extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting bFrameStats; // iVSFrameStats
 extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo
 
-// Sombra. Ajustáveis ao vivo, exceto a resolução, lida só na carga.
+// Sombra. Todas ajustáveis ao vivo; a resolução recria o atlas no próximo frame.
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
 extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
@@ -52,10 +53,27 @@ extern CustomGameSetting uSlopeMode;       // iVSSlopeMode: inclinação do norm
 extern CustomGameSetting fSlopeBias;       // fVSSlopeBias: slope-scaled bias no atlas, em texels × (variação de z por texel) (padrão 3, D28)
 extern CustomGameSetting fSlopeMin;        // fVSSlopeMin: piso (0..1) da inclinação do normal offset (padrão 1 = offset cheio, D29)
 
+enum Preset : uint32_t {
+	kPreset_Custom = 0,
+	kPreset_Low    = 1,
+	kPreset_Medium = 2,
+	kPreset_High   = 3,  // = padrões do Load()
+	kPreset_Ultra  = 4,
+	kPreset_Count
+};
+
 void Load();
+// Chamado 1×/frame pelo hook: se iVSPreset mudou para 1-4, grava os valores do preset nas opções e no INI.
+void ApplyPresetIfChanged();
+// Grava a resolução por cascata na opção e no INI (fallback quando o atlas não pôde ser criado).
+void WriteCascadeRes(uint32_t auiRes);
 
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
-inline uint32_t CascadeRes() { uint32_t u = uCascadeRes.UInt(); return u < 512 ? 512 : (u > 4096 ? 4096 : u); }
+// Lado de cada cascata: só 1024, 2048 ou 4096 (potência de 2 arredondada para baixo).
+inline uint32_t CascadeRes() {
+	uint32_t u = uCascadeRes.UInt();
+	return u >= 4096 ? 4096 : (u >= 2048 ? 2048 : 1024);
+}
 // Dump: o hook salva o atlas e passa para 2; o efeito salva a máscara e o blur e volta para 0.
 enum DebugSkip : uint32_t {
 	kSkip_Casters = 1,  // o hook limpa o atlas mas não desenha os casters

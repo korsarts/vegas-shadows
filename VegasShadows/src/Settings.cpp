@@ -3,6 +3,7 @@
 namespace Settings {
 
 CustomGameSetting bEnabled;
+CustomGameSetting uPreset;
 CustomGameSetting uDebugMode;
 CustomGameSetting uDump;
 CustomGameSetting bFrameStats;
@@ -44,14 +45,109 @@ float ReadFloat(const char* apSection, const char* apKey, float afDefault) {
 	float fValue = strtof(cValue, &pEnd);
 	return pEnd != cValue ? fValue : afDefault;
 }
+
+void WriteUInt(const char* apSection, const char* apKey, uint32_t auiValue) {
+	char cValue[16];
+	sprintf_s(cValue, "%u", auiValue);
+	WritePrivateProfileStringA(apSection, apKey, cValue, kIniPath);
+}
+
+void WriteFloat(const char* apSection, const char* apKey, float afValue) {
+	char cValue[32];
+	sprintf_s(cValue, "%g", afValue);
+	WritePrivateProfileStringA(apSection, apKey, cValue, kIniPath);
+}
+
+// Valores de cada preset. As chaves do INI são as mesmas que o Load() lê. O High repete os padrões.
+struct PresetValues {
+	uint32_t uiCascadeRes;
+	float    fDistance;
+	uint32_t uiLodObjects;
+	uint32_t uiLodTerrain;
+	float    fMinRadiusTexels;
+	uint32_t uiTreeShadows;
+};
+constexpr const char*  kPresetNames[kPreset_Count] = { "personalizado", "Low", "Medium", "High", "Ultra" };
+constexpr PresetValues kPresets[kPreset_Count] = {
+	{},                                 // personalizado: não usado
+	{ 1024,  6000.0f, 0, 2, 4.0f, 1 },  // Low
+	{ 2048,  8000.0f, 2, 4, 3.0f, 3 },  // Medium
+	{ 2048, 10000.0f, 4, 4, 2.0f, 3 },  // High
+	{ 4096, 14000.0f, 4, 4, 1.5f, 3 },  // Ultra
+};
+
+uint32_t uiLastPreset     = 0;
+bool     bLoggedBadPreset = false;
+
+// As opções que o preset controla ainda batem com os valores dele? (os valores vêm de constantes ou do INI
+// escrito com %g, então a comparação exata basta)
+bool MatchesPreset(const PresetValues& k) {
+	return CascadeRes() == k.uiCascadeRes && fDistance.Float() == k.fDistance && uLodObjects.UInt() == k.uiLodObjects &&
+	       uLodTerrain.UInt() == k.uiLodTerrain && fMinRadiusTexels.Float() == k.fMinRadiusTexels &&
+	       uTreeShadows.UInt() == k.uiTreeShadows;
+}
 } // namespace
 
-// Opções de teste e da sombra. O INI completo (simpleini) e o MCM entram na Fase 5.
+void WriteCascadeRes(uint32_t auiRes) {
+	uCascadeRes.uValue.u = auiRes;
+	WriteUInt("Shadows", "uCascadeResolution", auiRes);
+}
+
+void ApplyPresetIfChanged() {
+	const uint32_t uiPreset = uPreset.UInt();
+	if (uiPreset == uiLastPreset) {
+		// Uma opção do preset mudou à parte (SetGS, MCM ou fallback da resolução): passa a personalizado,
+		// para que escolher o mesmo preset de novo volte a aplicá-lo.
+		if (uiPreset != kPreset_Custom && uiPreset < kPreset_Count && !MatchesPreset(kPresets[uiPreset])) {
+			uPreset.uValue.u = uiLastPreset = kPreset_Custom;
+			WriteUInt("General", "uPreset", kPreset_Custom);
+			_MESSAGE("Preset: uma opção mudou à parte; agora personalizado.");
+		}
+		return;
+	}
+	if (uiPreset >= kPreset_Count) {
+		if (!bLoggedBadPreset) {
+			bLoggedBadPreset = true;
+			_MESSAGE("Aviso: iVSPreset %u inválido (0-%u). Ignorado.", uiPreset, kPreset_Count - 1);
+		}
+		return;
+	}
+	uiLastPreset = uiPreset;
+	WriteUInt("General", "uPreset", uiPreset);
+	if (uiPreset == kPreset_Custom) {
+		_MESSAGE("Preset: personalizado (valores mantidos).");
+		return;
+	}
+
+	const PresetValues& k = kPresets[uiPreset];
+	uCascadeRes.uValue.u      = k.uiCascadeRes;
+	fDistance.uValue.f        = k.fDistance;
+	uLodObjects.uValue.u      = k.uiLodObjects;
+	uLodTerrain.uValue.u      = k.uiLodTerrain;
+	fMinRadiusTexels.uValue.f = k.fMinRadiusTexels;
+	uTreeShadows.uValue.u     = k.uiTreeShadows;
+
+	WriteUInt("Shadows", "uCascadeResolution", k.uiCascadeRes);
+	WriteFloat("Shadows", "fDistance", k.fDistance);
+	WriteUInt("Shadows", "uLodObjectCascades", k.uiLodObjects);
+	WriteUInt("Shadows", "uLodTerrainCascades", k.uiLodTerrain);
+	WriteFloat("Shadows", "fMinRadiusTexels", k.fMinRadiusTexels);
+	WriteUInt("Shadows", "uTreeShadows", k.uiTreeShadows);
+
+	_MESSAGE("Preset %u (%s) aplicado e gravado no INI: iVSCascadeRes=%u fVSDistance=%.0f iVSLodObjects=%u"
+	         " iVSLodTerrain=%u fVSMinRadiusTexels=%.1f iVSTreeShadows=%u",
+	         uiPreset, kPresetNames[uiPreset], k.uiCascadeRes, k.fDistance, k.uiLodObjects, k.uiLodTerrain,
+	         k.fMinRadiusTexels, k.uiTreeShadows);
+}
+
+// Lê o INI (GetPrivateProfile, D6) e cria as opções. Seções: General, Shadows, Bias e Debug.
 void Load() {
 	const bool bIni = GetFileAttributesA(kIniPath) != INVALID_FILE_ATTRIBUTES;
 	_MESSAGE("Configuração: %s", bIni ? kIniPath : "INI não encontrado, usando os padrões");
 
 	bEnabled.Initialize("iVSEnabled", static_cast<uint32_t>(ReadUInt("General", "bEnabled", 1) != 0));
+	uPreset.Initialize("iVSPreset", ReadUInt("General", "uPreset", kPreset_Custom));
+	uiLastPreset = uPreset.UInt();  // na carga os valores já vêm do INI: não reaplica
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
 	uDump.Initialize("iVSDump", 0u);
 	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
@@ -73,14 +169,14 @@ void Load() {
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 1) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
 	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
-	fDepthBias.Initialize("fVSDepthBias", ReadFloat("Shadows", "fDepthBias", 0.0002f));
-	fNormalOffset.Initialize("fVSNormalOffset", ReadFloat("Shadows", "fNormalOffset", 2.5f));
-	uSlopeMode.Initialize("iVSSlopeMode", ReadUInt("Shadows", "uSlopeMode", 1));
-	fSlopeBias.Initialize("fVSSlopeBias", ReadFloat("Shadows", "fSlopeBias", 3.0f));
-	fSlopeMin.Initialize("fVSSlopeMin", ReadFloat("Shadows", "fSlopeMin", 1.0f));
+	fDepthBias.Initialize("fVSDepthBias", ReadFloat("Bias", "fDepthBias", 0.0002f));
+	fNormalOffset.Initialize("fVSNormalOffset", ReadFloat("Bias", "fNormalOffset", 2.5f));
+	uSlopeMode.Initialize("iVSSlopeMode", ReadUInt("Bias", "uSlopeMode", 1));
+	fSlopeBias.Initialize("fVSSlopeBias", ReadFloat("Bias", "fSlopeBias", 3.0f));
+	fSlopeMin.Initialize("fVSSlopeMin", ReadFloat("Bias", "fSlopeMin", 1.0f));
 
-	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
-	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
+	_MESSAGE("  iVSEnabled=%u iVSPreset=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
+	         bEnabled.Bool(), uPreset.UInt(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
 	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSHandoverBlend=%.0f", fDistance.Float(), fCascadeLambda.Float(),
 	         fHandoverBlend.Float());
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
