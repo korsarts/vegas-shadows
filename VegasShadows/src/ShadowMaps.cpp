@@ -4,6 +4,7 @@
 #include "CasterDraw.hpp"
 #include "CasterWalk.hpp"
 #include "FrameStats.hpp"
+#include "FullscreenPass.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
 #include "Sun.hpp"
@@ -13,7 +14,6 @@
 #include "Bethesda/TESMain.hpp"
 #include "Gamebryo/NiCamera.hpp"
 #include "Gamebryo/NiDX9Renderer.hpp"
-#include "Misc/BSD3DTexture.hpp"
 
 #include <vector>
 
@@ -30,10 +30,9 @@ constexpr uint32_t kExpectedTarget = 0x00871290;
 
 uint32_t           uiCascadeRes     = 2048;
 uint32_t           uiAtlasSize      = 4096;  // 2×2 cascatas
-IDirect3DTexture9* pAtlas           = nullptr;  // referência própria (o wrapper tem outra)
+IDirect3DTexture9* pAtlas           = nullptr;
 IDirect3DSurface9* pAtlasSurface    = nullptr;
 IDirect3DSurface9* pAtlasDepth      = nullptr;
-NiTexturePtr       spAtlasTexture   = nullptr;
 uint32_t           uiOrigTarget     = 0;
 uint32_t           uiLastAtlasFrame = UINT32_MAX;
 bool               bLoggedFirstDraw = false;
@@ -44,7 +43,6 @@ void ReleaseResources() {
 	if (pAtlasSurface) { pAtlasSurface->Release(); pAtlasSurface = nullptr; }
 	if (pAtlas)        { pAtlas->Release();        pAtlas        = nullptr; }
 	if (pAtlasDepth)   { pAtlasDepth->Release();   pAtlasDepth   = nullptr; }
-	spAtlasTexture = nullptr;  // o NiDX9TextureData solta a referência dele
 	g_kShadowFrame.bValid = false;
 }
 
@@ -62,10 +60,7 @@ bool CreateResources() {
 		ReleaseResources();
 		return false;
 	}
-	pAtlas->AddRef();  // a referência criada vai para o wrapper
-	spAtlasTexture = BSD3DTexture::CreateObject(pAtlas);
-	_MESSAGE("Atlas criado: %ux%u R32F + D24S8 (%p, %p, NiTexture %p)", uiAtlasSize, uiAtlasSize, pAtlas, pAtlasDepth,
-	         spAtlasTexture.m_pObject);
+	_MESSAGE("Atlas criado: %ux%u R32F + D24S8 (%p, %p)", uiAtlasSize, uiAtlasSize, pAtlas, pAtlasDepth);
 	return true;
 }
 
@@ -168,6 +163,10 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			g_kShadowFrame.bValid  = PrepareFrame(g_kShadowFrame, kStats);
 			g_kShadowFrame.uiFrame = uiFrame;
 			uint32_t uiDrawn = DrawAtlas(g_kShadowFrame);
+			if (Settings::DumpStage() == 1) {
+				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
+				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame
+			}
 			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn);
 			uiLastAtlasFrame = uiFrame;
 			bDrew = true;
@@ -219,8 +218,8 @@ void ReloadShaders() {
 	CasterDraw::LoadShaders();
 }
 
-NiTexture* GetAtlasTexture() {
-	return spAtlasTexture.m_pObject;
+IDirect3DTexture9* GetAtlasD3D() {
+	return pAtlas;
 }
 
 uint32_t GetAtlasSize() {

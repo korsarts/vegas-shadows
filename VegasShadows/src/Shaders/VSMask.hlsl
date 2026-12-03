@@ -1,4 +1,4 @@
-// Pass 0: máscara de sombra (R = luz, 1 = sem sombra; G = depth linear / far).
+// Pass manual 1: máscara de sombra (R = luz, 1 = sem sombra; G = depth linear / far).
 // Reconstrói a posição a partir do INTZ, estima a normal por 3 amostras, desloca a posição pela
 // normal (normal offset) e amostra a cascata Near com PCF 3x3 B-spline.
 // Referências: VS hlsl/NewVegas/Effects/SunShadows.fx.hlsl:152-274, Shaders/Includes/Shadow.hlsl:528-600.

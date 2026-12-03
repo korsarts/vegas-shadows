@@ -4,7 +4,7 @@ namespace Settings {
 
 CustomGameSetting bEnabled;
 CustomGameSetting uDebugMode;
-CustomGameSetting uApplyMode;
+CustomGameSetting uDump;
 CustomGameSetting bFrameStats;
 CustomGameSetting fNearDistance;
 CustomGameSetting fDarkness;
@@ -37,7 +37,7 @@ void Load() {
 
 	bEnabled.Initialize("iVSEnabled", static_cast<uint32_t>(ReadUInt("General", "bEnabled", 1) != 0));
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
-	uApplyMode.Initialize("iVSApplyMode", ReadUInt("Debug", "uApplyMode", kApply_Blend));
+	uDump.Initialize("iVSDump", 0u);
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 
 	fNearDistance.Initialize("fVSNearDistance", ReadFloat("Shadows", "fNearDistance", 3000.0f));
@@ -47,8 +47,8 @@ void Load() {
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
 
-	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSApplyMode=%u iVSFrameStats=%u",
-	         bEnabled.Bool(), uDebugMode.UInt(), uApplyMode.UInt(), bFrameStats.Bool());
+	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u",
+	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool());
 	_MESSAGE("  fVSNearDistance=%.0f fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
 	         fNearDistance.Float(), fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());

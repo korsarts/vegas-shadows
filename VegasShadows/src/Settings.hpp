@@ -20,15 +20,9 @@ enum DebugMode : uint32_t {
 	kDebug_Count
 };
 
-enum ApplyMode : uint32_t {
-	kApply_Blend = 0,  // blend multiplicativo, sem ler a cena
-	kApply_Copy  = 1,  // plano B: cópia da cena (StretchRect) lida pelo pass de aplicação
-	kApply_Count
-};
-
 extern CustomGameSetting bEnabled;    // iVSEnabled
 extern CustomGameSetting uDebugMode;  // iVSDebugMode
-extern CustomGameSetting uApplyMode;  // iVSApplyMode
+extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting bFrameStats; // iVSFrameStats
 
 // Sombra (Fase 2). Ajustáveis ao vivo, exceto a resolução, lida só na carga.
@@ -43,6 +37,8 @@ void Load();
 
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 inline uint32_t CascadeRes() { uint32_t u = uCascadeRes.UInt(); return u < 512 ? 512 : (u > 4096 ? 4096 : u); }
-inline uint32_t ApplyMode() { uint32_t u = uApplyMode.UInt(); return u < kApply_Count ? u : kApply_Blend; }
+// Dump: o hook salva o atlas e passa para 2; o efeito salva a máscara e o blur e volta para 0.
+inline uint32_t DumpStage() { return uDump.UInt(); }
+inline void     SetDumpStage(uint32_t auiStage) { uDump.uValue.u = auiStage; }
 
 } // namespace Settings

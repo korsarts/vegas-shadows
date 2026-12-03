@@ -13,6 +13,8 @@
 #include "Gamebryo/NiGeometryData.hpp"
 #include "Gamebryo/NiVBChip.hpp"
 
+#include <utility>
+
 namespace CasterDraw {
 
 namespace {
@@ -48,6 +50,55 @@ void BuildWorld(const NiTransform& arXf, const NiPoint3& arCamPos, D3DXMATRIX& a
 	arOut._42 = arXf.m_Translate.y - arCamPos.y;
 	arOut._43 = arXf.m_Translate.z - arCamPos.z;
 	arOut._44 = 1.0f;
+}
+
+struct DeviceSnapshot {
+	IDirect3DVertexShader9*      pVS   = nullptr;
+	IDirect3DPixelShader9*       pPS   = nullptr;
+	IDirect3DVertexDeclaration9* pDecl = nullptr;
+	IDirect3DSurface9*           pRT   = nullptr;
+	IDirect3DVertexBuffer9*      pVB   = nullptr;
+	DWORD                        dwFVF = 0;
+	DWORD                        dwCull = 0, dwZFunc = 0, dwColorWrite = 0;
+	D3DVIEWPORT9                 kViewport = {};
+
+	void Take(IDirect3DDevice9* apDevice) {
+		UINT uiOffset, uiStride;
+		apDevice->GetVertexShader(&pVS);
+		apDevice->GetPixelShader(&pPS);
+		apDevice->GetVertexDeclaration(&pDecl);
+		apDevice->GetRenderTarget(0, &pRT);
+		apDevice->GetStreamSource(0, &pVB, &uiOffset, &uiStride);
+		apDevice->GetFVF(&dwFVF);
+		apDevice->GetRenderState(D3DRS_CULLMODE, &dwCull);
+		apDevice->GetRenderState(D3DRS_ZFUNC, &dwZFunc);
+		apDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &dwColorWrite);
+		apDevice->GetViewport(&kViewport);
+		// Só os ponteiros interessam; solta as referências já.
+		for (IUnknown* p : { (IUnknown*)pVS, (IUnknown*)pPS, (IUnknown*)pDecl, (IUnknown*)pRT, (IUnknown*)pVB })
+			if (p)
+				p->Release();
+	}
+};
+
+// Primeira geometria do primeiro frame: desenha com a função do jogo e loga o estado do device
+// antes e depois, para saber se ela troca shader, declaração ou render target.
+void ProbeDraw(IDirect3DDevice9* apDevice, NiDX9Renderer* apRenderer, NiGeometry* apGeo, NiGeometryBufferData* apBuff) {
+	DeviceSnapshot kBefore, kAfter;
+	kBefore.Take(apDevice);
+	ThisCall(apGeo->IsTriStrips() ? kDrawStrips : kDrawShape, apRenderer, apGeo);
+	kAfter.Take(apDevice);
+
+	_MESSAGE("[sonda] geometria %p (%s): verts %u, tris %u, tipo %u, streams %u, stride0 %u, FVF 0x%X, decl %p, IB %p,"
+	         " base %u, índices %u", apGeo, apGeo->IsTriStrips() ? "strips" : "shape", apBuff->m_uiVertCount,
+	         apBuff->m_uiTriCount, apBuff->m_eType, apBuff->m_uiStreamCount,
+	         apBuff->m_puiVertexStride ? apBuff->m_puiVertexStride[0] : 0, apBuff->m_uiFVF, apBuff->m_hDeclaration,
+	         apBuff->m_pkIB, apBuff->m_uiBaseVertexIndex, apBuff->m_uiIndexCount);
+	_MESSAGE("[sonda] nossos: VS %p PS %p", spVertexShader->m_hShader, spPixelShader->m_hShader);
+	for (const auto& [pName, k] : { std::pair{ "antes ", &kBefore }, std::pair{ "depois", &kAfter } })
+		_MESSAGE("[sonda] %s: VS %p PS %p decl %p FVF 0x%X RT %p VB0 %p cull %u zfunc %u colorwrite 0x%X"
+		         " viewport %u,%u %ux%u", pName, k->pVS, k->pPS, k->pDecl, k->dwFVF, k->pRT, k->pVB, k->dwCull,
+		         k->dwZFunc, k->dwColorWrite, k->kViewport.X, k->kViewport.Y, k->kViewport.Width, k->kViewport.Height);
 }
 
 } // namespace
@@ -97,8 +148,9 @@ uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFr
 	pState->SetPixelShader(spPixelShader->m_hShader, false);
 	pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(&arFrame.kViewProj), 4);
 
-	uint32_t uiDrawn = 0;
-	DWORD    dwStreamsUsed = 0;
+	uint32_t    uiDrawn = 0;
+	DWORD       dwStreamsUsed = 0;
+	static bool bProbed = false;  // sonda única: a função do jogo troca shader, declaração ou RT?
 	for (NiGeometry* pGeo : arCasters) {
 		NiGeometryData*       pData = pGeo->GetModelData();
 		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
@@ -130,7 +182,13 @@ uint32_t Draw(const std::vector<NiGeometry*>& arCasters, const ShadowFrame& arFr
 
 		// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
 		const uint16_t usDirty = pData->m_usDirtyFlags;
-		ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
+		if (!bProbed) {
+			bProbed = true;
+			ProbeDraw(pDevice, pRenderer, pGeo, pBuff);
+		}
+		else {
+			ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
+		}
 		pData->m_usDirtyFlags = usDirty;
 		uiDrawn++;
 	}

@@ -3,7 +3,7 @@
 // Fase 2: a cada frame de exterior calcula o sol e a cascata Near, percorre as células carregadas
 // e desenha a geometria estática opaca no quadrante 0 do atlas. O resultado fica em g_kShadowFrame.
 
-class NiTexture;
+struct IDirect3DTexture9;
 
 namespace ShadowMaps {
 
@@ -16,8 +16,8 @@ void OnDeviceReset(bool abBeforeReset);
 // Recarrega os shaders do mapa (mensagem "Shader Loader" tipo 0).
 void ReloadShaders();
 
-// Atlas como NiTexture, para o efeito de tela (nullptr se não existir).
-NiTexture* GetAtlasTexture();
-uint32_t   GetAtlasSize();
+// Atlas para os passes manuais do efeito de tela (nullptr se não existir).
+IDirect3DTexture9* GetAtlasD3D();
+uint32_t           GetAtlasSize();
 
 } // namespace ShadowMaps

@@ -2,10 +2,10 @@
 // Efeito de tela do Vegas Shadows, registrado no Depth Resolve com PrependPostDepthEffect.
 // Roda logo depois da resolução do depth e antes da água e dos transparentes (DR main.cpp:112-132).
 //
-// Cadeia:
-//   0 Mask : INTZ + atlas -> máscara (G16R16F: R = luz, G = depth linear / far)
-//   1 Blur : máscara -> máscara suavizada (bilateral por profundidade)
-//   2 Apply: máscara suavizada (+ INTZ, atlas e máscara crua nos modos debug, cópia da cena no plano B) -> cena
+// Cadeia (máscara e blur desenhados pelo device, ver FullscreenPass.hpp; a engine só faz o Apply):
+//   Mask : INTZ + atlas -> máscara (G16R16F: R = luz, G = depth linear / far)
+//   Blur : máscara (+ atlas nos modos debug) -> máscara suavizada (bilateral por profundidade)
+//   Apply: máscara suavizada + INTZ -> cena (blend multiplicativo)
 
 class ImageSpaceEffect;
 
@@ -17,7 +17,7 @@ ImageSpaceEffect* Init();
 // Recarrega os shaders (mensagem "Shader Loader" tipo 0).
 void ReloadShaders();
 
-// Recursos D3DPOOL_DEFAULT próprios (cópia da cena do plano B).
+// Máscara e blur ficam em D3DPOOL_DEFAULT: liberar antes do reset, recriar depois.
 void OnDeviceReset(bool abBeforeReset);
 
 // Resolução usada pela engine para o render target da cena (letterbox ou tela).

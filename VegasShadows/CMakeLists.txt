@@ -60,6 +60,7 @@ add_library(VegasShadows SHARED
   src/Cascades.cpp
   src/CasterWalk.cpp
   src/CasterDraw.cpp
+  src/FullscreenPass.cpp
   src/FrameStats.cpp
   ${GAME_SOURCES}
   "${EXT}/dr/shared/Utils/DebugLog.cpp"
