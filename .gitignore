@@ -1,6 +1,47 @@
-build/
+# Build e dependências baixadas (tools/fetch-deps.sh, tools/build.sh)
+/build/
+/build-*/
+/out/
 third_party/
 tools/bin/
-*.swp
 .xwin-cache/
+.cache/
+compile_commands.json
+CMakeUserPresets.json
+
+# Artefatos binários (DLL, PDB, shaders compilados, dumps DDS)
+*.dll
+*.pdb
+*.lib
+*.exp
+*.ilk
+*.obj
+*.vso
+*.pso
+*.dds
+
+# Logs e dumps do jogo
+*.log
+*.dmp
+logs/
+
+# Configuração local e segredos
+.env
+.env.*
+*.local.*
 .claude/settings.local.json
+.claude/**/*.local.md
+*.pem
+*.key
+
+# IDE: só o .vscode/settings.json compartilhado é versionado
+.vscode/*
+!.vscode/settings.json
+.idea/
+*.code-workspace
+
+# SO e editor
+*.swp
+*~
+.DS_Store
+Thumbs.db
