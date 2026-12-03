@@ -39,6 +39,9 @@ static_assert(kLeafBaseReg + World::kLeafBaseCount <= kSavedVSConsts);
 // LOD de terreno: c8 área carregada relativa à câmera (por lote), c9 morph e drop (por geometria).
 constexpr uint32_t kLodRangeReg = 8;
 constexpr uint32_t kLodLandReg  = 9;
+// PS: c0 slope bias (todos), c1 corte do LOD (meia-extensão, liga).
+constexpr uint32_t kLodClipPSReg  = 1;
+constexpr uint32_t kSavedPSConsts = 2;
 constexpr DWORD    kMaxStreams = 4;
 
 NiD3DVertexShaderPtr spVertexShader = nullptr;
@@ -47,7 +50,8 @@ NiD3DVertexShaderPtr spSkinVertexShader  = nullptr;  // skinned: ossos em c9 (PS
 NiD3DVertexShaderPtr spAlphaVertexShader = nullptr;  // alpha test: UV + discard
 NiD3DPixelShaderPtr  spAlphaPixelShader  = nullptr;
 NiD3DVertexShaderPtr spLeafVertexShader  = nullptr;  // folhas SpeedTree (PS do alpha test)
-NiD3DVertexShaderPtr spLodVertexShader   = nullptr;  // LOD de terreno: morph e land drop (PS opaco)
+NiD3DVertexShaderPtr spLodVertexShader   = nullptr;  // LOD de terreno: morph e land drop
+NiD3DPixelShaderPtr  spLodPixelShader    = nullptr;  // LOD de terreno: corte dentro da área carregada
 
 // Sampler s0 do alpha test (VS RenderPass.cpp:471-483): WRAP e POINT.
 constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {
@@ -122,7 +126,7 @@ bool HasAlphaShaders() {
 }
 
 bool HasLodShaders() {
-	return spLodVertexShader && spLodVertexShader->m_hShader;
+	return spLodVertexShader && spLodPixelShader && spLodVertexShader->m_hShader && spLodPixelShader->m_hShader;
 }
 
 bool HasLeafShaders() {
@@ -288,8 +292,9 @@ bool LoadShaders() {
 	if (!HasLeafShaders())
 		_MESSAGE("ERRO: shader das folhas SpeedTree não carregado (ISVSShadowMapLeaf, ou falta o do alpha test); folhas sem sombra.");
 	spLodVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapLodLand.vso");
+	spLodPixelShader  = BSShader::pCreatePixelShader("VegasShadows\\ISVSShadowMapLodLand.pso");
 	if (!HasLodShaders())
-		_MESSAGE("ERRO: shader do LOD de terreno não carregado (ISVSShadowMapLodLand.vso); LOD sem sombra.");
+		_MESSAGE("ERRO: shaders do LOD de terreno não carregados (ISVSShadowMapLodLand); LOD sem sombra.");
 	return true;
 }
 
@@ -328,8 +333,8 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	pDevice->GetIndices(&pOldIB);
 	float fOldVSConst[kSavedVSConsts * 4];
 	pDevice->GetVertexShaderConstantF(0, fOldVSConst, kSavedVSConsts);
-	float fOldPSConst[4];
-	pDevice->GetPixelShaderConstantF(0, fOldPSConst, 1);
+	float fOldPSConst[kSavedPSConsts * 4];
+	pDevice->GetPixelShaderConstantF(0, fOldPSConst, kSavedPSConsts);
 	LPDIRECT3DBASETEXTURE9 pOldTexture = pState->GetTexture(0);
 	DWORD dwOldSamplers[_countof(kSamplerStates)];
 	for (uint32_t i = 0; i < _countof(kSamplerStates); i++)
@@ -530,8 +535,10 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			}
 		}
 
-		// 5) LOD de terreno: morph e land drop no VS, PS opaco (slope bias).
+		// 5) LOD de terreno: morph no VS; dentro da área carregada, corte por pixel no PS (padrão) ou
+		// land drop no VS, como o jogo (iVSLodClip 0).
 		if (bLod) {
+			const bool bClip = Settings::uLodClip.UInt() != 0;
 			bool bLodPass = false;
 			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
 				if (kCaster.eKind != CasterWalk::kKind_LodLand)
@@ -539,10 +546,12 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				if (!bLodPass) {
 					bLodPass = true;
 					pState->SetVertexShader(spLodVertexShader->m_hShader, false);
-					pState->SetPixelShader(spPixelShader->m_hShader, false);
+					pState->SetPixelShader(spLodPixelShader->m_hShader, false);
 					pDevice->SetVertexShaderConstantF(kLodRangeReg, arFrame.fLoadedRange, 1);
+					const float fClip[4] = { arFrame.fLoadedRange[2], arFrame.fLoadedRange[3], bClip ? 1.0f : 0.0f, 0.0f };
+					pDevice->SetPixelShaderConstantF(kLodClipPSReg, fClip, 1);
 				}
-				const float fLod[4] = { kCaster.fMorph, arFrame.fLodLandDrop, 0.0f, 0.0f };
+				const float fLod[4] = { kCaster.fMorph, bClip ? 0.0f : arFrame.fLodLandDrop, 0.0f, 0.0f };
 				pDevice->SetVertexShaderConstantF(kLodLandReg, fLod, 1);
 				DrawCaster(kCaster.pGeometry);
 			}
@@ -556,7 +565,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			pState->SetSamplerState(0, kSamplerStates[i], dwOldSamplers[i], false);
 	}
 	pDevice->SetVertexShaderConstantF(0, fOldVSConst, kSavedVSConsts);
-	pDevice->SetPixelShaderConstantF(0, fOldPSConst, 1);
+	pDevice->SetPixelShaderConstantF(0, fOldPSConst, kSavedPSConsts);
 	for (DWORD i = 0; i < kMaxStreams; i++) {
 		if (pOldVB[i] || i < dwStreamsUsed)
 			pDevice->SetStreamSource(i, pOldVB[i], uiOldOffset[i], uiOldStride[i]);
