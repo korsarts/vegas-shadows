@@ -1,6 +1,8 @@
 #include "FrameStats.hpp"
 
+#include "CasterWalk.hpp"
 #include "Settings.hpp"
+#include "ShadowFrame.hpp"
 
 #include "Gamebryo/NiCamera.hpp"
 #include "Gamebryo/NiDX9Renderer.hpp"
@@ -25,6 +27,14 @@ struct Counters {
 	uint32_t uiIsActiveCalls;
 	uint32_t uiIsActiveTrue;
 	float    fProj11, fProj22;
+
+	// Sombra: somas por frame (médias no log) e último estado do sol.
+	uint32_t uiShadowFrames;
+	uint32_t uiShadowValid;
+	uint64_t ullCells, ullRefs, ullRefsCulled, ullNodes, ullSmall, ullGeometry, ullDrawn;
+	uint64_t ullRejected[CasterWalk::kReject_Count];
+	uint32_t uiMaxDrawn;
+	ShadowFrame kLast;
 };
 
 Counters kCounters       = {};
@@ -54,6 +64,23 @@ void FlushIfDue(uint32_t auiFrame) {
 		         uiFrames, c.uiHookCalls, c.uiHookDrew, c.uiHookBlocked, c.uiHookMainCamera, c.uiHookOtherCamera,
 		         c.uiHookMultiPerFrame, c.uiEffectRenders, c.uiEffectOrthoInRender, c.uiIsActiveCalls, c.uiIsActiveTrue,
 		         c.fProj11, c.fProj22, FovDeg(c.fProj11), FovDeg(c.fProj22));
+	}
+	if (Settings::bFrameStats.Bool() && kCounters.uiShadowFrames) {
+		const Counters& c = kCounters;
+		const double n = double(c.uiShadowValid ? c.uiShadowValid : 1);
+		const ShadowFrame& f = c.kLast;
+		_MESSAGE("[sombra] válidos %u/%u | médias: células %.1f, refs %.0f (fora %.0f), nós %.0f, pequenos %.0f,"
+		         " geometrias %.0f, desenhadas %.0f (máx %u) | descartes: sem buffer %.0f, skinned %.0f, alpha %.0f,"
+		         " shader %.0f, flags %.0f, explodidos %.0f",
+		         c.uiShadowValid, c.uiShadowFrames, c.ullCells / n, c.ullRefs / n, c.ullRefsCulled / n, c.ullNodes / n,
+		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
+		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
+		         c.ullRejected[4] / n, c.ullRejected[5] / n);
+		_MESSAGE("[sol] dir (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
+		         " | cascata raio %.1f texel %.2f centro (%.1f, %.1f, %.1f)",
+		         f.kSunDir.x, f.kSunDir.y, f.kSunDir.z, f.fDayLight, f.fFade, f.fHorizonFade, f.fStrength,
+		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fRadius, f.fTexelWorld, f.fCenter[0], f.fCenter[1],
+		         f.fCenter[2]);
 	}
 	uiStartFrame = auiFrame;
 	kCounters    = {};
@@ -102,6 +129,26 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
 		         arView._41, arView._42, arView._43, arViewCamPos.x, arViewCamPos.y, arViewCamPos.z,
 		         kPos.x, kPos.y, kPos.z, arProj._33, arProj._43, arProj._34, arProj._44);
 	}
+}
+
+void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn) {
+	Counters& c = kCounters;
+	c.uiShadowFrames++;
+	c.kLast = arFrame;
+	if (!arFrame.bValid)
+		return;
+	c.uiShadowValid++;
+	c.ullCells      += arStats.uiCells;
+	c.ullRefs       += arStats.uiRefs;
+	c.ullRefsCulled += arStats.uiRefsCulled;
+	c.ullNodes      += arStats.uiNodes;
+	c.ullSmall      += arStats.uiSmall;
+	c.ullGeometry   += arStats.uiGeometry;
+	c.ullDrawn      += auiDrawn;
+	for (uint32_t i = 0; i < CasterWalk::kReject_Count; i++)
+		c.ullRejected[i] += arStats.uiRejected[i];
+	if (auiDrawn > c.uiMaxDrawn)
+		c.uiMaxDrawn = auiDrawn;
 }
 
 void OnEffectIsActive(bool abActive) {

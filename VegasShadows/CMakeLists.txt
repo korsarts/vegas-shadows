@@ -56,6 +56,11 @@ add_library(VegasShadows SHARED
   src/Settings.cpp
   src/ApplyEffect.cpp
   src/ShadowMaps.cpp
+  src/Sun.cpp
+  src/Cascades.cpp
+  src/CasterWalk.cpp
+  src/CasterDraw.cpp
+  src/FullscreenPass.cpp
   src/FrameStats.cpp
   ${GAME_SOURCES}
   "${EXT}/dr/shared/Utils/DebugLog.cpp"
@@ -83,7 +88,7 @@ endif()
 # Shaders: HLSL -> fxc (Wine, tools/fxc.sh) -> build/vs/shaders/IS<nome>.vso|.pso.
 # O deploy copia para Shaders/Loose/VegasShadows/, de onde o Shader Loader carrega.
 set(VS_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-set(VS_SHADERS VSMask VSApply)
+set(VS_SHADERS VSMask VSBlur VSApply VSShadowMap)
 set(VS_SHADER_OUTPUTS "")
 file(GLOB VS_SHADER_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src/Shaders/*.hlsli")
 foreach(name IN LISTS VS_SHADERS)

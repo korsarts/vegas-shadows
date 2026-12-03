@@ -1,7 +1,13 @@
 #include "ShadowMaps.hpp"
 
+#include "Cascades.hpp"
+#include "CasterDraw.hpp"
+#include "CasterWalk.hpp"
 #include "FrameStats.hpp"
+#include "FullscreenPass.hpp"
 #include "Settings.hpp"
+#include "ShadowFrame.hpp"
+#include "Sun.hpp"
 
 #include "Bethesda/BSRenderState.hpp"
 #include "Bethesda/BSShaderManager.hpp"
@@ -9,45 +15,52 @@
 #include "Gamebryo/NiCamera.hpp"
 #include "Gamebryo/NiDX9Renderer.hpp"
 
+#include <vector>
+
+ShadowFrame g_kShadowFrame;
+
 namespace ShadowMaps {
 
 namespace {
 
 // TESMain::DrawWorld chama TESMain::DrawWorld_UpdateOffscreenBuffers (0x00871290) neste ponto.
 // O original é __thiscall sem argumentos na pilha (o VS o declara como __fastcall(this, edx)).
-constexpr uint32_t kHookSite        = 0x00870C3C;
-constexpr uint32_t kExpectedTarget  = 0x00871290;
-constexpr uint32_t kCascadeRes      = 2048;            // Fase 5: configurável
-constexpr uint32_t kAtlasSize       = 2 * kCascadeRes; // 2×2 cascatas
+constexpr uint32_t kHookSite       = 0x00870C3C;
+constexpr uint32_t kExpectedTarget = 0x00871290;
 
-IDirect3DTexture9* pAtlas         = nullptr;
-IDirect3DSurface9* pAtlasSurface  = nullptr;
-IDirect3DSurface9* pAtlasDepth    = nullptr;
-uint32_t           uiOrigTarget   = 0;
+uint32_t           uiCascadeRes     = 2048;
+uint32_t           uiAtlasSize      = 4096;  // 2×2 cascatas
+IDirect3DTexture9* pAtlas           = nullptr;
+IDirect3DSurface9* pAtlasSurface    = nullptr;
+IDirect3DSurface9* pAtlasDepth      = nullptr;
+uint32_t           uiOrigTarget     = 0;
 uint32_t           uiLastAtlasFrame = UINT32_MAX;
 bool               bLoggedFirstDraw = false;
+
+std::vector<NiGeometry*> kCasters;
 
 void ReleaseResources() {
 	if (pAtlasSurface) { pAtlasSurface->Release(); pAtlasSurface = nullptr; }
 	if (pAtlas)        { pAtlas->Release();        pAtlas        = nullptr; }
 	if (pAtlasDepth)   { pAtlasDepth->Release();   pAtlasDepth   = nullptr; }
+	g_kShadowFrame.bValid = false;
 }
 
 bool CreateResources() {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-	HRESULT hr = pDevice->CreateTexture(kAtlasSize, kAtlasSize, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F,
+	HRESULT hr = pDevice->CreateTexture(uiAtlasSize, uiAtlasSize, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F,
 	                                    D3DPOOL_DEFAULT, &pAtlas, nullptr);
 	if (SUCCEEDED(hr))
 		hr = pAtlas->GetSurfaceLevel(0, &pAtlasSurface);
 	if (SUCCEEDED(hr))
-		hr = pDevice->CreateDepthStencilSurface(kAtlasSize, kAtlasSize, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0,
+		hr = pDevice->CreateDepthStencilSurface(uiAtlasSize, uiAtlasSize, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0,
 		                                        FALSE, &pAtlasDepth, nullptr);
 	if (FAILED(hr)) {
-		_MESSAGE("ERRO: não foi possível criar o atlas %ux%u (hr 0x%08X).", kAtlasSize, kAtlasSize, hr);
+		_MESSAGE("ERRO: não foi possível criar o atlas %ux%u (hr 0x%08X).", uiAtlasSize, uiAtlasSize, hr);
 		ReleaseResources();
 		return false;
 	}
-	_MESSAGE("Atlas criado: %ux%u R32F + D24S8 (%p, %p)", kAtlasSize, kAtlasSize, pAtlas, pAtlasDepth);
+	_MESSAGE("Atlas criado: %ux%u R32F + D24S8 (%p, %p)", uiAtlasSize, uiAtlasSize, pAtlas, pAtlasDepth);
 	return true;
 }
 
@@ -57,9 +70,9 @@ bool IsMainCamera() {
 	return pWorld && pCurrent && pWorld->GetCamera() == pCurrent;
 }
 
-// Fase 1: só limpa o atlas. Salva e restaura tudo o que o Clear usa: RTs 0-3 (o Clear limpa todos
-// os RTs ligados), depth-stencil, viewport, scissor e máscara de cor.
-void DrawAtlas() {
+// Liga o atlas, limpa em branco (= longe), desenha os casters no quadrante 0 e restaura tudo:
+// RTs 0-3 (o Clear limpa todos os RTs ligados), depth-stencil, viewport, scissor e máscara de cor.
+uint32_t DrawAtlas(const ShadowFrame& arFrame) {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
 
 	IDirect3DSurface9* pOldRT[4] = {};
@@ -79,12 +92,19 @@ void DrawAtlas() {
 		if (pOldRT[i])
 			pDevice->SetRenderTarget(i, nullptr);
 	pDevice->SetDepthStencilSurface(pAtlasDepth);
-	D3DVIEWPORT9 kViewport = { 0, 0, kAtlasSize, kAtlasSize, 0.0f, 1.0f };
+	D3DVIEWPORT9 kViewport = { 0, 0, uiAtlasSize, uiAtlasSize, 0.0f, 1.0f };
 	pDevice->SetViewport(&kViewport);
 	BSRenderState::SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE, BSRSL_NONE);
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, 0xF, BSRSL_NONE);
 
 	pDevice->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0xFFFFFFFF, 1.0f, 0);
+
+	uint32_t uiDrawn = 0;
+	if (arFrame.bValid) {
+		D3DVIEWPORT9 kNear = { 0, 0, uiCascadeRes, uiCascadeRes, 0.0f, 1.0f };  // quadrante (0, 0)
+		pDevice->SetViewport(&kNear);
+		uiDrawn = CasterDraw::Draw(kCasters, arFrame);
+	}
 
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, dwOldColorWrite, BSRSL_NONE);
 	BSRenderState::SetRenderState(D3DRS_SCISSORTESTENABLE, dwOldScissor, BSRSL_NONE);
@@ -99,11 +119,34 @@ void DrawAtlas() {
 		pOldDepth->Release();
 	pDevice->SetViewport(&kOldViewport);
 
-	if (!bLoggedFirstDraw) {
+	if (!bLoggedFirstDraw && arFrame.bValid) {
 		bLoggedFirstDraw = true;
-		_MESSAGE("Primeiro atlas desenhado (frame %u). RT0 anterior %p, DS anterior %p, viewport %ux%u.",
-		         FrameStats::CurrentFrameID(), pOldRT[0], pOldDepth, kOldViewport.Width, kOldViewport.Height);
+		_MESSAGE("Primeiro atlas com sombra (frame %u): %u casters, raio %.1f, texel %.2f, sol (%.3f, %.3f, %.3f),"
+		         " câmera (%.1f, %.1f, %.1f).", FrameStats::CurrentFrameID(), uiDrawn, arFrame.fRadius,
+		         arFrame.fTexelWorld, arFrame.kSunDir.x, arFrame.kSunDir.y, arFrame.kSunDir.z,
+		         arFrame.kCamPos.x, arFrame.kCamPos.y, arFrame.kCamPos.z);
 	}
+	return uiDrawn;
+}
+
+// Sol + cascata + travessia. Retorna false se não há sombra a desenhar neste frame.
+bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
+	if (!SunLight::Update(arFrame))
+		return false;
+
+	// Noite fechada ou sol no horizonte: nada a desenhar.
+	const float fVisible = arFrame.fStrength * (1.0f - fmaxf(arFrame.fFade, arFrame.fHorizonFade));
+	if (fVisible < 0.01f)
+		return false;
+
+	SceneGraph* pWorld  = TESMain::GetWorldSceneGraph();
+	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
+	if (!Cascades::ComputeNear(pCamera, Settings::fNearDistance.Float(), uiCascadeRes, arFrame))
+		return false;
+
+	const float fMinRadius = Settings::fMinRadiusTexels.Float() * arFrame.fTexelWorld;
+	CasterWalk::Collect(arFrame, fMinRadius, kCasters, arStats);
+	return true;
 }
 
 void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
@@ -116,10 +159,21 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			bBlocked = true;
 		}
 		else {
-			DrawAtlas();
+			CasterWalk::Stats kStats = {};
+			g_kShadowFrame.bValid  = PrepareFrame(g_kShadowFrame, kStats);
+			g_kShadowFrame.uiFrame = uiFrame;
+			uint32_t uiDrawn = DrawAtlas(g_kShadowFrame);
+			if (Settings::DumpStage() == 1) {
+				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
+				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame
+			}
+			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn);
 			uiLastAtlasFrame = uiFrame;
 			bDrew = true;
 		}
+	}
+	else {
+		g_kShadowFrame.bValid = false;
 	}
 	FrameStats::OnHook(bDrew, bBlocked, bMain);
 
@@ -129,8 +183,11 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 } // namespace
 
 bool Init() {
+	uiCascadeRes = Settings::CascadeRes();
+	uiAtlasSize  = 2 * uiCascadeRes;
 	if (!CreateResources())
 		return false;
+	CasterDraw::LoadShaders();
 
 	if (*reinterpret_cast<uint8_t*>(kHookSite) != 0xE8) {
 		_MESSAGE("ERRO: 0x%08X não é um CALL (byte 0x%02X). Hook não instalado.", kHookSite,
@@ -155,6 +212,18 @@ void OnDeviceReset(bool abBeforeReset) {
 		CreateResources();
 		uiLastAtlasFrame = UINT32_MAX;
 	}
+}
+
+void ReloadShaders() {
+	CasterDraw::LoadShaders();
+}
+
+IDirect3DTexture9* GetAtlasD3D() {
+	return pAtlas;
+}
+
+uint32_t GetAtlasSize() {
+	return uiAtlasSize;
 }
 
 } // namespace ShadowMaps

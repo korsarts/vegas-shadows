@@ -1,7 +1,8 @@
 // Vegas Shadows: sombras do sol em tempo real para Fallout: New Vegas, sobre o Depth Resolve.
 // Carrega, exige o Depth Resolve e o Fallout Shader Loader, recusa rodar junto com o
 // Vegas Shaders / New Vegas Reloaded e registra tudo em logs\VegasShadows.log.
-// Fase 1: efeito de tela registrado no DR (modos debug), atlas vazio no hook por frame, reset do device.
+// Fase 2: sombra do sol (cascata Near, geometria estática opaca) desenhada no hook por frame e aplicada
+// pelo efeito de tela registrado no DR (máscara -> blur -> aplicar); reset do device.
 // GPLv3. Baseado no Depth Resolve e no Vanilla Plus AO (pr0bability).
 
 #include "ApplyEffect.hpp"
@@ -122,6 +123,7 @@ void DeferredInit() {
 void ShaderLoaderHandler(NVSEMessagingInterface::Message* apMsg) {
 	if (apMsg->type == 0 && !bDisabled)
 		ApplyEffect::ReloadShaders();
+		ShadowMaps::ReloadShaders();
 }
 
 void MessageHandler(NVSEMessagingInterface::Message* apMsg) {

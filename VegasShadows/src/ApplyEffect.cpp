@@ -1,11 +1,15 @@
 #include "ApplyEffect.hpp"
 
 #include "FrameStats.hpp"
+#include "FullscreenPass.hpp"
 #include "ImageSpaceShaderEx.hpp"
 #include "Settings.hpp"
+#include "ShadowFrame.hpp"
+#include "ShadowMaps.hpp"
+#include "Game/World.hpp"
 
+#include "Bethesda/BSFogProperty.hpp"
 #include "Bethesda/BSMemory.hpp"
-#include "Bethesda/BSRenderedTexture.hpp"
 #include "Bethesda/BSShader.hpp"
 #include "Bethesda/BSShaderManager.hpp"
 #include "Bethesda/ImageSpaceEffect.hpp"
@@ -19,8 +23,7 @@
 #include <cmath>
 #include <new>
 
-// Nomes dos shaders: Shaders\Loose\VegasShadows\IS<nome>.vso/.pso.
-extern const char sVSMask[]  = "VSMask";
+// Nome do shader de aplicação: Shaders\Loose\VegasShadows\ISVSApply.vso/.pso.
 extern const char sVSApply[] = "VSApply";
 
 void ShaderEx::LoadShaderFiles(ImageSpaceShader* apShader, const char* apName) {
@@ -40,45 +43,40 @@ namespace ApplyEffect {
 
 namespace {
 
-// Índices em kTextures. 0 e 1 são do jogo: destino e origem (o DR passa o mesmo RT nos dois).
+// Índices em kTextures, dentro do envelope comprovado pelo VPAO (4 texturas, 2 entradas por pass).
+// 0 e 1 são do jogo: destino e origem (o DR passa o mesmo RT nos dois).
 enum : uint32_t {
-	kTex_Dest      = 0,
-	kTex_Source    = 1,
-	kTex_Depth     = 2,  // INTZ do Depth Resolve
-	kTex_Mask      = 3,
-	kTex_SceneCopy = 4,  // plano B; no modo blend aponta para a máscara (entrada nunca nula)
+	kTex_Dest  = 0,
+	kTex_Source = 1,
+	kTex_Depth = 2,  // INTZ do Depth Resolve
+	kTex_Blur  = 3,  // máscara com blur (pass manual)
 	kTex_Count
-};
-
-enum : uint32_t {
-	kPass_Mask  = 0,
-	kPass_Apply = 1,
-	kPass_Count
 };
 
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
-using ShaderMask  = ShaderEx::ImageSpaceShaderEx<sVSMask, 1>;
-using ShaderApply = ShaderEx::ImageSpaceShaderEx<sVSApply, 3>;
+// Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
+constexpr uint32_t kMaskConsts  = 14;
+constexpr uint32_t kBlurConsts  = 2;
+constexpr uint32_t kApplyConsts = 10;
 
-uint32_t             uiWidth  = 0;
-uint32_t             uiHeight = 0;
-BSRenderedTexturePtr spMaskRT = nullptr;
-NiTexturePtr         spSceneCopy = nullptr;  // BSD3DTexture sobre textura D3DPOOL_DEFAULT
-D3DFORMAT            eSceneCopyFormat = D3DFMT_UNKNOWN;
-bool                 bSceneCopyFailed = false;
+using ShaderApply = ShaderEx::ImageSpaceShaderEx<sVSApply, 2>;
 
-ShaderMask*  pShaderMask  = nullptr;
-ShaderApply* pShaderApply = nullptr;
+uint32_t uiWidth  = 0;
+uint32_t uiHeight = 0;
 
-// Plano B só vale com a cópia pronta; sem ela, cai no blend (nunca sobrescreve a cena).
-bool UseSceneCopy() {
-	return Settings::ApplyMode() == Settings::kApply_Copy && spSceneCopy;
-}
+// Máscara e blur: texturas próprias em D3DPOOL_DEFAULT (liberadas/recriadas no reset).
+IDirect3DTexture9* pMaskTex  = nullptr;
+IDirect3DSurface9* pMaskSurf = nullptr;
+IDirect3DTexture9* pBlurTex  = nullptr;  // referência própria (o wrapper tem outra)
+IDirect3DSurface9* pBlurSurf = nullptr;
+NiTexturePtr       spBlurTexture = nullptr;
+
+FullscreenPass::Shader kMaskShader = { "VSMask" };
+FullscreenPass::Shader kBlurShader = { "VSBlur" };
+ShaderApply*           pShaderApply = nullptr;
 
 bool UseMultiplyBlend() {
-	if (UseSceneCopy())
-		return false;
 	uint32_t uiMode = Settings::DebugMode();
 	return uiMode == Settings::kDebug_Off || uiMode == Settings::kDebug_BlendTest;
 }
@@ -92,17 +90,67 @@ IDirect3DTexture9* GetD3DTexture2D(NiTexture* apTexture) {
 	return static_cast<IDirect3DTexture9*>(pBase);
 }
 
+void ReleaseMaskTextures() {
+	if (pMaskSurf) { pMaskSurf->Release(); pMaskSurf = nullptr; }
+	if (pMaskTex)  { pMaskTex->Release();  pMaskTex  = nullptr; }
+	if (pBlurSurf) { pBlurSurf->Release(); pBlurSurf = nullptr; }
+	if (pBlurTex)  { pBlurTex->Release();  pBlurTex  = nullptr; }
+	spBlurTexture = nullptr;
+}
+
+bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf) {
+	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
+	HRESULT hr = pDevice->CreateTexture(uiWidth, uiHeight, 1, D3DUSAGE_RENDERTARGET, D3DFMT_G16R16F,
+	                                    D3DPOOL_DEFAULT, &arTex, nullptr);
+	if (SUCCEEDED(hr))
+		hr = arTex->GetSurfaceLevel(0, &arSurf);
+	if (FAILED(hr))
+		_MESSAGE("ERRO: não foi possível criar um RT %ux%u G16R16F (hr 0x%08X).", uiWidth, uiHeight, hr);
+	return SUCCEEDED(hr);
+}
+
+void CreateMaskTextures() {
+	ReleaseMaskTextures();
+	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
+		ReleaseMaskTextures();
+		return;
+	}
+	pBlurTex->AddRef();  // a referência criada vai para o wrapper
+	spBlurTexture = BSD3DTexture::CreateObject(pBlurTex);
+	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, %p; NiTexture do blur %p)", uiWidth, uiHeight, pMaskTex,
+	         pBlurTex, spBlurTexture.m_pObject);
+}
+
+// Constantes dos três passes, calculadas uma vez por frame.
+struct PassConstants {
+	float fMask[kMaskConsts * 4];
+	float fBlur[kBlurConsts * 4];
+	float fApply[kApplyConsts * 4];
+};
+
+void SetReg(float* apDst, uint32_t auiReg, float x, float y, float z, float w) {
+	apDst[auiReg * 4 + 0] = x;
+	apDst[auiReg * 4 + 1] = y;
+	apDst[auiReg * 4 + 2] = z;
+	apDst[auiReg * 4 + 3] = w;
+}
+
+void SetMatrix(float* apDst, uint32_t auiReg, const D3DXMATRIX& arMatrix) {
+	memcpy(&apDst[auiReg * 4], &arMatrix, sizeof(D3DMATRIX));  // row_major nos shaders
+}
+
 class ImageSpaceEffectShadow : public ImageSpaceEffect {
 private:
 	static void* vtable[8];
 
 public:
-	ImageSpaceTexture kBuffers[3];  // depth, máscara, cópia da cena
+	ImageSpaceTexture kBuffers[kTex_Count - kTex_Depth];  // depth, blur
 	D3DXMATRIX        kView;        // última view/projeção perspectiva capturada (câmera do mundo)
 	D3DXMATRIX        kProj;
 	D3DXMATRIX        kInvViewProj; // viewproj relativa à câmera, invertida
 	float             fViewCamPos[3];
 	float             fGridOffset[3];
+	PassConstants     kConsts;
 
 	static ImageSpaceEffectShadow* CreateObject() {
 		ImageSpaceEffectShadow* pEffect = NiNew<ImageSpaceEffectShadow>();
@@ -117,6 +165,7 @@ public:
 		D3DXMatrixIdentity(&pEffect->kInvViewProj);
 		for (uint32_t i = 0; i < 3; i++)
 			pEffect->fViewCamPos[i] = pEffect->fGridOffset[i] = 0.0f;
+		memset(&pEffect->kConsts, 0, sizeof(PassConstants));
 
 		if (!vtable[0]) [[unlikely]] {
 			for (uint32_t i = 0; i < _countof(vtable); i++)
@@ -142,44 +191,55 @@ public:
 		kCamPos.x = fViewCamPos[0]; kCamPos.y = fViewCamPos[1]; kCamPos.z = fViewCamPos[2];
 		FrameStats::OnEffectRender(kProj, kView, kCamPos, BSShaderManager::pCamera, bPerspective);
 
-		if (Settings::ApplyMode() == Settings::kApply_Copy)
-			CopyScene();
-
 		// Constantes regravadas aqui, com as matrizes deste frame, seja qual for a ordem em que
 		// o jogo chama UpdateParams e Render.
 		UpdateParamsEx(apParam);
 
-		// ImageSpaceEffect::Render original: desenha os passes em ordem.
+		// Máscara e blur pelo device; a engine só desenha o pass de aplicação.
+		RenderManualPasses();
+
+		// ImageSpaceEffect::Render original: desenha o pass de aplicação.
 		ThisCall(0xBA3F20, this, apScreenShape, apRenderer, apParam, abEndFrame);
 	}
 
-	void SetupEx(ImageSpaceManager* apISManager, ImageSpaceEffectParam* apParam) {
-		SetEffectCount(kPass_Count);
+	void RenderManualPasses() {
+		if (!pMaskSurf || !pBlurSurf)
+			return;
+		IDirect3DTexture9* pDepth = GetD3DTexture2D(ImageSpaceManager::GetDepthTexture());
+		IDirect3DTexture9* pAtlas = ShadowMaps::GetAtlasD3D();
+		if (!pDepth)
+			return;
+		IDirect3DTexture9* pAtlasOrDepth = pAtlas ? pAtlas : pDepth;  // sem atlas, AtlasData.w = 0
 
-		ImageSpaceShaderParam* pMaskParam = ImageSpaceShaderParam::CreateObject();
-		pMaskParam->ResizeConstantGroup(0, 3);
-		SetEffect(kPass_Mask, pShaderMask, pMaskParam, kTex_Mask);
-		SetEffectInputs(kPass_Mask, kTex_Depth, NiTexturingProperty::FILTER_NEAREST);
+		FullscreenPass::Draw(kMaskShader, pMaskSurf, uiWidth, uiHeight, pDepth, pAtlasOrDepth, kConsts.fMask,
+		                     kMaskConsts);
+		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pMaskTex, pAtlasOrDepth, kConsts.fBlur,
+		                     kBlurConsts);
+
+		if (Settings::DumpStage() == 2) {
+			FullscreenPass::DumpRenderTarget(pMaskSurf, "VegasShadows_mask.dds");
+			FullscreenPass::DumpRenderTarget(pBlurSurf, "VegasShadows_blur.dds");
+			Settings::SetDumpStage(0);
+		}
+	}
+
+	void SetupEx(ImageSpaceManager* apISManager, ImageSpaceEffectParam* apParam) {
+		SetEffectCount(1);
 
 		ImageSpaceShaderParam* pApplyParam = ImageSpaceShaderParam::CreateObject();
-		pApplyParam->ResizeConstantGroup(0, 7);
-		SetEffect(kPass_Apply, pShaderApply, pApplyParam, kTex_Dest);
-		SetEffectInputs(kPass_Apply, kTex_Mask, kTex_Depth, kTex_SceneCopy,
-		                NiTexturingProperty::FILTER_NEAREST, NiTexturingProperty::FILTER_NEAREST,
+		pApplyParam->ResizeConstantGroup(0, kApplyConsts);
+		SetEffect(0, pShaderApply, pApplyParam, kTex_Dest);
+		SetEffectInputs(0, kTex_Blur, kTex_Depth, NiTexturingProperty::FILTER_NEAREST,
 		                NiTexturingProperty::FILTER_NEAREST);
 	}
 
 	void BorrowTexturesEx(ImageSpaceEffectParam* apParam) {
-		kBuffers[0].SetTexture(ImageSpaceManager::GetDepthTexture());
-		kBuffers[1].SetTexture(spMaskRT.m_pObject);
-		if (UseSceneCopy())
-			kBuffers[2].SetTexture(spSceneCopy.m_pObject);
-		else
-			kBuffers[2].SetTexture(spMaskRT.m_pObject);
-
+		NiTexture* pDepth = ImageSpaceManager::GetDepthTexture();
+		kBuffers[0].SetTexture(pDepth);
+		// Sem blur (recursos perdidos), o depth fica no lugar: a entrada nunca é nula.
+		kBuffers[1].SetTexture(spBlurTexture ? spBlurTexture.m_pObject : pDepth);
 		kTextures.SetAt(kTex_Depth, &kBuffers[0]);
-		kTextures.SetAt(kTex_Mask, &kBuffers[1]);
-		kTextures.SetAt(kTex_SceneCopy, &kBuffers[2]);
+		kTextures.SetAt(kTex_Blur, &kBuffers[1]);
 	}
 
 	void ReturnTexturesEx() {
@@ -201,23 +261,80 @@ public:
 	}
 
 	bool UpdateParamsEx(ImageSpaceEffectParam* apParam) {
-		NiCamera* pCamera = BSShaderManager::pCamera;
-		float fNear = pCamera ? pCamera->m_kViewFrustum.m_fNear : 5.0f;
-		float fFar  = pCamera ? pCamera->m_kViewFrustum.m_fFar : 300000.0f;
-		float fMode = static_cast<float>(Settings::DebugMode());
-		float fCopy = UseSceneCopy() ? 1.0f : 0.0f;
-
-		auto* pMaskParam = static_cast<ImageSpaceShaderParam*>(kEffectParams.GetAt(kPass_Mask));
-		pMaskParam->SetPixelConstants(0, fNear, fFar, fFar - fNear, fNear * fFar);
-		pMaskParam->SetPixelConstants(1, fMode, 0.0f, 0.0f, 0.0f);
-		pMaskParam->SetPixelConstants(2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
-
-		auto* pApplyParam = static_cast<ImageSpaceShaderParam*>(kEffectParams.GetAt(kPass_Apply));
-		pApplyParam->SetPixelConstants(0, fNear, fFar, fFar - fNear, fNear * fFar);
-		pApplyParam->SetPixelConstants(1, fMode, fCopy, 0.0f, 0.0f);
-		pApplyParam->SetPixelConstants(2, fGridOffset[0], fGridOffset[1], fGridOffset[2], 1.0f / kGridUnits);
-		pApplyParam->SetPixelMatrix(3, kInvViewProj);  // c3-c6
+		ComputeConstants();
+		auto* pApplyParam = static_cast<ImageSpaceShaderParam*>(kEffectParams.GetAt(0));
+		if (pApplyParam)
+			pApplyParam->CopyPixelConstants(0, kConsts.fApply, sizeof(kConsts.fApply));
 		return true;
+	}
+
+	void ComputeConstants() {
+		NiCamera* pCamera = BSShaderManager::pCamera;
+		const float fNear = pCamera ? pCamera->m_kViewFrustum.m_fNear : 5.0f;
+		const float fFar  = pCamera ? pCamera->m_kViewFrustum.m_fFar : 300000.0f;
+		const float fMode = static_cast<float>(Settings::DebugMode());
+		const float fAspect = float(uiWidth) / float(uiHeight ? uiHeight : 1);
+
+		const ShadowFrame& kFrame = g_kShadowFrame;
+		const bool bShadow = kFrame.bValid && ShadowMaps::GetAtlasD3D();
+
+		// O atlas foi feito com a câmera do hook; o efeito reconstrói relativo à câmera atual.
+		// pos_hook = pos_efeito + (câmera_efeito - câmera_hook).
+		D3DXMATRIX kShadowViewProj = kFrame.kViewProj;
+		float      fCenter[3]      = { kFrame.fCenter[0], kFrame.fCenter[1], kFrame.fCenter[2] };
+		if (bShadow) {
+			const float fDelta[3] = { fViewCamPos[0] - kFrame.kCamPos.x, fViewCamPos[1] - kFrame.kCamPos.y,
+			                          fViewCamPos[2] - kFrame.kCamPos.z };
+			D3DXMATRIX kShift;
+			D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
+			kShadowViewProj = kShift * kFrame.kViewProj;
+			for (uint32_t i = 0; i < 3; i++)
+				fCenter[i] -= fDelta[i];
+		}
+		const uint32_t uiAtlas     = ShadowMaps::GetAtlasSize();
+		const float    fNormalBias = 2.5f * kFrame.fTexelWorld;
+		const float    fQuadScale  = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
+
+		float* m = kConsts.fMask;
+		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
+		SetReg(m, 1, fMode, 0.0f, 0.0f, 0.0f);
+		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
+		SetMatrix(m, 3, kInvViewProj);      // c3-c6
+		SetMatrix(m, 7, kShadowViewProj);   // c7-c10
+		SetReg(m, 11, fCenter[0], fCenter[1], fCenter[2], kFrame.fRadius);
+		SetReg(m, 12, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, fNormalBias);
+		SetReg(m, 13, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
+
+		float* b = kConsts.fBlur;
+		SetReg(b, 0, 1.0f / uiWidth, 1.0f / uiHeight, Settings::fBlurSharpness.Float(), 0.0f);
+		SetReg(b, 1, fMode, fAspect, fQuadScale, ShadowMaps::GetAtlasD3D() ? 1.0f : 0.0f);
+
+		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.
+		float fFogStart = 500000.0f, fFogEnd = 600000.0f, fFogPower = 1.0f;
+		if (BSFogProperty* pFog = World::GetFogProperty()) {
+			fFogStart = pFog->fStartDistance;
+			fFogEnd   = pFog->fEndDistance;
+			fFogPower = pFog->fPower > 0.0f ? pFog->fPower : 1.0f;
+		}
+		const float fFogInvSpan = fFogEnd > fFogStart + 1.0f ? 1.0f / (fFogEnd - fFogStart) : 0.0f;
+
+		// Cor do céu em linear, normalizada pela luminância (só o tom; a intensidade vem do Darkness).
+		float fSky[3] = { powf(fmaxf(kFrame.kSkyColor.r, 0.0f), 2.2f), powf(fmaxf(kFrame.kSkyColor.g, 0.0f), 2.2f),
+		                  powf(fmaxf(kFrame.kSkyColor.b, 0.0f), 2.2f) };
+		const float fSkyLuma = 0.2126f * fSky[0] + 0.7152f * fSky[1] + 0.0722f * fSky[2];
+		for (float& f : fSky)
+			f = fSkyLuma > 1e-4f ? fminf(f / fSkyLuma, 2.0f) : 1.0f;
+
+		const float fVisible = bShadow ? kFrame.fStrength * (1.0f - fmaxf(kFrame.fFade, kFrame.fHorizonFade)) : 0.0f;
+
+		float* a = kConsts.fApply;
+		SetReg(a, 0, fNear, fFar, fFar - fNear, fNear * fFar);
+		SetReg(a, 1, fMode, 0.0f, 0.0f, 0.0f);
+		SetReg(a, 2, fGridOffset[0], fGridOffset[1], fGridOffset[2], 1.0f / kGridUnits);
+		SetMatrix(a, 3, kInvViewProj);  // c3-c6
+		SetReg(a, 7, fVisible, Settings::fDarkness.Float(), Settings::fSkyTint.Float(), 0.0f);
+		SetReg(a, 8, fFogStart, fFogInvSpan, fFogPower, 0.0f);
+		SetReg(a, 9, fSky[0], fSky[1], fSky[2], 1.0f);
 	}
 
 	// Matrizes da câmera do mundo (como o VPAO faz com a projeção). Só aceita projeção
@@ -253,100 +370,11 @@ public:
 		}
 		return true;
 	}
-
-	// Plano B: copia a cena para uma textura própria; o pass de aplicação lê a cópia.
-	void CopyScene() {
-		static bool bLoggedFailure = false;
-		ImageSpaceTexture* pSourceTex = kTextures.GetAt(kTex_Source);
-		NiTexture* pSource = pSourceTex ? pSourceTex->GetTexture() : nullptr;
-		const char* pOrigin = "kTextures[1]";
-		if (!pSource) {
-			BSRenderedTexture* pCurrent = BSShaderManager::GetCurrentRenderTarget();
-			pSource = pCurrent ? pCurrent->GetTexture(0) : nullptr;
-			pOrigin = "GetCurrentRenderTarget";
-		}
-		IDirect3DTexture9* pSrcTex = GetD3DTexture2D(pSource);
-		if (!pSrcTex) {
-			if (!bLoggedFailure) {
-				bLoggedFailure = true;
-				IDirect3DBaseTexture9* pBase = pSource && pSource->GetDX9RendererData()
-				                             ? pSource->GetDX9RendererData()->GetD3DTexture() : nullptr;
-				_MESSAGE("Plano B: origem da cópia indisponível (kTextures[1] %p, rendered %u, NiTexture %p via %s,"
-				         " D3D %p tipo %d, RT atual %p). Usando o blend.",
-				         pSourceTex, pSourceTex ? pSourceTex->bIsRenderedTexture : 0, pSource, pOrigin,
-				         pBase, pBase ? int(pBase->GetType()) : -1, BSShaderManager::GetCurrentRenderTarget());
-			}
-			return;
-		}
-
-		D3DSURFACE_DESC kDesc;
-		pSrcTex->GetLevelDesc(0, &kDesc);
-		if (!EnsureSceneCopy(kDesc))
-			return;
-
-		IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-		IDirect3DSurface9* pSrcSurf = nullptr;
-		IDirect3DSurface9* pDstSurf = nullptr;
-		pSrcTex->GetSurfaceLevel(0, &pSrcSurf);
-		GetD3DTexture2D(spSceneCopy)->GetSurfaceLevel(0, &pDstSurf);
-		if (pSrcSurf && pDstSurf)
-			pDevice->StretchRect(pSrcSurf, nullptr, pDstSurf, nullptr, D3DTEXF_POINT);
-		if (pSrcSurf) pSrcSurf->Release();
-		if (pDstSurf) pDstSurf->Release();
-	}
-
-	static bool EnsureSceneCopy(const D3DSURFACE_DESC& arDesc) {
-		if (spSceneCopy && eSceneCopyFormat == arDesc.Format) {
-			D3DSURFACE_DESC kOwn;
-			GetD3DTexture2D(spSceneCopy)->GetLevelDesc(0, &kOwn);
-			if (kOwn.Width == arDesc.Width && kOwn.Height == arDesc.Height)
-				return true;
-		}
-		spSceneCopy = nullptr;
-		if (bSceneCopyFailed)
-			return false;
-
-		IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-		IDirect3DTexture9* pTexture = nullptr;
-		HRESULT hr = pDevice->CreateTexture(arDesc.Width, arDesc.Height, 1, D3DUSAGE_RENDERTARGET, arDesc.Format,
-		                                    D3DPOOL_DEFAULT, &pTexture, nullptr);
-		if (FAILED(hr) || !pTexture) {
-			_MESSAGE("ERRO: não foi possível criar a cópia da cena (%ux%u, formato %u, hr 0x%08X). Plano B desativado.",
-			         arDesc.Width, arDesc.Height, arDesc.Format, hr);
-			bSceneCopyFailed = true;
-			return false;
-		}
-		spSceneCopy      = BSD3DTexture::CreateObject(pTexture);
-		eSceneCopyFormat = arDesc.Format;
-		_MESSAGE("Cópia da cena criada (%ux%u, formato %u)", arDesc.Width, arDesc.Height, arDesc.Format);
-		return true;
-	}
 };
 
 void* ImageSpaceEffectShadow::vtable[8] = {};
 
 ImageSpaceEffectShadow* pEffect = nullptr;
-
-void CreateMaskTexture() {
-	NiTexture::FormatPrefs kPrefs(NiTexture::FormatPrefs::DOUBLE_COLOR_32, NiTexture::FormatPrefs::ALPHA_DEFAULT,
-	                              NiTexture::FormatPrefs::NO);
-
-	bool      bPrevUseCustomFormat = BSRenderedTexture::bUseCustomFormat;
-	bool      bPrevIsRT            = BSRenderedTexture::bIsRenderTarget;
-	D3DFORMAT ePrevFormat          = BSRenderedTexture::eFormat;
-
-	BSRenderedTexture::bUseCustomFormat = true;
-	BSRenderedTexture::bIsRenderTarget  = true;
-	BSRenderedTexture::eFormat          = D3DFMT_G16R16F;
-	spMaskRT = BSRenderedTexture::CreateTexture("VegasShadowsMask", uiWidth, uiHeight, kPrefs,
-	                                            Ni2DBuffer::MULTISAMPLE_NONE, false, nullptr, 0, 0);
-
-	BSRenderedTexture::bUseCustomFormat = bPrevUseCustomFormat;
-	BSRenderedTexture::bIsRenderTarget  = bPrevIsRT;
-	BSRenderedTexture::eFormat          = ePrevFormat;
-
-	_MESSAGE("Máscara criada: %ux%u G16R16F (%p)", uiWidth, uiHeight, spMaskRT.m_pObject);
-}
 
 } // namespace
 
@@ -364,42 +392,43 @@ void GetScreenSize(uint32_t& aruiWidth, uint32_t& aruiHeight) {
 
 ImageSpaceEffect* Init() {
 	GetScreenSize(uiWidth, uiHeight);
-	CreateMaskTexture();
+	CreateMaskTextures();
 
-	pShaderMask  = ShaderMask::CreateObject();
+	kMaskShader.Load();
+	kBlurShader.Load();
 	pShaderApply = ShaderApply::CreateObject(&UseMultiplyBlend);
 	pEffect      = ImageSpaceEffectShadow::CreateObject();
 
-	pShaderMask->ReloadShaders();
 	pShaderApply->ReloadShaders();
 	pEffect->Setup(ImageSpaceManager::GetSingleton(), nullptr);
 
-	_MESSAGE("Efeito criado (%p): shaders mask %p, apply %p", pEffect, pShaderMask, pShaderApply);
+	_MESSAGE("Efeito criado (%p): apply %p na engine; máscara e blur como passes manuais (%s, %s).", pEffect,
+	         pShaderApply, kMaskShader.IsValid() ? "ok" : "FALTANDO", kBlurShader.IsValid() ? "ok" : "FALTANDO");
 	return pEffect;
 }
 
 void ReloadShaders() {
-	if (!pShaderMask)
+	if (!pShaderApply)
 		return;
-	pShaderMask->ReloadShaders();
+	kMaskShader.Load();
+	kBlurShader.Load();
 	pShaderApply->ReloadShaders();
 	_MESSAGE("Shaders recarregados.");
 }
 
 void OnDeviceReset(bool abBeforeReset) {
 	if (abBeforeReset) {
-		spSceneCopy      = nullptr;  // recriada sob demanda no próximo frame
-		bSceneCopyFailed = false;
+		ReleaseMaskTextures();
+		_MESSAGE("Reset do device: máscara e blur liberados.");
 	}
 	else {
 		uint32_t uiNewWidth, uiNewHeight;
 		GetScreenSize(uiNewWidth, uiNewHeight);
-		if (uiNewWidth != uiWidth || uiNewHeight != uiHeight) {
-			_MESSAGE("Resolução mudou de %ux%u para %ux%u: recriando a máscara.", uiWidth, uiHeight, uiNewWidth, uiNewHeight);
-			uiWidth  = uiNewWidth;
-			uiHeight = uiNewHeight;
-			CreateMaskTexture();
-		}
+		if (uiNewWidth != uiWidth || uiNewHeight != uiHeight)
+			_MESSAGE("Resolução mudou de %ux%u para %ux%u.", uiWidth, uiHeight, uiNewWidth, uiNewHeight);
+		uiWidth  = uiNewWidth;
+		uiHeight = uiNewHeight;
+		CreateMaskTextures();
 	}
 }
 
