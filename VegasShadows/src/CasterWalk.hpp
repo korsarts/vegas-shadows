@@ -24,7 +24,7 @@ enum Reject : uint32_t {
 	kReject_Count
 };
 
-// Caminho do terreno das células (diagnóstico da 0.0.14): onde ele se perde, por frame.
+// Caminho do terreno das células: onde ele se perde, por frame (linha [terreno]).
 struct LandStats {
 	uint32_t uiCells;          // células em que WalkLand rodou com cascatas de terreno ligadas
 	uint32_t uiNoRoot;         // célula sem nó raiz

@@ -69,7 +69,7 @@ void Load() {
 	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
 	fDepthBias.Initialize("fVSDepthBias", ReadFloat("Shadows", "fDepthBias", 0.0002f));
 	fNormalOffset.Initialize("fVSNormalOffset", ReadFloat("Shadows", "fNormalOffset", 2.5f));
-	uSlopeMode.Initialize("iVSSlopeMode", ReadUInt("Shadows", "uSlopeMode", 0));
+	uSlopeMode.Initialize("iVSSlopeMode", ReadUInt("Shadows", "uSlopeMode", 1));
 
 	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
 	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
