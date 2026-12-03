@@ -36,6 +36,9 @@ constexpr uint32_t kLeafConstBase   = 9;
 constexpr uint32_t kLeafWindReg     = kLeafConstBase + 4;
 constexpr uint32_t kLeafBaseReg     = kLeafWindReg + 16;
 static_assert(kLeafBaseReg + World::kLeafBaseCount <= kSavedVSConsts);
+// LOD de terreno: c8 área carregada relativa à câmera (por lote), c9 morph e drop (por geometria).
+constexpr uint32_t kLodRangeReg = 8;
+constexpr uint32_t kLodLandReg  = 9;
 constexpr DWORD    kMaxStreams = 4;
 
 NiD3DVertexShaderPtr spVertexShader = nullptr;
@@ -44,6 +47,7 @@ NiD3DVertexShaderPtr spSkinVertexShader  = nullptr;  // skinned: ossos em c9 (PS
 NiD3DVertexShaderPtr spAlphaVertexShader = nullptr;  // alpha test: UV + discard
 NiD3DPixelShaderPtr  spAlphaPixelShader  = nullptr;
 NiD3DVertexShaderPtr spLeafVertexShader  = nullptr;  // folhas SpeedTree (PS do alpha test)
+NiD3DVertexShaderPtr spLodVertexShader   = nullptr;  // LOD de terreno: morph e land drop (PS opaco)
 
 // Sampler s0 do alpha test (VS RenderPass.cpp:471-483): WRAP e POINT.
 constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {
@@ -115,6 +119,10 @@ bool ComputePalette(NiSkinInstance* apSkin, NiSkinPartition::Partition* apPart, 
 
 bool HasAlphaShaders() {
 	return spAlphaVertexShader && spAlphaPixelShader && spAlphaVertexShader->m_hShader && spAlphaPixelShader->m_hShader;
+}
+
+bool HasLodShaders() {
+	return spLodVertexShader && spLodVertexShader->m_hShader;
 }
 
 bool HasLeafShaders() {
@@ -279,6 +287,9 @@ bool LoadShaders() {
 	spLeafVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapLeaf.vso");
 	if (!HasLeafShaders())
 		_MESSAGE("ERRO: shader das folhas SpeedTree não carregado (ISVSShadowMapLeaf, ou falta o do alpha test); folhas sem sombra.");
+	spLodVertexShader = BSShader::pCreateVertexShader("VegasShadows\\ISVSShadowMapLodLand.vso");
+	if (!HasLodShaders())
+		_MESSAGE("ERRO: shader do LOD de terreno não carregado (ISVSShadowMapLodLand.vso); LOD sem sombra.");
 	return true;
 }
 
@@ -286,7 +297,9 @@ bool HasShaders() {
 	return spVertexShader && spPixelShader && spVertexShader->m_hShader && spPixelShader->m_hShader;
 }
 
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPos, const NiPoint3& arSunDir) {
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame) {
+	const NiPoint3& arCamPos = arFrame.kCamPos;
+	const NiPoint3& arSunDir = arFrame.kSunDir;
 	if (!HasShaders() || !auiCount)
 		return 0;
 	uint32_t uiTotal = 0;
@@ -431,6 +444,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 	const bool bAlpha = HasAlphaShaders();
 	const bool bSkin  = HasSkinShaders();
 	const bool bLeaf  = HasLeafShaders();
+	const bool bLod   = HasLodShaders();
 	D3DXVECTOR3 kBillboardRight, kBillboardUp;
 	BillboardAxes(arSunDir, kBillboardRight, kBillboardUp);
 	for (uint32_t b = 0; b < auiCount; b++) {
@@ -512,6 +526,24 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const NiPoint3& arCamPo
 				pDevice->SetVertexShaderConstantF(kLeafConstBase, fAxes, 2);
 				pDevice->SetVertexShaderConstantF(kLeafBaseReg, kCaster.pLeafBase, World::kLeafBaseCount);
 				pState->SetTexture(0, kCaster.pAlphaTexture);
+				DrawCaster(kCaster.pGeometry);
+			}
+		}
+
+		// 5) LOD de terreno: morph e land drop no VS, PS opaco (slope bias).
+		if (bLod) {
+			bool bLodPass = false;
+			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
+				if (kCaster.eKind != CasterWalk::kKind_LodLand)
+					continue;
+				if (!bLodPass) {
+					bLodPass = true;
+					pState->SetVertexShader(spLodVertexShader->m_hShader, false);
+					pState->SetPixelShader(spPixelShader->m_hShader, false);
+					pDevice->SetVertexShaderConstantF(kLodRangeReg, arFrame.fLoadedRange, 1);
+				}
+				const float fLod[4] = { kCaster.fMorph, arFrame.fLodLandDrop, 0.0f, 0.0f };
+				pDevice->SetVertexShaderConstantF(kLodLandReg, fLod, 1);
 				DrawCaster(kCaster.pGeometry);
 			}
 		}

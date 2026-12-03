@@ -39,6 +39,7 @@ extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa p
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
 extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
+extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando da última) em que o LOD de terreno faz sombra
 extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
 extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles

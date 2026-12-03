@@ -268,6 +268,13 @@ inline const float* SpeedTreeRockParams() { return reinterpret_cast<const float*
 inline const float* SpeedTreeRustleParams() { return reinterpret_cast<const float*>(0x01200668); }  // 1 float4
 inline const float* SpeedTreeWindMatrices() { return reinterpret_cast<const float*>(0x01200688); }  // 16 float4
 
+// LOD de terreno (VS Game.h:1136-1140, GameNi.h BSShaderManager; uma fonte só: a raiz é validada em
+// runtime com IsGameObject + IsNode). Só leitura.
+inline NiNode* LodLandRoot() { return *reinterpret_cast<NiNode**>(0x011D86A8); }  // BGSTerrainManager
+inline float LodLandDrop() { return *reinterpret_cast<const float*>(0x011AD808); }  // BSShaderManager::fLODLandDrop
+// BSShaderManager::kLoadedRange (NiPoint4): centro xy da área carregada, no mundo, e meia-extensão zw.
+inline const float* LoadedRange() { return reinterpret_cast<const float*>(0x011F95F4); }
+
 // Vtables da engine ficam no .rdata do jogo: ponteiro fora disso = objeto podre.
 inline bool IsGameObject(const void* apObject) {
 	if (!apObject)

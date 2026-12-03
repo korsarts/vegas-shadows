@@ -1,6 +1,7 @@
 #include "CasterWalk.hpp"
 
 #include "CasterDraw.hpp"
+#include "FrameStats.hpp"
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
@@ -67,6 +68,13 @@ bool HasFlag(const BSShaderProperty* apProp, uint32_t auiFlag) {
 bool IsFinite(const NiPoint3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
 
 static_assert(offsetof(BSShaderPPLightingProperty, ppTextures) == 0xAC);  // VS LayoutCheck.h:70
+static_assert(offsetof(BSShaderPPLightingProperty, fMorphDistance) == 0x80);  // VS LayoutCheck.h:68
+
+// Bound que a engine não atualiza: centro na origem e raio <= 1 (nós de categoria da célula, 9º teste).
+bool IsDegenerate(const NiBound* apBound) {
+	return apBound && apBound->m_fRadius <= 1.0f && fabsf(apBound->m_kCenter.x) < 1.0f &&
+	       fabsf(apBound->m_kCenter.y) < 1.0f && fabsf(apBound->m_kCenter.z) < 1.0f;
+}
 
 // Difusa (ppTextures[0]) para o alpha test, ou nullptr (VS core/RenderPass.cpp:466-483).
 // Só lê se a propriedade for mesmo um BSShaderPPLightingProperty (RTTI): um BSShaderLightingProperty
@@ -220,6 +228,30 @@ int32_t TestLeaf(NiGeometry* apGeo, IDirect3DBaseTexture9*& arpTexture, const fl
 	return -1;
 }
 
+// LOD de terreno (VS core/RenderPass.cpp:690-697): buffer e propriedade de lighting (uiShaderIndex 0x1,
+// 0x1D ou 0xF, IsLightingProperty do VS). Sem o teste de explodidos (o VS isenta land e LOD), só bound
+// finito. arfMorph = fMorphDistance (lerp do morph no VS do mapa), limitado a [0, 1].
+int32_t TestLodLand(NiGeometry* apGeo, float& arfMorph) {
+	arfMorph = 1.0f;
+	NiGeometryData* pData = apGeo->GetModelData();
+	if (!apGeo->GetShader() || !pData || !pData->m_pkBuffData || !pData->m_pkBuffData->m_uiVertCount)
+		return kReject_NoBuffer;
+	if (apGeo->GetSkinInstance())
+		return kReject_Skinned;
+	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+	if (!pShade || !pShade->IsKindOf<BSShaderPPLightingProperty>())
+		return kReject_ShaderType;
+	const uint32_t uiIndex = pShade->uiShaderIndex;
+	if (uiIndex != 0x1 && uiIndex != 0x1D && uiIndex != 0xF)
+		return kReject_ShaderType;
+	const float fMorph = static_cast<BSShaderPPLightingProperty*>(pShade)->fMorphDistance;
+	arfMorph = std::isfinite(fMorph) ? fminf(fmaxf(fMorph, 0.0f), 1.0f) : 1.0f;
+	if (const NiBound* pBound = apGeo->m_pWorldBound)
+		if (!std::isfinite(pBound->m_fRadius) || !IsFinite(pBound->m_kCenter))
+			return kReject_Exploded;
+	return -1;
+}
+
 // Geometria skinned de um ator: mesmos filtros de material, sem exigir o buffer da própria geometria
 // (cada partição tem o seu). Cabelo (PROP_Hair) entra.
 int32_t TestSkinned(NiGeometry* apGeo, IDirect3DBaseTexture9*& arpAlphaTexture) {
@@ -311,12 +343,115 @@ uint32_t CollectActorNodes(NiNode** appOut, uint32_t auiMax, World::TESObjectREF
 
 constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
 
+// --- Diagnóstico do LOD de terreno (0.0.20) --------------------------------------------------------
+// Dump da estrutura sob a raiz do LOD: uma vez quando ela aparece e outra se, kLodDumpRetry frames
+// depois, nenhuma geometria do LOD tiver sido aceita. Adaptado do dump do terreno da 0.0.14 (5759d57).
+// A leitura toda fica num Impl noinline chamado de dentro do __try.
+constexpr uint32_t kLodDumpLines    = 48;
+constexpr uint32_t kLodDumpChildren = 6;   // filhos listados por nó
+constexpr uint32_t kLodDumpRetry    = 300;
+
+bool g_bLodAccepted = false;
+
+const char* RejectName(int32_t aiReject) {
+	static const char* const kNames[kReject_Count] = { "sem buffer", "skinned", "alpha", "shader", "flags", "explodido", "árvore sem dados" };
+	return aiReject < 0 ? "aceita" : aiReject < int32_t(kReject_Count) ? kNames[aiReject] : "?";
+}
+
+void DumpLodObject(NiAVObject* apObject, const LightBoxes& arBoxes, uint32_t auiDepth, uint32_t& aruiLines) {
+	if (!apObject || aruiLines >= kLodDumpLines)
+		return;
+	aruiLines++;
+	bool bSmall;
+	const uint32_t uiMask = arBoxes.Test(apObject->m_pWorldBound, kAllCascades, false, bSmall);
+	const bool bCulled = (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) != 0;
+	const NiBound* pBound = apObject->m_pWorldBound;
+	const float fCx = pBound ? pBound->m_kCenter.x : 0.0f, fCy = pBound ? pBound->m_kCenter.y : 0.0f;
+	const float fCz = pBound ? pBound->m_kCenter.z : 0.0f, fR = pBound ? pBound->m_fRadius : -1.0f;
+	const float fFade = apObject->IsFadeNode() ? static_cast<World::BSFadeNodeView*>(apObject)->fFadeAlpha : -1.0f;
+
+	if (NiGeometry* pGeo = apObject->IsGeometry()) {
+		auto* pShade = pGeo->GetShadeProperty<BSShaderProperty>();
+		NiGeometryData* pData = pGeo->GetModelData();
+		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
+		const bool bPP = pShade && pShade->IsKindOf<BSShaderPPLightingProperty>();
+		float fMorph;
+		const int32_t iReject = TestLodLand(pGeo, fMorph);
+		_MESSAGE("[lod] %*s%s %p culled %s centro (%.0f, %.0f, %.0f) raio %.0f máscara %X | shade %s tipo %u índice 0x%X"
+		         " flags %08X %08X morph %.3f | buffer %p verts %u streams %u | %s",
+		         int(auiDepth * 2), "", apObject->GetRTTIName(), apObject, bCulled ? "sim" : "não", fCx, fCy, fCz, fR, uiMask,
+		         pShade ? pShade->GetRTTIName() : "-", pShade ? uint32_t(pShade->m_eShaderType) : 0u,
+		         pShade ? pShade->uiShaderIndex : 0u, pShade ? pShade->ulFlags[0].GetField() : 0u,
+		         pShade ? pShade->ulFlags[1].GetField() : 0u,
+		         bPP ? static_cast<BSShaderPPLightingProperty*>(pShade)->fMorphDistance : -1.0f, pBuff,
+		         pBuff ? pBuff->m_uiVertCount : 0u, pBuff ? pBuff->m_uiStreamCount : 0u, RejectName(iReject));
+		return;
+	}
+	NiNode* pNode = apObject->IsNode();
+	_MESSAGE("[lod] %*s%s %p culled %s centro (%.0f, %.0f, %.0f) raio %.0f máscara %X fade %.2f filhos %u",
+	         int(auiDepth * 2), "", apObject->GetRTTIName(), apObject, bCulled ? "sim" : "não", fCx, fCy, fCz, fR, uiMask,
+	         fFade, pNode ? uint32_t(pNode->m_kChildren.m_usSize) : 0u);
+	if (!pNode || auiDepth >= 4)
+		return;
+	uint32_t uiListed = 0;
+	for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize && aruiLines < kLodDumpLines; i++) {
+		NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
+		if (!pChild)
+			continue;
+		if (uiListed++ >= kLodDumpChildren) {
+			_MESSAGE("[lod] %*s(mais %u filhos)", int((auiDepth + 1) * 2), "", uint32_t(pNode->m_kChildren.m_usSize) - i);
+			aruiLines++;
+			break;
+		}
+		DumpLodObject(pChild, arBoxes, auiDepth + 1, aruiLines);
+	}
+}
+
+__declspec(noinline) void DumpLodImpl(NiNode* apRoot, const LightBoxes& arBoxes, uint32_t auiLodMask) {
+	const float* pRange = World::LoadedRange();
+	_MESSAGE("[lod] dump da raiz %p (máscara do LOD %X): fLODLandDrop %.1f, área carregada centro (%.0f, %.0f)"
+	         " meia-extensão (%.0f, %.0f), câmera (%.0f, %.0f, %.0f)", apRoot, auiLodMask, World::LodLandDrop(), pRange[0],
+	         pRange[1], pRange[2], pRange[3], arBoxes.pFrame->kCamPos.x, arBoxes.pFrame->kCamPos.y,
+	         arBoxes.pFrame->kCamPos.z);
+	uint32_t uiLines = 0;
+	DumpLodObject(apRoot, arBoxes, 1, uiLines);
+	if (uiLines >= kLodDumpLines)
+		_MESSAGE("[lod] (dump cortado em %u linhas)", kLodDumpLines);
+}
+
+void DumpLod(NiNode* apRoot, const LightBoxes& arBoxes, uint32_t auiLodMask) {
+	__try {
+		DumpLodImpl(apRoot, arBoxes, auiLodMask);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		_MESSAGE("[lod] ERRO: leitura da raiz %p falhou no meio do dump.", apRoot);
+	}
+}
+
+void MaybeDumpLod(NiNode* apRoot, const LightBoxes& arBoxes, uint32_t auiLodMask) {
+	static uint32_t uiDumps     = 0;
+	static uint32_t uiFirstFrame = 0;
+	const uint32_t  uiFrame     = FrameStats::CurrentFrameID();
+	if (uiDumps == 0) {
+		uiDumps      = 1;
+		uiFirstFrame = uiFrame;
+		DumpLod(apRoot, arBoxes, auiLodMask);
+	}
+	else if (uiDumps == 1 && !g_bLodAccepted && uiFrame - uiFirstFrame >= kLodDumpRetry) {
+		uiDumps = 2;
+		_MESSAGE("[lod] nenhuma geometria do LOD aceita em %u frames; novo dump.", kLodDumpRetry);
+		DumpLod(apRoot, arBoxes, auiLodMask);
+	}
+}
+
 class Walker {
 public:
 	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, Stats& arStats)
 		: rOut(arOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits) {
 		const uint32_t uiTerrain = arOptions.uiTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiTerrainCascades;
 		uiLandMask = kAllCascades & ~((1u << (kCascadeCount - uiTerrain)) - 1);
+		const uint32_t uiLod = arOptions.uiLodTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodTerrainCascades;
+		uiLodMask = kAllCascades & ~((1u << (kCascadeCount - uiLod)) - 1);
 		kBoxes.pFrame = &arFrame;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			kBoxes.fMinRadius[i] = arOptions.fMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
@@ -339,6 +474,32 @@ public:
 		WalkTree(apRoot, uiMask);
 		bActor = false;
 		return rStats.uiSkinned - uiBefore;
+	}
+
+	// LOD de terreno: a raiz do BGSTerrainManager, com a máscara direto (VS core/ShadowSunCascades.cpp:93-95).
+	// APP_CULLED respeitado (níveis de LOD inativos); bound degenerado passa sem teste de caixa.
+	void WalkLodLand() {
+		if (!uiLodMask)
+			return;
+		LodStats& rLod = rStats.kLod;
+		NiNode* pRoot = World::LodLandRoot();
+		if (!pRoot) {
+			rLod.uiNoRoot++;
+			return;
+		}
+		if (!World::IsGameObject(pRoot) || !pRoot->IsNode()) {
+			rLod.uiBadRoot++;
+			return;
+		}
+		MaybeDumpLod(pRoot, kBoxes, uiLodMask);
+		if (pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) {
+			rLod.uiRootCulled++;
+			return;
+		}
+		rLod.uiWalked++;
+		bLodLand = true;
+		WalkTree(pRoot, uiLodMask);
+		bLodLand = false;
 	}
 
 	void WalkCell(TESObjectCELL* apCell) {
@@ -383,7 +544,9 @@ private:
 	LightBoxes   kBoxes;
 	uint32_t     uiTreeBits;
 	uint32_t     uiLandMask = 0;
+	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
+	bool         bLodLand   = false;  // percorrendo o LOD de terreno: sem raio mínimo, bound degenerado passa
 	bool         bActor     = false;  // percorrendo um ator: filhos herdam a máscara da raiz
 
 	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120), que também
@@ -436,6 +599,25 @@ private:
 		CasterDraw::LogDeclaration("Tronco SpeedTree", pBuff->m_hDeclaration);
 	}
 
+	// Uma vez: primeira geometria do LOD aceita, com a declaração (o morph lê TEXCOORD1), o morph, o drop
+	// e a área carregada usados no VS do mapa.
+	void LogLodOnce(NiGeometry* apGeo, float afMorph) {
+		static bool bLogged = false;
+		if (bLogged)
+			return;
+		bLogged = true;
+		auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+		NiGeometryBufferData* pBuff = apGeo->GetModelData()->m_pkBuffData;
+		const ShadowFrame& f = *kBoxes.pFrame;
+		_MESSAGE("LOD de terreno: primeira geometria %p (%s), shader tipo %u índice 0x%X, verts %u, streams %u, FVF 0x%X,"
+		         " raio %.0f, morph %.3f | drop %.1f, área carregada relativa (%.0f, %.0f) ± (%.0f, %.0f)", apGeo,
+		         apGeo->IsTriStrips() ? "strips" : "shape", pShade ? uint32_t(pShade->m_eShaderType) : 0u,
+		         pShade ? pShade->uiShaderIndex : 0u, pBuff->m_uiVertCount, pBuff->m_uiStreamCount, pBuff->m_uiFVF,
+		         apGeo->m_pWorldBound ? apGeo->m_pWorldBound->m_fRadius : 0.0f, afMorph, f.fLodLandDrop,
+		         f.fLoadedRange[0], f.fLoadedRange[1], f.fLoadedRange[2], f.fLoadedRange[3]);
+		CasterDraw::LogDeclaration("LOD de terreno", pBuff->m_hDeclaration);
+	}
+
 	static void LogLandOnce(NiGeometry* apGeo) {
 		static bool bLogged = false;
 		if (bLogged)
@@ -453,16 +635,23 @@ private:
 	uint32_t ChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
 		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) {
 			rStats.kLand.uiPrunedCulled += bLand;
+			rStats.kLod.uiPrunedCulled  += bLodLand;
 			return 0;
 		}
 		if (bActor)
 			return auiParentMask;
+		if (bLodLand && IsDegenerate(apObject->m_pWorldBound)) {
+			rStats.kLod.uiDegenerate++;
+			return auiParentMask;
+		}
 		bool bSmall;
-		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, !bLand, bSmall);
+		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, !bLand && !bLodLand, bSmall);
 		if (bSmall)
 			rStats.uiSmall++;
-		if (!uiMask)
+		if (!uiMask) {
 			rStats.kLand.uiPrunedOutside += bLand;
+			rStats.kLod.uiPrunedOutside  += bLodLand;
+		}
 		return uiMask;
 	}
 
@@ -479,8 +668,13 @@ private:
 				const float*           pLeafBase     = nullptr;
 				CasterKind             eKind         = kKind_Static;
 				bool                   bBranch       = false;
+				float                  fMorph        = 1.0f;
 				int32_t                iReject;
-				if (bActor && pGeo->GetSkinInstance()) {
+				if (bLodLand) {
+					eKind   = kKind_LodLand;
+					iReject = TestLodLand(pGeo, fMorph);
+				}
+				else if (bActor && pGeo->GetSkinInstance()) {
 					eKind   = kKind_Skinned;
 					iReject = TestSkinned(pGeo, pAlphaTexture);
 				}
@@ -492,14 +686,22 @@ private:
 					iReject = TestGeometry(pGeo, bLand, (uiTreeBits & kTrees_Branches) != 0, pAlphaTexture, bBranch);
 				}
 				rStats.kLand.uiGeometry += bLand;
+				rStats.kLod.uiGeometry  += bLodLand;
 				if (iReject >= 0) {
 					rStats.uiRejected[iReject]++;
 					if (bLand)
 						rStats.kLand.uiRejected[iReject]++;
+					if (bLodLand)
+						rStats.kLod.uiRejected[iReject]++;
 				}
 				else {
 					if (bLand)
 						LogLandOnce(pGeo);
+					if (bLodLand) {
+						LogLodOnce(pGeo, fMorph);
+						g_bLodAccepted = true;
+						rStats.kLod.uiAccepted++;
+					}
 					if (bBranch)
 						LogBranchOnce(pGeo);
 					rStats.uiGeometry++;
@@ -510,7 +712,7 @@ private:
 					rStats.uiLeaves      += eKind == kKind_Leaf;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind });
+							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph });
 							rStats.uiPerCascade[i]++;
 						}
 					}
@@ -523,6 +725,7 @@ private:
 				continue;
 			rStats.uiNodes++;
 			rStats.kLand.uiNodes += bLand;
+			rStats.kLod.uiNodes  += bLodLand;
 
 			if (pNode->IsKindOf(reinterpret_cast<const NiRTTI*>(World::NiSwitchNodeView::kRTTI))) {
 				int32_t iIndex = static_cast<World::NiSwitchNodeView*>(pNode)->iIndex;
@@ -541,6 +744,7 @@ private:
 					continue;
 				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.25f) {  // VS CasterFadeMin
 					rStats.kLand.uiPrunedFade += bLand;
+					rStats.kLod.uiPrunedFade  += bLodLand;
 					continue;
 				}
 				if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
@@ -591,6 +795,10 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 			kWalker.WalkCell(pPlayerCell);
 		return;
 	}
+	// LOD só com a célula do jogador num worldspace: no exterior isolado, e na troca de worldspace ou no load
+	// (célula nula), a raiz estática do LOD pode ser velha.
+	if (pPlayerCell)
+		kWalker.WalkLodLand();
 	if (!pGrid || !pGrid->ppCells)
 		return;
 	const uint32_t uiCount = uint32_t(pGrid->ucSize) * pGrid->ucSize;

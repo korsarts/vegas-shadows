@@ -2,7 +2,8 @@
 // Travessia das células carregadas para as 4 cascatas, numa passada só: cada objeto carrega a máscara
 // das cascatas cuja caixa o contém e em que ele não é pequeno demais. Porte de VS core/ShadowSunCascades.cpp:85-274.
 // Geometria estática opaca e com alpha test, o terreno das células e os atores (NPCs e criaturas das
-// ProcessLists, mais o jogador), com a geometria skinned, e as árvores SpeedTree (troncos e folhas). Sem LOD.
+// ProcessLists, mais o jogador), com a geometria skinned, as árvores SpeedTree (troncos e folhas) e o LOD
+// de terreno (raiz do BGSTerrainManager). Sem LOD de objetos.
 
 #include "ShadowFrame.hpp"
 
@@ -41,6 +42,23 @@ struct LandStats {
 	uint32_t uiRejected[kReject_Count];
 };
 
+// Caminho do LOD de terreno, por frame (linha [lod]).
+struct LodStats {
+	uint32_t uiNoRoot;         // raiz nula
+	uint32_t uiBadRoot;        // raiz que não é objeto da engine ou não é nó
+	uint32_t uiRootCulled;     // raiz com APP_CULLED (LOD desligado, p. ex. por outro plugin)
+	uint32_t uiWalked;         // raiz percorrida
+	uint32_t uiNodes;          // nós dentro do LOD
+	uint32_t uiGeometry;       // geometrias vistas (aceitas ou não)
+	uint32_t uiAccepted;       // geometrias aceitas
+	uint32_t uiDegenerate;     // filhos com bound degenerado ((0,0,0)/≤1), passados sem teste de caixa
+	uint32_t uiPrunedCulled;   // filhos podados por APP_CULLED
+	uint32_t uiPrunedOutside;  // filhos podados pelas caixas
+	uint32_t uiPrunedFade;     // filhos podados pelo fade < 0.25
+	uint32_t uiRejected[kReject_Count];
+};
+constexpr uint32_t kLodPathCount = 11;  // campos de LodStats antes de uiRejected
+
 struct Stats {
 	uint32_t uiCells;
 	uint32_t uiRefs;
@@ -57,21 +75,25 @@ struct Stats {
 	uint32_t uiPerCascade[kCascadeCount];
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
+	LodStats  kLod;
 };
 
 enum CasterKind : uint8_t {
 	kKind_Static  = 0,  // estática (inclui troncos e galhos SpeedTree e o terreno)
 	kKind_Skinned = 1,  // desenhada por partição, com os ossos calculados na CPU (D22)
 	kKind_Leaf    = 2,  // folhas SpeedTree: cartões montados no VS a partir de pLeafBase, com discard
+	kKind_LodLand = 3,  // LOD de terreno: morph e land drop no VS (fMorph)
 };
 
 // pAlphaTexture: difusa para o alpha test (folhas: textura das folhas do BSTreeModel); nullptr = opaco.
 // pLeafBase: só nas folhas, float4[48] da SpeedTreeLeafShaderProperty.
+// fMorph: só no LOD de terreno, fMorphDistance da BSShaderPPLightingProperty.
 struct Caster {
 	NiGeometry*            pGeometry;
 	IDirect3DBaseTexture9* pAlphaTexture;
 	const float*           pLeafBase;
 	CasterKind             eKind;
+	float                  fMorph;
 };
 
 enum ActorBits : uint32_t {
@@ -91,6 +113,7 @@ struct Options {
 	uint32_t uiTerrainCascades;  // em quantas cascatas, contando da última, o terreno entra (0 = nenhuma, 4 = todas)
 	uint32_t uiActorBits;        // ActorBits
 	uint32_t uiTreeBits;         // TreeBits
+	uint32_t uiLodTerrainCascades;  // em quantas cascatas, contando da última, o LOD de terreno entra (0 = nenhuma)
 };
 
 // Preenche arCasters (reaproveitadas entre frames).

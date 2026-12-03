@@ -38,6 +38,8 @@ struct Counters {
 	uint64_t ullAlphaTested, ullLand, ullSkinned, ullActors, ullBranches, ullLeaves;
 	uint64_t ullLandPath[12];  // LandStats sem o vetor de descartes, na ordem da struct
 	uint64_t ullLandRejected[CasterWalk::kReject_Count];
+	uint64_t ullLodPath[CasterWalk::kLodPathCount];  // LodStats sem o vetor de descartes, na ordem da struct
+	uint64_t ullLodRejected[CasterWalk::kReject_Count];
 	uint32_t uiMaxDrawn;
 	double   dWalkMs, dDrawMs;
 	float    fMaxWalkMs, fMaxDrawMs;
@@ -83,8 +85,8 @@ void FlushIfDue(uint32_t auiFrame) {
 		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
 		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
 		         c.ullRejected[4] / n, c.ullRejected[5] / n, c.ullRejected[6] / n);
-		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
-		         c.ullAlphaTested / n, c.ullLand / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
+		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
+		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
 		const uint64_t* l = c.ullLandPath;
 		const uint64_t* r = c.ullLandRejected;
@@ -93,6 +95,14 @@ void FlushIfDue(uint32_t auiFrame) {
 		         " fade %.1f | descartes: sem buffer %.1f, skinned %.1f, alpha %.1f, shader %.1f, flags %.1f, explodidos %.1f",
 		         l[0] / n, l[1] / n, l[2] / n, l[3] / n, l[4] / n, l[5] / n, l[6] / n, l[7] / n, l[8] / n, l[9] / n,
 		         l[10] / n, l[11] / n, r[0] / n, r[1] / n, r[2] / n, r[3] / n, r[4] / n, r[5] / n);
+		const uint64_t* o  = c.ullLodPath;
+		const uint64_t* ro = c.ullLodRejected;
+		_MESSAGE("[lod] médias: raiz nula %.2f, inválida %.2f, culled %.2f, percorrida %.2f | nós %.1f, geometrias %.1f, aceitas %.1f |"
+		         " bound degenerado %.1f | podados: culled %.1f, caixas %.1f, fade %.1f | descartes: sem buffer %.1f,"
+		         " skinned %.1f, shader %.1f, explodidos %.1f | drop %.1f, área carregada relativa (%.0f, %.0f) ± (%.0f, %.0f)",
+		         o[0] / n, o[1] / n, o[2] / n, o[3] / n, o[4] / n, o[5] / n, o[6] / n, o[7] / n, o[8] / n, o[9] / n, o[10] / n,
+		         ro[0] / n, ro[1] / n, ro[3] / n, ro[5] / n, f.fLodLandDrop, f.fLoadedRange[0], f.fLoadedRange[1],
+		         f.fLoadedRange[2], f.fLoadedRange[3]);
 		_MESSAGE("[sol] %s real (%.3f, %.3f, %.3f) -> usada (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
 		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
 		         f.bMoon ? "lua" : "sol", f.kRawSunDir.x, f.kRawSunDir.y, f.kRawSunDir.z,
@@ -176,6 +186,13 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.ullLandPath[i] += pLand[i];
 	for (uint32_t i = 0; i < CasterWalk::kReject_Count; i++)
 		c.ullLandRejected[i] += arStats.kLand.uiRejected[i];
+	static_assert(sizeof(CasterWalk::LodStats) == sizeof(uint32_t) * (CasterWalk::kLodPathCount + CasterWalk::kReject_Count));
+	uint32_t pLod[CasterWalk::kLodPathCount];
+	memcpy(pLod, &arStats.kLod, sizeof(pLod));
+	for (uint32_t i = 0; i < CasterWalk::kLodPathCount; i++)
+		c.ullLodPath[i] += pLod[i];
+	for (uint32_t i = 0; i < CasterWalk::kReject_Count; i++)
+		c.ullLodRejected[i] += arStats.kLod.uiRejected[i];
 	c.ullAlphaTested += arStats.uiAlphaTested;
 	c.ullLand        += arStats.uiLand;
 	c.ullSkinned     += arStats.uiSkinned;
