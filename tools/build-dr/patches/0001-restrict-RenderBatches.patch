@@ -1,0 +1,13 @@
+diff --git a/DepthResolve/internal/Game/Bethesda/BSShaderAccumulator.cpp b/DepthResolve/internal/Game/Bethesda/BSShaderAccumulator.cpp
+index 568102d..653fe78 100644
+--- a/DepthResolve/internal/Game/Bethesda/BSShaderAccumulator.cpp
++++ b/DepthResolve/internal/Game/Bethesda/BSShaderAccumulator.cpp
+@@ -12,7 +12,7 @@ bool BSShaderAccumulator::GetWaterPassesWithinRange(BSShaderManager::RenderPassT
+ 
+ // GAME - 0xB63770
+ // GECK - 0x9031B0
+-void BSShaderAccumulator::RenderBatches(BSShaderManager::RenderPassType aeStart, BSShaderManager::RenderPassType aeEnd, bool abAlphaPass, BSBatchRenderer::GroupType aeGeometryGroup) {
++void BSShaderAccumulator::RenderBatches(BSShaderManager::RenderPassType aeStart, BSShaderManager::RenderPassType aeEnd, bool abAlphaPass, BSBatchRenderer::GroupType aeGeometryGroup) __restrict {
+ #if GAME
+ 	ThisCall(0xB63770, this, aeStart, aeEnd, abAlphaPass, aeGeometryGroup);
+ #else

@@ -14,6 +14,14 @@ clone_pinned() { # url dir commit
 clone_pinned https://github.com/pr0bability/fnv-depth-resolve     fnv-depth-resolve     2140d27
 clone_pinned https://github.com/pr0bability/fnv-vanilla-plus-ao   fnv-vanilla-plus-ao   b1e4a88
 
+# Patches mínimos de compatibilidade com clang-cl no clone do DR (só para tools/build-dr).
+git -C "$TP/fnv-depth-resolve" checkout -q -- .
+for p in "$ROOT"/tools/build-dr/patches/*.patch; do
+  [ -e "$p" ] || continue
+  git -C "$TP/fnv-depth-resolve" apply "$p"
+  echo "patch aplicado: $(basename "$p")"
+done
+
 D3DX_VER=9.29.952.8
 D3DX_DIR="$TP/d3dx"
 if [ ! -f "$D3DX_DIR/.ok" ]; then
