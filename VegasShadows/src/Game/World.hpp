@@ -106,10 +106,25 @@ struct SkyObject {
 };
 ASSERT_OFFSET(SkyObject, pRootNode, 0x04);
 
+// Lua (VS Game.h:647-652, LayoutCheck.h:195-199). Disco = MoonMesh, ou ShadowMesh na falta dele.
+struct Moon : SkyObject {
+	NiNode*     pMoonNode;    // APP_CULLED = lua escondida
+	NiNode*     pShadowNode;
+	NiAVObject* pMoonMesh;
+	NiAVObject* pShadowMesh;
+};
+ASSERT_OFFSET(Moon, pMoonNode, 0x08);
+ASSERT_OFFSET(Moon, pMoonMesh, 0x10);
+ASSERT_OFFSET(Moon, pShadowMesh, 0x14);
+
 struct Sky {
-	uint8_t    pad00[0x28];
+	void*      pVTable;
+	NiNode*    pSkyRoot;      // centro do domo do céu
+	uint8_t    pad08[0x28 - 0x08];
 	SkyObject* pSun;
-	uint8_t    pad2C[0x3C - 0x2C];
+	void*      pClouds;
+	Moon*      pMasserMoon;
+	uint8_t    pad34[0x3C - 0x34];
 	NiColor    kSkyUpper;
 	uint8_t    pad48[0x60 - 0x48];
 	NiColor    kSunAmbient;
@@ -123,7 +138,9 @@ struct Sky {
 	float GetSunsetBegin() { return ThisCall<float>(0x595FC0, this); }
 	float GetSunsetEnd() { return ThisCall<float>(0x596030, this); }
 };
+ASSERT_OFFSET(Sky, pSkyRoot, 0x04);
 ASSERT_OFFSET(Sky, pSun, 0x28);
+ASSERT_OFFSET(Sky, pMasserMoon, 0x30);
 ASSERT_OFFSET(Sky, kSkyUpper, 0x3C);
 ASSERT_OFFSET(Sky, kSunAmbient, 0x60);
 ASSERT_OFFSET(Sky, kSunDirectional, 0x6C);

@@ -1,5 +1,6 @@
 #pragma once
-// Direção e força do sol (Fase 2: sem a lua; sem quantização nem glide).
+// Direção e força do sol (ou da lua à noite), com quantização em passos e glide entre passos.
+// Nunca escreve na luz do jogo (D13).
 
 struct ShadowFrame;
 

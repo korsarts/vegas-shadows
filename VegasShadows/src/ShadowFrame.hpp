@@ -24,7 +24,9 @@ struct ShadowFrame {
 	uint32_t   uiFrame      = 0;
 
 	// Sol
-	NiPoint3   kSunDir      = { 0.0f, 0.0f, 1.0f };  // aponta para o sol
+	NiPoint3   kSunDir      = { 0.0f, 0.0f, 1.0f };  // aponta para o sol (quantizada e suavizada: a das cascatas)
+	NiPoint3   kRawSunDir   = { 0.0f, 0.0f, 1.0f };  // direção real, antes da quantização
+	bool       bMoon        = false;                 // a direção vem do disco da lua
 	float      fDayLight    = 1.0f;
 	float      fFade        = 0.0f;  // 1 = sem sombra (transição dia/noite)
 	float      fHorizonFade = 0.0f;  // 1 = sem sombra (sol rente ao horizonte)

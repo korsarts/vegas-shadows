@@ -1,5 +1,6 @@
 #include "Sun.hpp"
 
+#include "Settings.hpp"
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
@@ -36,6 +37,103 @@ bool Normalize(NiPoint3& v) {
 	float fInv = 1.0f / sqrtf(fLenSq);
 	v.x *= fInv; v.y *= fInv; v.z *= fInv;
 	return true;
+}
+
+// Quantização + glide (VS ShadowsExterior.cpp:1556-1677, CalculateSmoothedSunDir).
+// yaw/pitch arredondados em passos; num passo novo, desliza da posição atual até o alvo em
+// fVSSunGlide segundos (smoothstep). Mais de um passo de uma vez (espera, fast travel, load,
+// troca sol/lua) salta direto.
+// Direção do disco da lua a partir do centro do céu (VS VolumetricClouds.cpp:367-384, MoonPlace).
+// Só leitura. false se a lua estiver escondida, sem disco ou com bound inválido.
+bool MoonDirection(World::Sky* apSky, NiPoint3& arDir) {
+	World::Moon* pMoon = apSky->pMasserMoon;
+	if (!pMoon || !apSky->pSkyRoot || !pMoon->pMoonNode ||
+	    (pMoon->pMoonNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
+		return false;
+	NiAVObject* pDisc = pMoon->pMoonMesh ? pMoon->pMoonMesh : pMoon->pShadowMesh;
+	if (!pDisc || !pDisc->m_pWorldBound || (pDisc->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
+		return false;
+	const NiPoint3& kCenter = apSky->pSkyRoot->m_kWorld.m_Translate;
+	const NiPoint3& kAt     = pDisc->m_pWorldBound->m_kCenter;
+	NiPoint3 kDir = { kAt.x - kCenter.x, kAt.y - kCenter.y, kAt.z - kCenter.z };
+	const float fDist = sqrtf(kDir.x * kDir.x + kDir.y * kDir.y + kDir.z * kDir.z);
+	if (!(fDist > 1.0f) || !(pDisc->m_pWorldBound->m_fRadius < fDist) || !Normalize(kDir))
+		return false;
+	arDir = kDir;
+	return true;
+}
+
+struct Glide {
+	bool     bValid = false;
+	NiPoint3 kFrom, kTo, kCurrent;
+	uint64_t ullStart = 0;
+	uint64_t ullLastUpdate = 0;
+};
+Glide kGlide;
+
+float Dot(const NiPoint3& a, const NiPoint3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// arbFreePitch: true se o pitch ficou sem quantização (sol baixo).
+NiPoint3 Quantize(const NiPoint3& arDir, float afStepRad, bool& arbFreePitch) {
+	const float fYaw   = atan2f(arDir.y, arDir.x);
+	const float fPitch = acosf(fminf(fmaxf(arDir.z, -1.0f), 1.0f));  // 0 = a pino
+	const float fQYaw   = roundf(fYaw / afStepRad) * afStepRad;
+	// Perto do horizonte (elevação < 10°) o arredondamento poderia deitar o sol a 0° enquanto a
+	// sombra ainda aparece (o fade do horizonte só zera abaixo de ~5°): ali o pitch fica livre.
+	float fQPitch = roundf(fPitch / afStepRad) * afStepRad;
+	arbFreePitch = fQPitch > 1.3962634f || fPitch > 1.3962634f;  // 80°
+	if (arbFreePitch)
+		fQPitch = fPitch;
+	const float fSin = sinf(fQPitch);
+	return { fSin * cosf(fQYaw), fSin * sinf(fQYaw), cosf(fQPitch) };
+}
+
+NiPoint3 Smooth(const NiPoint3& arDir) {
+	const uint64_t ullNow = GetTickCount64();
+	// Sem atualização há mais de 1 s (interior, load, sem sombra): recomeça sem glide.
+	if (kGlide.bValid && ullNow - kGlide.ullLastUpdate > 1000)
+		kGlide.bValid = false;
+	kGlide.ullLastUpdate = ullNow;
+
+	if (!Settings::bQuantizeSun.Bool()) {
+		kGlide.bValid = false;
+		return arDir;
+	}
+	const float fStepDeg = fminf(fmaxf(Settings::fSunStep.Float(), 0.5f), 45.0f);
+	const float fStepRad = fStepDeg * 0.0174532925f;
+	bool     bFreePitch = false;
+	NiPoint3 kTarget = Quantize(arDir, fStepRad, bFreePitch);
+	if (!Normalize(kTarget))
+		return arDir;
+
+	if (!kGlide.bValid) {
+		kGlide = { true, kTarget, kTarget, kTarget, ullNow, ullNow };
+		return kTarget;
+	}
+	if (Dot(kTarget, kGlide.kTo) < 0.99999f) {
+		const float fAngle  = acosf(fminf(fmaxf(Dot(kTarget, kGlide.kTo), -1.0f), 1.0f));
+		const bool  bOneStep = fAngle < 1.5f * fStepRad;
+		// Pitch livre com o sol baixo: o alvo anda devagar e sem parar. Reiniciar o glide a cada
+		// passinho deixaria a sombra sempre atrás, aos arrancos; o alvo só é atualizado.
+		const bool  bDrift   = bFreePitch && fAngle < 0.5f * fStepRad;
+		if (!bDrift) {
+			kGlide.kFrom    = bOneStep ? kGlide.kCurrent : kTarget;
+			kGlide.ullStart = ullNow;
+		}
+		kGlide.kTo = kTarget;
+	}
+	const float fSeconds = Settings::fSunGlide.Float();
+	float t = 1.0f;
+	if (fSeconds > 0.0f)
+		t = Saturate(float(ullNow - kGlide.ullStart) / (1000.0f * fSeconds));
+	const float fEase = t * t * (3.0f - 2.0f * t);
+	NiPoint3 kDir = { kGlide.kFrom.x + (kGlide.kTo.x - kGlide.kFrom.x) * fEase,
+	                  kGlide.kFrom.y + (kGlide.kTo.y - kGlide.kFrom.y) * fEase,
+	                  kGlide.kFrom.z + (kGlide.kTo.z - kGlide.kFrom.z) * fEase };
+	if (!Normalize(kDir))
+		kDir = kGlide.kTo;
+	kGlide.kCurrent = kDir;
+	return kDir;
 }
 
 bool Validate(World::TES* apTes, World::Sky* apSky) {
@@ -77,12 +175,26 @@ bool Update(ShadowFrame& arFrame) {
 	const float fSetEnd    = pSky->GetSunsetEnd();
 	const float fDayLight  = Step(fRiseStart - 1.0f, fRiseEnd - 1.0f, fHour) * Step(fSetEnd + 1.0f, fSetStart + 1.0f, fHour);
 
-	// Direção: de dia, o disco do sol; senão (e se faltar o disco), o inverso da luz direcional.
+	// Direção: de dia, o disco do sol; à noite, o disco da lua (elevação mínima 0,22, VS
+	// ShaderManager.cpp:1211-1222); senão (ou se faltar o disco), o inverso da luz direcional.
 	NiPoint3 kDir = { 0.0f, 0.0f, 1.0f };
 	bool bHaveDir = false;
+	bool bMoon    = false;
 	if (fDayLight > 0.5f && pSky->pSun && pSky->pSun->pRootNode) {
 		kDir     = pSky->pSun->pRootNode->m_kLocal.m_Translate;
 		bHaveDir = Normalize(kDir);
+	}
+	else if (fDayLight <= 0.5f) {
+		NiPoint3 kMoon;
+		if (MoonDirection(pSky, kMoon) && kMoon.z > 0.05f) {
+			if (kMoon.z < 0.22f) {
+				kMoon.z = 0.22f;
+				Normalize(kMoon);
+			}
+			kDir     = kMoon;
+			bHaveDir = true;
+			bMoon    = true;
+		}
 	}
 	if (!bHaveDir && pTes->pDirectionalLight) {
 		const NiPoint3& kLight = pTes->pDirectionalLight->m_kWorldDir;
@@ -95,7 +207,9 @@ bool Update(ShadowFrame& arFrame) {
 	const float fLumDir = Luma(pSky->kSunDirectional);
 	const float fLumAmb = Luma(pSky->kSunAmbient);
 
-	arFrame.kSunDir      = kDir;
+	arFrame.bMoon        = bMoon;
+	arFrame.kRawSunDir   = kDir;
+	arFrame.kSunDir      = Smooth(kDir);
 	arFrame.fDayLight    = fDayLight;
 	arFrame.fFade        = SmoothStep(0.32f, 0.08f, fabsf(fDayLight - 0.5f));
 	arFrame.fHorizonFade = 1.0f - SmoothStep(0.02f, 0.085f, kDir.z);

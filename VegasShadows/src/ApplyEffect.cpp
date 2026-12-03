@@ -68,7 +68,9 @@ uint32_t uiHeight = 0;
 // Máscara e blur: texturas próprias em D3DPOOL_DEFAULT (liberadas/recriadas no reset).
 IDirect3DTexture9* pMaskTex  = nullptr;
 IDirect3DSurface9* pMaskSurf = nullptr;
-IDirect3DTexture9* pBlurTex  = nullptr;  // referência própria (o wrapper tem outra)
+IDirect3DTexture9* pBlurHTex  = nullptr;  // pass H do blur
+IDirect3DSurface9* pBlurHSurf = nullptr;
+IDirect3DTexture9* pBlurTex  = nullptr;  // pass V (final); referência própria (o wrapper tem outra)
 IDirect3DSurface9* pBlurSurf = nullptr;
 NiTexturePtr       spBlurTexture = nullptr;
 
@@ -93,6 +95,8 @@ IDirect3DTexture9* GetD3DTexture2D(NiTexture* apTexture) {
 void ReleaseMaskTextures() {
 	if (pMaskSurf) { pMaskSurf->Release(); pMaskSurf = nullptr; }
 	if (pMaskTex)  { pMaskTex->Release();  pMaskTex  = nullptr; }
+	if (pBlurHSurf) { pBlurHSurf->Release(); pBlurHSurf = nullptr; }
+	if (pBlurHTex)  { pBlurHTex->Release();  pBlurHTex  = nullptr; }
 	if (pBlurSurf) { pBlurSurf->Release(); pBlurSurf = nullptr; }
 	if (pBlurTex)  { pBlurTex->Release();  pBlurTex  = nullptr; }
 	spBlurTexture = nullptr;
@@ -111,20 +115,21 @@ bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf) {
 
 void CreateMaskTextures() {
 	ReleaseMaskTextures();
-	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
+	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurHTex, pBlurHSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
 		ReleaseMaskTextures();
 		return;
 	}
 	pBlurTex->AddRef();  // a referência criada vai para o wrapper
 	spBlurTexture = BSD3DTexture::CreateObject(pBlurTex);
-	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, %p; NiTexture do blur %p)", uiWidth, uiHeight, pMaskTex,
-	         pBlurTex, spBlurTexture.m_pObject);
+	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, H %p, V %p; NiTexture do blur %p)", uiWidth, uiHeight,
+	         pMaskTex, pBlurHTex, pBlurTex, spBlurTexture.m_pObject);
 }
 
 // Constantes dos três passes, calculadas uma vez por frame.
 struct PassConstants {
 	float fMask[kMaskConsts * 4];
-	float fBlur[kBlurConsts * 4];
+	float fBlurH[kBlurConsts * 4];
+	float fBlurV[kBlurConsts * 4];
 	float fApply[kApplyConsts * 4];
 };
 
@@ -203,7 +208,7 @@ public:
 	}
 
 	void RenderManualPasses() {
-		if (!pMaskSurf || !pBlurSurf)
+		if (!pMaskSurf || !pBlurHSurf || !pBlurSurf)
 			return;
 		IDirect3DTexture9* pDepth = GetD3DTexture2D(ImageSpaceManager::GetDepthTexture());
 		IDirect3DTexture9* pAtlas = ShadowMaps::GetAtlasD3D();
@@ -213,7 +218,9 @@ public:
 
 		FullscreenPass::Draw(kMaskShader, pMaskSurf, uiWidth, uiHeight, pDepth, pAtlasOrDepth, kConsts.fMask,
 		                     kMaskConsts);
-		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pMaskTex, pAtlasOrDepth, kConsts.fBlur,
+		FullscreenPass::Draw(kBlurShader, pBlurHSurf, uiWidth, uiHeight, pMaskTex, pAtlasOrDepth, kConsts.fBlurH,
+		                     kBlurConsts);
+		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pBlurHTex, pAtlasOrDepth, kConsts.fBlurV,
 		                     kBlurConsts);
 
 		if (Settings::DumpStage() == 2) {
@@ -312,9 +319,14 @@ public:
 		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
 		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), 0.0f, 0.0f, 0.0f);
 
-		float* b = kConsts.fBlur;
-		SetReg(b, 0, 1.0f / uiWidth, 1.0f / uiHeight, Settings::fBlurSharpness.Float(), 0.0f);
-		SetReg(b, 1, fMode, fAspect, fQuadScale, ShadowMaps::GetAtlasD3D() ? 1.0f : 0.0f);
+		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
+		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).
+		const float fHasAtlas = ShadowMaps::GetAtlasD3D() ? 1.0f : 0.0f;
+		const float fSharp    = fmaxf(Settings::fBlurSharpness.Float(), 0.0f);  // negativo daria exp -> inf
+		SetReg(kConsts.fBlurH, 0, 1.0f / uiWidth, 0.0f, fSharp, 0.0f);
+		SetReg(kConsts.fBlurH, 1, fMode, fAspect, 0.02f, fHasAtlas);
+		SetReg(kConsts.fBlurV, 0, 0.0f, 1.0f / uiHeight, fSharp, 1.0f);
+		SetReg(kConsts.fBlurV, 1, fMode, fAspect, 0.02f, fHasAtlas);
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.
 		float fFogStart = 500000.0f, fFogEnd = 600000.0f, fFogPower = 1.0f;

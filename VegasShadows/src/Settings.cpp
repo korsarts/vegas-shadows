@@ -14,6 +14,9 @@ CustomGameSetting fMinRadiusTexels;
 CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
 CustomGameSetting uCascadeRes;
+CustomGameSetting bQuantizeSun;
+CustomGameSetting fSunStep;
+CustomGameSetting fSunGlide;
 
 namespace {
 constexpr const char* kIniPath = ".\\Data\\NVSE\\Plugins\\VegasShadows.ini";
@@ -50,6 +53,9 @@ void Load() {
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
+	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 1) != 0));
+	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
+	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
 
 	_MESSAGE("  iVSEnabled=%u iVSDebugMode=%u iVSFrameStats=%u",
 	         bEnabled.Bool(), uDebugMode.UInt(), bFrameStats.Bool());
@@ -58,6 +64,7 @@ void Load() {
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
 	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
+	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f", bQuantizeSun.Bool(), fSunStep.Float(), fSunGlide.Float());
 }
 
 } // namespace Settings
