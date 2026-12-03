@@ -13,7 +13,7 @@ sampler2D DepthBuffer : register(s0);
 sampler2D ShadowAtlas : register(s1);
 
 float4 DepthParams : register(c0);                // (near, far, far - near, near * far)
-float4 Mode : register(c1);                       // x = modo debug
+float4 Mode : register(c1);                       // x = modo debug, y = inclinação do normal offset (0 = 1 - N·L, 1 = sen θ)
 float4 ScreenSize : register(c2);                 // (w, h, 1/w, 1/h)
 row_major float4x4 InvViewProj : register(c3);    // c3-c6: viewproj relativa à câmera, invertida
 row_major float4x4 ShadowViewProj[4] : register(c7); // c7-c22: luz por cascata, relativa à câmera do efeito
@@ -116,7 +116,8 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade) {
         return 1.0f;
 
     float3 normal = ReconstructNormal(uv, pos, viewZ);
-    float slope = saturate(1.0f - dot(normal, SunData.xyz));
+    float nDotL = saturate(dot(normal, SunData.xyz));
+    float slope = Mode.y > 0.5f ? sqrt(saturate(1.0f - nDotL * nDotL)) : 1.0f - nDotL;
 
     // Faixa de transição no fim da esfera (VS Shadow.hlsl:63-64).
     float band = max(0.1f * radius, min(CascadeParams.x, radius));

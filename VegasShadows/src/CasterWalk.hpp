@@ -31,7 +31,7 @@ struct LandStats {
 	uint32_t uiFewChildren;    // raiz com filhos <= kNode_Land
 	uint32_t uiNoLandNode;     // filho kNode_Land nulo ou que não é NiNode
 	uint32_t uiCulled;         // nó do terreno com APP_CULLED
-	uint32_t uiOutside;        // nó do terreno fora de todas as caixas
+	uint32_t uiOutside;        // 0.0.14: nó fora das caixas (bound (0,0,0)/1); desde a 0.0.15 não é mais testado
 	uint32_t uiWalked;         // nó do terreno percorrido
 	uint32_t uiNodes;          // nós dentro do terreno
 	uint32_t uiGeometry;       // geometrias vistas dentro do terreno (aceitas ou não)

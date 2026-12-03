@@ -501,7 +501,8 @@ private:
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
 	bool         bActor     = false;  // percorrendo um ator: filhos herdam a máscara da raiz
 
-	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120).
+	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120), que também
+	// passa a máscara direto para os filhos.
 	void WalkLand(TESObjectCELL* apCell) {
 		if (!uiLandMask)
 			return;
@@ -527,15 +528,11 @@ private:
 			rLand.uiCulled++;
 			return;
 		}
-		bool bSmall;
-		const uint32_t uiMask = kBoxes.Test(pLandNode->m_pWorldBound, uiLandMask, false, bSmall);
-		if (!uiMask) {
-			rLand.uiOutside++;
-			return;
-		}
+		// Sem teste de caixa aqui: o bound dos nós de categoria da célula fica em (0,0,0) com raio 1
+		// (9º teste, 0.0.14). Os BSMultiBoundNode filhos têm bound certo e são podados em ChildMask.
 		rLand.uiWalked++;
 		bLand = true;
-		WalkTree(pLandNode, uiMask);
+		WalkTree(pLandNode, uiLandMask);
 		bLand = false;
 	}
 

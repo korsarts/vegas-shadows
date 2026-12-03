@@ -306,7 +306,7 @@ public:
 
 		float* m = kConsts.fMask;
 		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
-		SetReg(m, 1, fMode, 0.0f, 0.0f, 0.0f);
+		SetReg(m, 1, fMode, Settings::uSlopeMode.UInt() == 1 ? 1.0f : 0.0f, 0.0f, 0.0f);
 		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
 		SetMatrix(m, 3, kInvViewProj);  // c3-c6
 		float fOffsets[kCascadeCount];
@@ -317,10 +317,10 @@ public:
 			// Sem sombra, raio 0: nenhum pixel cai numa cascata.
 			SetReg(m, 23 + i, c.fCenter[0] - fDelta[0], c.fCenter[1] - fDelta[1], c.fCenter[2] - fDelta[2],
 			       bShadow ? c.fRadius : 0.0f);  // c23-c26
-			fOffsets[i] = 2.5f * c.fTexelWorld;
+			fOffsets[i] = fmaxf(Settings::fNormalOffset.Float(), 0.0f) * c.fTexelWorld;
 		}
 		SetReg(m, 27, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, 0.0f);
-		SetReg(m, 28, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, 0.0002f, bShadow ? 1.0f : 0.0f);
+		SetReg(m, 28, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, fmaxf(Settings::fDepthBias.Float(), 0.0f), bShadow ? 1.0f : 0.0f);
 		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
 		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), fmaxf(kFrame.kCascades[kCascadeCount - 1].fSliceFar, 1.0f),
 		       0.0f, 0.0f);
