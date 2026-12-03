@@ -2,9 +2,10 @@
 // Efeito de tela do Vegas Shadows, registrado no Depth Resolve com PrependPostDepthEffect.
 // Roda logo depois da resolução do depth e antes da água e dos transparentes (DR main.cpp:112-132).
 //
-// Cadeia (Fase 1; a Fase 2 põe a sombra na máscara e o blur no meio):
-//   0 Mask : INTZ -> máscara (G16R16F)
-//   1 Apply: máscara (+ INTZ, + cópia da cena no plano B) -> cena
+// Cadeia:
+//   0 Mask : INTZ + atlas -> máscara (G16R16F: R = luz, G = depth linear / far)
+//   1 Blur : máscara -> máscara suavizada (bilateral por profundidade)
+//   2 Apply: máscara suavizada (+ INTZ, atlas e máscara crua nos modos debug, cópia da cena no plano B) -> cena
 
 class ImageSpaceEffect;
 

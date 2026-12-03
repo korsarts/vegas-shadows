@@ -1,0 +1,195 @@
+#pragma once
+// Classes do mundo que faltam nos headers do DR/VPAO. Só os campos usados, com offsets conferidos
+// por ASSERT_OFFSET. Layout portado do Vegas Shaders (NewVegas/nvse/Game.h, GameNi.h) e do xNVSE.
+// Os objetos são do jogo: nunca construir nem copiar; só ler por ponteiro.
+
+#include "Gamebryo/NiColor.hpp"
+#include "Gamebryo/NiDirectionalLight.hpp"
+#include "Gamebryo/NiDX9Renderer.hpp"
+#include "Gamebryo/NiNode.hpp"
+
+#include <cstddef>
+
+class BSFogProperty;
+
+namespace World {
+
+// Lista ligada do jogo (BSSimpleList / tList): a primeira entrada fica dentro do objeto.
+template <class T>
+struct TList {
+	struct Entry {
+		T*     pItem;
+		Entry* pNext;
+	};
+	Entry kHead;
+};
+
+struct TESForm {
+	enum : uint32_t { kFlag_NotCastShadows = 0x200 };
+	enum : uint8_t {
+		kType_NPC             = 0x2A,
+		kType_Creature        = 0x2B,
+		kType_LeveledCreature = 0x2C,
+	};
+
+	void*    pVTable;
+	uint8_t  ucFormType;
+	uint8_t  pad05[3];
+	uint32_t uiFlags;
+};
+ASSERT_OFFSET(TESForm, ucFormType, 0x04);
+ASSERT_OFFSET(TESForm, uiFlags, 0x08);
+
+struct TESObjectCELL;
+
+struct RefRenderData {
+	uint8_t pad00[0x14];
+	NiNode* pRoot;
+};
+ASSERT_OFFSET(RefRenderData, pRoot, 0x14);
+
+struct TESObjectREFR : TESForm {
+	uint8_t        pad0C[0x20 - 0x0C];
+	TESForm*       pBaseForm;
+	uint8_t        pad24[0x40 - 0x24];
+	TESObjectCELL* pParentCell;
+	uint8_t        pad44[0x64 - 0x44];
+	RefRenderData* pRenderData;
+
+	NiNode* GetNode() const { return pRenderData ? pRenderData->pRoot : nullptr; }
+};
+ASSERT_OFFSET(TESObjectREFR, pBaseForm, 0x20);
+ASSERT_OFFSET(TESObjectREFR, pParentCell, 0x40);
+ASSERT_OFFSET(TESObjectREFR, pRenderData, 0x64);
+
+struct CellRenderData {
+	NiNode* pRoot;
+};
+
+struct TESObjectCELL : TESForm {
+	enum : uint8_t { kFlag0_Interior = 0x1 };
+	enum : uint32_t { kNode_Land = 2 };  // filho do nó raiz da célula
+
+	uint8_t              pad0C[0x24 - 0x0C];
+	uint8_t              ucFlags0;
+	uint8_t              pad25[0xAC - 0x25];
+	TList<TESObjectREFR> kObjects;
+	uint8_t              padB4[0xC0 - 0xB4];
+	void*                pWorldSpace;
+	CellRenderData*      pRenderData;
+
+	bool    IsInterior() const { return (ucFlags0 & kFlag0_Interior) != 0; }
+	NiNode* GetNode() const { return pRenderData ? pRenderData->pRoot : nullptr; }
+};
+ASSERT_OFFSET(TESObjectCELL, ucFlags0, 0x24);
+ASSERT_OFFSET(TESObjectCELL, kObjects, 0xAC);
+ASSERT_OFFSET(TESObjectCELL, pWorldSpace, 0xC0);
+ASSERT_OFFSET(TESObjectCELL, pRenderData, 0xC4);
+
+struct GridCellArray {
+	void*           pVTable;
+	int32_t         iWorldX;
+	int32_t         iWorldY;
+	uint8_t         ucSize;  // lado da grade (uGridsToLoad)
+	uint8_t         pad0D[3];
+	TESObjectCELL** ppCells;
+
+	TESObjectCELL* GetCell(uint32_t i) const { return ppCells ? ppCells[i] : nullptr; }
+};
+ASSERT_OFFSET(GridCellArray, ucSize, 0x0C);
+ASSERT_OFFSET(GridCellArray, ppCells, 0x10);
+
+// Disco do sol / da lua: SkyObject::RootNode.
+struct SkyObject {
+	void*   pVTable;
+	NiNode* pRootNode;
+};
+ASSERT_OFFSET(SkyObject, pRootNode, 0x04);
+
+struct Sky {
+	uint8_t    pad00[0x28];
+	SkyObject* pSun;
+	uint8_t    pad2C[0x3C - 0x2C];
+	NiColor    kSkyUpper;
+	uint8_t    pad48[0x60 - 0x48];
+	NiColor    kSunAmbient;
+	NiColor    kSunDirectional;
+
+	static Sky* Get() { return *reinterpret_cast<Sky**>(0x11DEA20); }
+
+	// Horário em horas do jogo (thiscall, retornam float).
+	float GetSunriseBegin() { return ThisCall<float>(0x595EA0, this); }
+	float GetSunriseEnd() { return ThisCall<float>(0x595F50, this); }
+	float GetSunsetBegin() { return ThisCall<float>(0x595FC0, this); }
+	float GetSunsetEnd() { return ThisCall<float>(0x596030, this); }
+};
+ASSERT_OFFSET(Sky, pSun, 0x28);
+ASSERT_OFFSET(Sky, kSkyUpper, 0x3C);
+ASSERT_OFFSET(Sky, kSunAmbient, 0x60);
+ASSERT_OFFSET(Sky, kSunDirectional, 0x6C);
+
+struct TES {
+	void*               pVTable;
+	uint8_t             pad04[0x08 - 0x04];
+	GridCellArray*      pGridCells;
+	uint8_t             pad0C[0x1C - 0x0C];
+	NiDirectionalLight* pDirectionalLight;
+	uint8_t             pad20[0x68 - 0x20];
+	Sky*                pSky;
+
+	// Endereço estático do xNVSE (o VS captura pelo construtor). Validado em SunLight::Update.
+	static TES* Get() { return *reinterpret_cast<TES**>(0x11DEA10); }
+};
+ASSERT_OFFSET(TES, pGridCells, 0x08);
+ASSERT_OFFSET(TES, pDirectionalLight, 0x1C);
+ASSERT_OFFSET(TES, pSky, 0x68);
+
+struct PlayerCharacter : TESObjectREFR {
+	static PlayerCharacter* Get() { return *reinterpret_cast<PlayerCharacter**>(0x11DEA3C); }
+};
+
+struct TESGlobal {
+	uint8_t pad00[0x24];
+	float   fData;
+};
+ASSERT_OFFSET(TESGlobal, fData, 0x24);
+
+struct TimeGlobals {
+	TESGlobal* pGameYear;
+	TESGlobal* pGameMonth;
+	TESGlobal* pGameDay;
+	TESGlobal* pGameHour;
+
+	static TimeGlobals* Get() { return reinterpret_cast<TimeGlobals*>(0x11DE7B8); }
+};
+ASSERT_OFFSET(TimeGlobals, pGameHour, 0x0C);
+
+// BSFadeNode: só o alpha do fade (sem RTTI no jogo; testar com IsFadeNode, vslot 4).
+struct BSFadeNodeView : NiNode {
+	uint8_t padAC[0xB8 - 0xAC];
+	float   fFadeAlpha;
+};
+ASSERT_OFFSET(BSFadeNodeView, fFadeAlpha, 0xB8);
+
+struct NiSwitchNodeView : NiNode {
+	uint16_t usFlags;
+	uint8_t  padAE[2];
+	int32_t  iIndex;
+
+	static constexpr uint32_t kRTTI = 0x11F5EB4;
+};
+ASSERT_OFFSET(NiSwitchNodeView, iIndex, 0xB0);
+
+// Névoa atual: ShadowSceneNode[BSShaderManager::GetFogIndex()]->spFog (+0x134). Acesso direto,
+// sem os headers do ShadowSceneNode (que puxam BSSimpleArray/qsort do CRT).
+inline BSFogProperty* GetFogProperty() {
+	const uint8_t ucIndex = *reinterpret_cast<uint8_t*>(0x11F91C4);
+	uint8_t* pSSN = reinterpret_cast<uint8_t**>(0x11F91C8)[ucIndex];
+	return pSSN ? *reinterpret_cast<BSFogProperty**>(pSSN + 0x134) : nullptr;
+}
+
+// Campos do renderer sem offset conferido no header do VPAO.
+static_assert(offsetof(NiDX9Renderer, m_fZClear) == 0x5E4, "NiDX9Renderer::m_fZClear");
+static_assert(offsetof(NiDX9Renderer, m_pkRenderState) == 0x8B8, "NiDX9Renderer::m_pkRenderState");
+
+} // namespace World

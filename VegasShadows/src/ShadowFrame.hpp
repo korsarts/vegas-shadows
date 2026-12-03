@@ -1,0 +1,32 @@
+#pragma once
+// Estado da sombra calculado no hook (antes da cena) e lido pelo efeito (depois do depth).
+// Tudo em espaço do mundo relativo à câmera do hook (kCamPos).
+
+#include <d3dx9math.h>
+
+#include "Gamebryo/NiColor.hpp"
+#include "Gamebryo/NiPoint3.hpp"
+
+struct ShadowFrame {
+	bool       bValid       = false;  // atlas desenhado neste frame com uma cascata válida
+	uint32_t   uiFrame      = 0;
+
+	// Sol
+	NiPoint3   kSunDir      = { 0.0f, 0.0f, 1.0f };  // aponta para o sol
+	float      fDayLight    = 1.0f;
+	float      fFade        = 0.0f;  // 1 = sem sombra (transição dia/noite)
+	float      fHorizonFade = 0.0f;  // 1 = sem sombra (sol rente ao horizonte)
+	float      fStrength    = 1.0f;  // luz direcional / (direcional + ambiente)
+	NiColor    kSkyColor    = { 1.0f, 1.0f, 1.0f };
+
+	// Cascata Near
+	NiPoint3   kCamPos      = { 0.0f, 0.0f, 0.0f };  // posição da câmera do mundo no hook
+	D3DXMATRIX kLightView;                           // relativa à câmera
+	D3DXMATRIX kViewProj;                            // relativa à câmera, com texel snap
+	float      fCenter[3]   = {};                    // centro da esfera, relativo à câmera
+	float      fRadius      = 0.0f;
+	float      fTexelWorld  = 0.0f;                  // tamanho de um texel em unidades do jogo
+	uint32_t   uiCascadeRes = 0;
+};
+
+extern ShadowFrame g_kShadowFrame;
