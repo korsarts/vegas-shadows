@@ -21,6 +21,7 @@ CustomGameSetting uLodTerrain;
 CustomGameSetting uLodObjects;
 CustomGameSetting uActorShadows;
 CustomGameSetting uTreeShadows;
+CustomGameSetting uBackFace;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
 CustomGameSetting fSunGlide;
@@ -166,6 +167,7 @@ void Load() {
 	uLodObjects.Initialize("iVSLodObjects", ReadUInt("Shadows", "uLodObjectCascades", 4));
 	uActorShadows.Initialize("iVSActorShadows", ReadUInt("Shadows", "uActorShadows", 3));
 	uTreeShadows.Initialize("iVSTreeShadows", ReadUInt("Shadows", "uTreeShadows", 3));
+	uBackFace.Initialize("iVSBackFace", ReadUInt("Shadows", "uBackFace", 2));
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 1) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
 	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
@@ -184,7 +186,8 @@ void Load() {
 	         fBlurSharpness.Float(), CascadeRes());
 	_MESSAGE("  iVSTerrainCascades=%u iVSLodTerrain=%u iVSLodObjects=%u iVSActorShadows=%u iVSTreeShadows=%u",
 	         uTerrainCascades.UInt(), uLodTerrain.UInt(), uLodObjects.UInt(), uActorShadows.UInt(), uTreeShadows.UInt());
-	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f", bQuantizeSun.Bool(), fSunStep.Float(), fSunGlide.Float());
+	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f iVSBackFace=%u", bQuantizeSun.Bool(), fSunStep.Float(),
+	         fSunGlide.Float(), uBackFace.UInt());
 	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f fVSSlopeMin=%.2f",
 	         fDepthBias.Float(), fNormalOffset.Float(), uSlopeMode.UInt(), fSlopeBias.Float(), fSlopeMin.Float());
 }

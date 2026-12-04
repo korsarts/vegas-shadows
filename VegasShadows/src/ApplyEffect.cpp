@@ -307,7 +307,7 @@ public:
 		float* m = kConsts.fMask;
 		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
 		SetReg(m, 1, fMode, Settings::uSlopeMode.UInt() == 1 ? 1.0f : 0.0f,
-		       fminf(fmaxf(Settings::fSlopeMin.Float(), 0.0f), 1.0f), 0.0f);
+		       fminf(fmaxf(Settings::fSlopeMin.Float(), 0.0f), 1.0f), (Settings::uBackFace.UInt() >= 2 ? 2.0f : float(Settings::uBackFace.UInt())));
 		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
 		SetMatrix(m, 3, kInvViewProj);  // c3-c6
 		float fOffsets[kCascadeCount];

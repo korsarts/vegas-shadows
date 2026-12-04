@@ -44,6 +44,7 @@ extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando 
 extern CustomGameSetting uLodObjects;      // iVSLodObjects: cascatas (contando da última) em que o LOD de objetos faz sombra
 extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
 extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
+extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
 extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide entre passos (segundos; 0 = salto)

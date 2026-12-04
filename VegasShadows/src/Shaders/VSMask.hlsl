@@ -13,7 +13,8 @@ sampler2D DepthBuffer : register(s0);
 sampler2D ShadowAtlas : register(s1);
 
 float4 DepthParams : register(c0);                // (near, far, far - near, near * far)
-float4 Mode : register(c1);                       // x = modo debug, y = inclinação do normal offset (0 = 1 - N·L, 1 = sen θ), z = piso da inclinação
+float4 Mode : register(c1);                       // x = modo debug, y = inclinação do normal offset (0 = 1 - N·L, 1 = sen θ), z = piso da inclinação,
+                                                  // w = face de costas para o sol (0 = atlas, 1 = luz, 2 = sombra)
 float4 ScreenSize : register(c2);                 // (w, h, 1/w, 1/h)
 row_major float4x4 InvViewProj : register(c3);    // c3-c6: viewproj relativa à câmera, invertida
 row_major float4x4 ShadowViewProj[4] : register(c7); // c7-c22: luz por cascata, relativa à câmera do efeito
@@ -122,12 +123,14 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
     float nDotLRaw = dot(normal, SunData.xyz);
     float nDotL = saturate(nDotLRaw);
     nDotLOut = nDotL;
-    // Face de costas para o sol fica fora da máscara (D31). O jogo já deixa essa face só com o
-    // ambiente, e o apply é calibrado para levar a face acesa ao nível do ambiente: aqui o neutro é
-    // luz = 1. Antes, o atlas decidia, com resultado dependente da câmera (troca de cascata, offset
-    // máximo, saída do quadrante), e a parede clareava ou escurecia ao girar a câmera (19º teste).
-    // A rampa fica abaixo de zero para o ruído da normal no chão com sol baixo (N·L ≈ 0,05) não piscar.
-    float facing = smoothstep(-0.1f, -0.02f, nDotLRaw);
+    // Face de costas para o sol (D33, ajusta o D31). Mode.w: 0 = o atlas decide (até 0.0.23; o
+    // resultado dependia da câmera: troca de cascata, offset máximo, saída do quadrante, 19º teste);
+    // 1 = luz (D31, 0.0.24: a face ficava mais clara que o chão em sombra, porque o ambiente do jogo
+    // e o apply não a deixam no mesmo nível); 2 = sombra cheia (padrão), o visual de antes sem
+    // depender da câmera. A rampa fica abaixo de zero para o ruído da normal no chão com sol baixo
+    // (N·L ≈ 0,05) não piscar.
+    float facing = Mode.w < 0.5f ? 1.0f : smoothstep(-0.1f, -0.02f, nDotLRaw);
+    float backLight = Mode.w > 1.5f ? 0.0f : 1.0f;
     float slope = Mode.y > 0.5f ? sqrt(saturate(1.0f - nDotL * nDotL)) : 1.0f - nDotL;
     // Piso: com o sol a pino, o plano voltado para ele tem inclinação ≈ 0 e ficava só com o bias
     // constante. Ali a normal ≈ direção do sol, então o piso age como bias de profundidade sem deslocar
@@ -145,7 +148,7 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
         // Última cascata: sem fade na borda da esfera (ela anda com a câmera). A esfera contém a
         // fatia inteira, então o fim do alcance fica por conta do fade pela distância em Main.
         float lit = SampleCascade(pos, normal, offset0 * slope, cascade);
-        return lerp(1.0f, lit < 0.0f ? 1.0f : lit, facing);
+        return lerp(backLight, lit < 0.0f ? 1.0f : lit, facing);
     }
 
     // Cada cascata com o próprio offset: com o offset da anterior, a seguinte trazia a acne dela
@@ -154,9 +157,9 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
     float lit0 = SampleCascade(pos, normal, offset0 * slope, cascade);
     lit0 = lit0 < 0.0f ? 1.0f : lit0;
     if (blend <= 0.0f)
-        return lerp(1.0f, lit0, facing);
+        return lerp(backLight, lit0, facing);
     float lit1 = SampleCascade(pos, normal, offset1 * slope, cascade + 1.0f);
-    return lerp(1.0f, lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend), facing);
+    return lerp(backLight, lerp(lit0, lit1 < 0.0f ? lit0 : lit1, blend), facing);
 }
 
 PixelOutput Main(PixelInput input) {
