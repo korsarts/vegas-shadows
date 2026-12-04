@@ -70,10 +70,10 @@ void ApplyPresetIfChanged();
 void WriteCascadeRes(uint32_t auiRes);
 
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
-// Lado de cada cascata: só 1024, 2048 ou 4096 (potência de 2 arredondada para baixo).
+// Lado de cada cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
 inline uint32_t CascadeRes() {
 	uint32_t u = uCascadeRes.UInt();
-	return u >= 4096 ? 4096 : (u >= 2048 ? 2048 : 1024);
+	return u >= 4096 ? 4096 : (u < 1024 ? 1024 : u / 1024 * 1024);
 }
 // Dump: o hook salva o atlas e passa para 2; o efeito salva a máscara e o blur e volta para 0.
 enum DebugSkip : uint32_t {

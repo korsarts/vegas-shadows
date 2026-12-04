@@ -1,0 +1,576 @@
+{
+	"modName": "VegasShadows",
+	"displayName": "$modDisplayName",
+	"description": "$modDescription",
+	"saveFile": "../NVSE/Plugins/VegasShadows.ini",
+	"minMCMVersion": 1.0,
+	"minModVersion": 1.0,
+	"requirements": [
+		{
+			"type": "dll",
+			"file": "Vegas Shadows",
+			"version": 27
+		}
+	],
+	"submenus": {
+		"0": {
+			"listTitle": "$PageGeneral",
+			"pageTitle": "$PageGeneral",
+			"columns": 2,
+			"enable": 1,
+			"active": 1,
+			"options": {
+				"1": {
+					"title": "$HeaderShadows",
+					"type": 0,
+					"enable": 1
+				},
+				"3": {
+					"title": "$Enable",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$EnableMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSEnabled",
+							"configINI": "General:bEnabled",
+							"default": 1
+						}
+					]
+				},
+				"5": {
+					"title": "$Preset",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$PresetMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSPreset",
+							"configINI": "General:uPreset",
+							"default": 0
+						}
+					],
+					"strings": [
+						"$Custom",
+						"$Low",
+						"$Medium",
+						"$High",
+						"$Ultra"
+					]
+				},
+				"7": {
+					"title": "$Resolution",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$ResolutionMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCascadeRes",
+							"configINI": "Shadows:uCascadeResolution",
+							"default": 2048
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1024,
+						"valueMin": 1024,
+						"valueMax": 4096
+					}
+				},
+				"9": {
+					"title": "$Distance",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$DistanceMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSDistance",
+							"configINI": "Shadows:fDistance",
+							"default": 10000
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 500,
+						"valueMin": 3000,
+						"valueMax": 30000
+					}
+				},
+				"2": {
+					"title": "$HeaderLook",
+					"type": 0,
+					"enable": 1
+				},
+				"4": {
+					"title": "$Darkness",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$DarknessMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSDarkness",
+							"configINI": "Shadows:fDarkness",
+							"default": 0.6
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"6": {
+					"title": "$SkyTint",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$SkyTintMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSSkyTint",
+							"configINI": "Shadows:fSkyTint",
+							"default": 0.5
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"8": {
+					"title": "$BackFace",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$BackFaceMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSBackFace",
+							"configINI": "Shadows:uBackFace",
+							"default": 2
+						}
+					],
+					"strings": [
+						"$BackFaceMap",
+						"$BackFaceLit",
+						"$BackFaceShadow"
+					]
+				}
+			}
+		},
+		"1": {
+			"listTitle": "$PageCasters",
+			"pageTitle": "$PageCasters",
+			"columns": 2,
+			"enable": 1,
+			"options": {
+				"1": {
+					"title": "$HeaderObjects",
+					"type": 0,
+					"enable": 1
+				},
+				"3": {
+					"title": "$Actors",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$ActorsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSActorShadows",
+							"configINI": "Shadows:uActorShadows",
+							"default": 3
+						}
+					],
+					"strings": [
+						"$None",
+						"$ActorsNPCs",
+						"$ActorsPlayer",
+						"$Both"
+					]
+				},
+				"5": {
+					"title": "$Trees",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$TreesMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSTreeShadows",
+							"configINI": "Shadows:uTreeShadows",
+							"default": 3
+						}
+					],
+					"strings": [
+						"$None",
+						"$TreesTrunks",
+						"$TreesLeaves",
+						"$Both"
+					]
+				},
+				"7": {
+					"title": "$MinRadius",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$MinRadiusMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSMinRadiusTexels",
+							"configINI": "Shadows:fMinRadiusTexels",
+							"default": 2
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 0.5,
+						"valueMax": 10
+					}
+				},
+				"2": {
+					"title": "$HeaderTerrain",
+					"type": 0,
+					"enable": 1
+				},
+				"4": {
+					"title": "$TerrainCascades",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$TerrainCascadesMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSTerrainCascades",
+							"configINI": "Shadows:uTerrainCascades",
+							"default": 4
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 4
+					}
+				},
+				"6": {
+					"title": "$LodTerrain",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$LodTerrainMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLodTerrain",
+							"configINI": "Shadows:uLodTerrainCascades",
+							"default": 4
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 4
+					}
+				},
+				"8": {
+					"title": "$LodObjects",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$LodObjectsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLodObjects",
+							"configINI": "Shadows:uLodObjectCascades",
+							"default": 4
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 4
+					}
+				}
+			}
+		},
+		"2": {
+			"listTitle": "$PageAdvanced",
+			"pageTitle": "$PageAdvanced",
+			"columns": 2,
+			"enable": 1,
+			"options": {
+				"1": {
+					"title": "$HeaderCascades",
+					"type": 0,
+					"enable": 1
+				},
+				"3": {
+					"title": "$Lambda",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$LambdaMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascadeLambda",
+							"configINI": "Shadows:fCascadeLambda",
+							"default": 0.5
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"5": {
+					"title": "$Handover",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$HandoverMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSHandoverBlend",
+							"configINI": "Shadows:fHandoverBlend",
+							"default": 70
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 10,
+						"valueMin": 0,
+						"valueMax": 500
+					}
+				},
+				"7": {
+					"title": "$BlurSharpness",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurSharpnessMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSBlurSharpness",
+							"configINI": "Shadows:fBlurSharpness",
+							"default": 40
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 5,
+						"valueMin": 0,
+						"valueMax": 200
+					}
+				},
+				"9": {
+					"title": "$HeaderSun",
+					"type": 0,
+					"enable": 1
+				},
+				"11": {
+					"title": "$QuantizeSun",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$QuantizeSunMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSQuantizeSun",
+							"configINI": "Shadows:bQuantizeSun",
+							"default": 1
+						}
+					]
+				},
+				"13": {
+					"title": "$SunStep",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$SunStepMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSSunStep",
+							"configINI": "Shadows:fSunStep",
+							"default": 15
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 1,
+						"valueMax": 45
+					}
+				},
+				"15": {
+					"title": "$SunGlide",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$SunGlideMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSSunGlide",
+							"configINI": "Shadows:fSunGlide",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 0,
+						"valueMax": 10
+					}
+				},
+				"2": {
+					"title": "$HeaderBias",
+					"type": 0,
+					"enable": 1
+				},
+				"4": {
+					"title": "$DepthBias",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$DepthBiasMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSDepthBias",
+							"configINI": "Bias:fDepthBias",
+							"default": 0.0002
+						}
+					],
+					"scale": {
+						"valueDecimal": 4,
+						"valueIncrement": 0.0001,
+						"valueMin": 0,
+						"valueMax": 0.002
+					}
+				},
+				"6": {
+					"title": "$NormalOffset",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$NormalOffsetMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSNormalOffset",
+							"configINI": "Bias:fNormalOffset",
+							"default": 2.5
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.25,
+						"valueMin": 0,
+						"valueMax": 10
+					}
+				},
+				"8": {
+					"title": "$SlopeBias",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$SlopeBiasMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSSlopeBias",
+							"configINI": "Bias:fSlopeBias",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 0,
+						"valueMax": 10
+					}
+				},
+				"10": {
+					"title": "$SlopeMin",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$SlopeMinMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSSlopeMin",
+							"configINI": "Bias:fSlopeMin",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"12": {
+					"title": "$SlopeMode",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$SlopeModeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSSlopeMode",
+							"configINI": "Bias:uSlopeMode",
+							"default": 1
+						}
+					],
+					"strings": [
+						"$SlopeOneMinusNdotL",
+						"$SlopeSin"
+					]
+				}
+			}
+		},
+		"3": {
+			"listTitle": "$PageDebug",
+			"pageTitle": "$PageDebug",
+			"columns": 2,
+			"enable": 1,
+			"options": {
+				"1": {
+					"title": "$HeaderDebug",
+					"type": 0,
+					"enable": 1
+				},
+				"3": {
+					"title": "$DebugMode",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$DebugModeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSDebugMode",
+							"configINI": "Debug:uDebugMode",
+							"default": 0
+						}
+					],
+					"strings": [
+						"$DbgOff",
+						"$DbgDepth",
+						"$DbgGrid",
+						"$DbgBlend",
+						"$DbgAtlas",
+						"$DbgRawMask",
+						"$DbgMask",
+						"$DbgCascades",
+						"$DbgEngineInput",
+						"$DbgNdotL",
+						"$DbgCascadesOnly"
+					]
+				},
+				"2": {
+					"title": "$HeaderLog",
+					"type": 0,
+					"enable": 1
+				},
+				"4": {
+					"title": "$FrameStats",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$FrameStatsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSFrameStats",
+							"configINI": "Debug:bFrameStats",
+							"default": 1
+						}
+					]
+				}
+			}
+		}
+	}
+}

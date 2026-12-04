@@ -74,10 +74,11 @@ bool CreateResources() {
 	return true;
 }
 
-// Cria o atlas com auiRes por cascata ou, se falhar, com a metade, até 1024. Se ficou menor que o pedido,
-// grava a resolução obtida na opção e no INI: assim o próximo boot não repete a falha.
+// Cria o atlas com auiRes por cascata ou, se falhar, 1024 a menos por vez, até 1024 (só valores que o
+// CascadeRes() aceita). Se ficou menor que o pedido, grava a resolução obtida na opção e no INI: assim o
+// próximo boot não repete a falha.
 bool CreateWithFallback(uint32_t auiRes) {
-	for (uint32_t uiRes = auiRes; uiRes >= 1024; uiRes /= 2) {
+	for (uint32_t uiRes = auiRes; uiRes >= 1024; uiRes -= 1024) {
 		uiCascadeRes = uiRes;
 		uiAtlasSize  = 2 * uiRes;
 		if (CreateResources()) {
