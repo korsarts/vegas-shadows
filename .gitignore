@@ -1,3 +1,13 @@
+# Só para desenvolvimento (fora do repositório público): docs do projeto,
+# arquivos do Claude, editor, DLL de teste e deploy local
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
+/VegasShadows-Plano.md
+/VegasShadows-Progresso.md
+/VegasShadows/tests/
+/tools/deploy.sh
+
 # Build e dependências baixadas (tools/fetch-deps.sh, tools/build.sh)
 /build/
 /build-*/
@@ -29,14 +39,11 @@ logs/
 .env
 .env.*
 *.local.*
-.claude/settings.local.json
-.claude/**/*.local.md
 *.pem
 *.key
 
-# IDE: só o .vscode/settings.json compartilhado é versionado
-.vscode/*
-!.vscode/settings.json
+# IDE
+.vscode/
 .idea/
 *.code-workspace
 

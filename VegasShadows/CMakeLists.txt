@@ -78,8 +78,9 @@ if(VS_TEST_MIN_DR)
 endif()
 
 # DLL falsa chamada VegasShaders.dll, só para testar a detecção de conflito.
+# tests/ não é versionado: num clone do repositório o alvo simplesmente não existe.
 option(VS_BUILD_TESTS "Gerar as DLLs de teste" ON)
-if(VS_BUILD_TESTS)
+if(VS_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_vs/FakeVS.cpp")
   add_library(fake_vs SHARED tests/fake_vs/FakeVS.cpp)
   vs_game_target(fake_vs)
   set_target_properties(fake_vs PROPERTIES OUTPUT_NAME VegasShaders)
