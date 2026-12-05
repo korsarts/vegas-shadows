@@ -24,6 +24,7 @@ CustomGameSetting uTreeShadows;
 CustomGameSetting uBackFace;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
+CustomGameSetting fTemporal;
 CustomGameSetting fSunGlide;
 CustomGameSetting fDepthBias;
 CustomGameSetting fNormalOffset;
@@ -168,9 +169,10 @@ void Load() {
 	uActorShadows.Initialize("iVSActorShadows", ReadUInt("Shadows", "uActorShadows", 3));
 	uTreeShadows.Initialize("iVSTreeShadows", ReadUInt("Shadows", "uTreeShadows", 3));
 	uBackFace.Initialize("iVSBackFace", ReadUInt("Shadows", "uBackFace", 2));
-	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 1) != 0));
+	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 0) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
 	fSunGlide.Initialize("fVSSunGlide", ReadFloat("Shadows", "fSunGlide", 3.0f));
+	fTemporal.Initialize("fVSTemporal", ReadFloat("Shadows", "fTemporal", 0.9f));
 	fDepthBias.Initialize("fVSDepthBias", ReadFloat("Bias", "fDepthBias", 0.0002f));
 	fNormalOffset.Initialize("fVSNormalOffset", ReadFloat("Bias", "fNormalOffset", 2.5f));
 	uSlopeMode.Initialize("iVSSlopeMode", ReadUInt("Bias", "uSlopeMode", 1));
@@ -186,8 +188,8 @@ void Load() {
 	         fBlurSharpness.Float(), CascadeRes());
 	_MESSAGE("  iVSTerrainCascades=%u iVSLodTerrain=%u iVSLodObjects=%u iVSActorShadows=%u iVSTreeShadows=%u",
 	         uTerrainCascades.UInt(), uLodTerrain.UInt(), uLodObjects.UInt(), uActorShadows.UInt(), uTreeShadows.UInt());
-	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f iVSBackFace=%u", bQuantizeSun.Bool(), fSunStep.Float(),
-	         fSunGlide.Float(), uBackFace.UInt());
+	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),
+	         fSunStep.Float(), fSunGlide.Float(), fTemporal.Float(), uBackFace.UInt());
 	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f fVSSlopeMin=%.2f",
 	         fDepthBias.Float(), fNormalOffset.Float(), uSlopeMode.UInt(), fSlopeBias.Float(), fSlopeMin.Float());
 }

@@ -20,6 +20,7 @@ enum DebugMode : uint32_t {
 	kDebug_EngineInput = 8, // diagnóstico: 2ª entrada do Apply ligada pela engine, crua
 	kDebug_NdotL      = 9,  // N·L da normal reconstruída (sem sombra)
 	kDebug_CascadeOnly = 10, // tom por cascata sem a sombra; 1,0 na faixa de transição
+	kDebug_Temporal   = 11, // acúmulo temporal: 1 = histórico aceito, 0,5 = cortado pelo clamp, 0 = rejeitado
 	kDebug_Count
 };
 
@@ -45,9 +46,10 @@ extern CustomGameSetting uLodObjects;      // iVSLodObjects: cascatas (contando 
 extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
 extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
 extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
-extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles
+extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
 extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide entre passos (segundos; 0 = salto)
+extern CustomGameSetting fTemporal;        // fVSTemporal: peso do histórico no acúmulo temporal da máscara a 60 fps (0 = desligado, D34)
 extern CustomGameSetting fDepthBias;       // fVSDepthBias: bias constante da comparação, em clip z do mapa (× 2R em unidades)
 extern CustomGameSetting fNormalOffset;    // fVSNormalOffset: normal offset em texels da cascata (× inclinação)
 extern CustomGameSetting uSlopeMode;       // iVSSlopeMode: inclinação do normal offset, 0 = 1 - N·L, 1 = sen θ (padrão, D26)

@@ -5,7 +5,7 @@ Real-time sun and moon shadows for Fallout: New Vegas, as a small xNVSE plugin b
 
 - Shadows from statics, terrain, distant LOD, trees (trunks and leaves), alpha-tested foliage and fences,
   NPCs, creatures and the player.
-- Four cascades up to a configurable distance, with a stabilized sun direction to avoid shimmering.
+- Four cascades up to a configurable distance, with temporal smoothing of the shadow mask so that shadows follow the sun without shimmering.
 - Applied in screen space right after the scene depth is resolved, so shadows never fall on water,
   glass or particles, and they run before Vanilla Plus AO.
 - No game shader is replaced. The plugin only adds its own shaders, loaded through the Fallout Shader Loader.

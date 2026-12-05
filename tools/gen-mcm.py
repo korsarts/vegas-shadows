@@ -57,7 +57,8 @@ advanced = page("PageAdvanced", [
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),
     hdr("HeaderSun"),
-    opt("QuantizeSun", 5, "iVSQuantizeSun", "Shadows:bQuantizeSun", 1),
+    opt("Temporal", 2.5, "fVSTemporal", "Shadows:fTemporal", 0.9, scale=(2, 0.05, 0, 0.95)),
+    opt("QuantizeSun", 5, "iVSQuantizeSun", "Shadows:bQuantizeSun", 0),
     opt("SunStep", 2.5, "fVSSunStep", "Shadows:fSunStep", 15, scale=(0, 1, 1, 45)),
     opt("SunGlide", 2.5, "fVSSunGlide", "Shadows:fSunGlide", 3, scale=(1, 0.5, 0, 10)),
 ], [
@@ -73,7 +74,7 @@ debug = page("PageDebug", [
     hdr("HeaderDebug"),
     opt("DebugMode", 1, "iVSDebugMode", "Debug:uDebugMode", 0,
         strings=["DbgOff", "DbgDepth", "DbgGrid", "DbgBlend", "DbgAtlas", "DbgRawMask", "DbgMask", "DbgCascades",
-                 "DbgEngineInput", "DbgNdotL", "DbgCascadesOnly"]),
+                 "DbgEngineInput", "DbgNdotL", "DbgCascadesOnly", "DbgTemporal"]),
 ], [
     hdr("HeaderLog"),
     opt("FrameStats", 5, "iVSFrameStats", "Debug:bFrameStats", 1),

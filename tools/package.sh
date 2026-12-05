@@ -23,7 +23,7 @@ for f in VegasShadows.dll VegasShadows.pdb; do
 done
 shopt -s nullglob
 shaders=("$BUILD"/shaders/IS*.vso "$BUILD"/shaders/IS*.pso)
-[ ${#shaders[@]} -eq 16 ] || { echo "esperados 16 shaders em $BUILD/shaders, achados ${#shaders[@]}" >&2; exit 1; }
+[ ${#shaders[@]} -eq 18 ] || { echo "esperados 18 shaders em $BUILD/shaders, achados ${#shaders[@]}" >&2; exit 1; }
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/NVSE/Plugins" "$STAGE/Shaders/Loose/VegasShadows" "$STAGE/MCM/Translations" "$STAGE/fomod"

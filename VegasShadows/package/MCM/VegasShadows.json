@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 100
+			"version": 101
 		}
 	],
 	"submenus": {
@@ -365,6 +365,25 @@
 					"enable": 1
 				},
 				"11": {
+					"title": "$Temporal",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$TemporalMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSTemporal",
+							"configINI": "Shadows:fTemporal",
+							"default": 0.9
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 0.95
+					}
+				},
+				"13": {
 					"title": "$QuantizeSun",
 					"type": 5,
 					"enable": 1,
@@ -373,11 +392,11 @@
 						{
 							"gameSetting": "iVSQuantizeSun",
 							"configINI": "Shadows:bQuantizeSun",
-							"default": 1
+							"default": 0
 						}
 					]
 				},
-				"13": {
+				"15": {
 					"title": "$SunStep",
 					"type": 2.5,
 					"enable": 1,
@@ -396,7 +415,7 @@
 						"valueMax": 45
 					}
 				},
-				"15": {
+				"17": {
 					"title": "$SunGlide",
 					"type": 2.5,
 					"enable": 1,
@@ -549,7 +568,8 @@
 						"$DbgCascades",
 						"$DbgEngineInput",
 						"$DbgNdotL",
-						"$DbgCascadesOnly"
+						"$DbgCascadesOnly",
+						"$DbgTemporal"
 					]
 				},
 				"2": {
