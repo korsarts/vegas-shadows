@@ -30,7 +30,20 @@ enum FullReason : uint8_t {
 	kFull_Resolution,  // resolução mudou
 	kFull_SunJump,     // sol mudou mais de 1° desde o último frame
 	kFull_Skip,        // iVSDebugSkip 1 (agora ou no frame anterior)
+	kFull_Cache,       // camada estática sem desenho válido: cache ligado ao vivo, recriado ou invalidado (v0.2, passo 5)
 	kFull_Count
+};
+
+// Por que a camada estática de uma cascata foi redesenhada (v0.2, passo 5).
+enum LayerReason : uint8_t {
+	kLayer_None = 0,
+	kLayer_Full,    // redesenho completo (ou camada sem desenho válido)
+	kLayer_Sun,     // desenhada com um sol a mais de 0,25°
+	kLayer_Camera,  // a câmera andou mais que 0,1 r (ou o centro, com iVSCascadeCenter 0)
+	kLayer_Radius,  // raio mudou mais de 1 %
+	kLayer_Cells,   // grade de células carregadas mudou
+	kLayer_Event,   // evento numa ref parada dentro da caixa (D48)
+	kLayer_Count
 };
 
 constexpr uint32_t kAtlasPasses = 4;  // = CasterDraw::kPass_Count
@@ -45,6 +58,15 @@ struct AtlasInfo {
 	uint8_t  ucStale[4];                  // StaleReason por cascata (avaliado para 1-3 em todo frame)
 	uint32_t uiForcedMask;                // cascatas redesenhadas fora da vez por estarem velhas
 	uint8_t  ucFull;                      // FullReason
+	// Cache da camada estática (v0.2, passo 5).
+	bool     bCache;                      // cache ativo neste frame
+	uint32_t uiLayerMask;                 // camadas redesenhadas
+	uint8_t  ucLayerReason[4];            // LayerReason por cascata redesenhada
+	uint32_t uiCopyMask;                  // quadrantes recompostos por cópia do cache
+	uint32_t uiLayerDraws;                // draws do redesenho das camadas
+	float    fLayerCpuMs;                 // CPU do redesenho das camadas (limpeza e draws)
+	float    fCopyCpuMs;                  // CPU da cópia
+	uint32_t uiAvoidedDraws;              // draws estáticos que a cópia evitou (do último redesenho de cada camada)
 };
 
 uint32_t CurrentFrameID();

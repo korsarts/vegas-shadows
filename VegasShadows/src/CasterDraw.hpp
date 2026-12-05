@@ -46,8 +46,10 @@ struct DrawStats {
 
 // Desenha os lotes (render target e depth já ligados pelo chamador; o viewport fica no de um lote e o
 // chamador o restaura). Do frame: kCamPos, kSunDir (eixos de billboard das folhas), área carregada e drop
-// do LOD de terreno. Retorna o número de desenhos feitos.
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame, DrawStats& arStats);
+// do LOD de terreno. Retorna o número de desenhos feitos. abTimePasses: emite os segmentos de GPU por pass (o
+// redesenho da camada estática, v0.2 passo 5, é medido inteiro pelo chamador e não os emite).
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame, DrawStats& arStats,
+              bool abTimePasses = true);
 
 // Log dos elementos de uma declaração de vértices (sondas da travessia). ahDecl pode ser nulo.
 void LogDeclaration(const char* apTag, void* ahDecl);

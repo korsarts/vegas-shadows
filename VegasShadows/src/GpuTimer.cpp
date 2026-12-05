@@ -10,7 +10,7 @@
 namespace GpuTimer {
 
 const char* const kSegmentNames[kSeg_Count] = { "atlas", "máscara", "temporal", "blur", "apply",
-                                                "limpeza", "estáticos", "atores", "folhas", "LOD" };
+                                                "limpeza", "estáticos", "atores", "folhas", "LOD", "camada", "cópia" };
 
 namespace {
 

@@ -37,21 +37,22 @@ struct LightBoxes {
 
 	// Máscara das cascatas (dentro de auiMask) cuja caixa contém a esfera e em que ela não é
 	// pequena demais. Em z só corta o lado longe: o que fica entre o sol e o olho ainda faz
-	// sombra (o VS do mapa achata em z = 0). Sem bound, passa em todas.
+	// sombra (o VS do mapa achata em z = 0). Sem bound, passa em todas. Cada cascata com o kCamPos
+	// dela: com o cache (v0.2, passo 5) as cascatas congeladas foram calculadas noutra posição.
 	uint32_t Test(const NiBound* apBound, uint32_t auiMask, bool abCheckSize, bool& arbSmall) const {
 		arbSmall = false;
 		if (!apBound)
 			return auiMask;
 		const float fR = apBound->m_fRadius;
-		const NiPoint3& kCam = pFrame->kCamPos;
-		const D3DXVECTOR3 kRel(apBound->m_kCenter.x - kCam.x, apBound->m_kCenter.y - kCam.y,
-		                       apBound->m_kCenter.z - kCam.z);
 		uint32_t uiOut = 0;
 		bool     bAnyInside = false;
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			if (!(auiMask & (1u << i)))
 				continue;
 			const ShadowCascade& c = pFrame->kCascades[i];
+			const NiPoint3& kCam = c.kCamPos;
+			const D3DXVECTOR3 kRel(apBound->m_kCenter.x - kCam.x, apBound->m_kCenter.y - kCam.y,
+			                       apBound->m_kCenter.z - kCam.z);
 			D3DXVECTOR3 v;
 			D3DXVec3TransformCoord(&v, &kRel, &c.kLightView);
 			if (fabsf(v.x) > c.fRadius + fR || fabsf(v.y) > c.fRadius + fR || -v.z - fR > 2.0f * c.fRadius)
@@ -152,10 +153,41 @@ struct RefState {
 };
 std::unordered_map<const void*, RefState> g_kRefState;
 
+// Refs paradas acompanhadas pelo cache da camada estática (v0.2, passo 5; D48), com ou sem iVSFrameStats:
+// transform da raiz (movimento), estado que tira a ref da camada e as cascatas em que ela entrou.
+enum : uint8_t { kLayer_Disabled = 1, kLayer_Culled = 2, kLayer_Moved = 4, kLayer_Gone = 8 };
+struct LayerRef {
+	float    fPos[3];
+	float    fDir[3];       // coluna 0 da rotação
+	NiBound  kBound;        // bound do mundo da raiz no último frame (posição antiga num evento)
+	uint32_t uiLastMoved;   // UINT32_MAX = nunca
+	uint32_t uiLastSeen;
+	uint8_t  ucState;       // kLayer_*
+	uint8_t  ucMask;        // cascatas com camada cuja caixa (com tamanho) continha a ref no último evento
+	uint8_t  ucUnknown;     // cascatas ainda não percorridas desde a entrada nova (ucDynSub ligado por cautela)
+	uint8_t  ucDynSub;      // cascatas em que a ref parada já teve sub-árvore não estática (controlador, folhas);
+	                        // só cresce: um letreiro apagado no frame da travessia não pode zerar o bit
+};
+std::unordered_map<const void*, LayerRef> g_kLayerRefs;
+uint32_t                                  g_uiLastLayerPrune = 0;
+
 template <class Map>
 void PruneMap(Map& arMap, uint32_t auiFrame) {
 	for (auto it = arMap.begin(); it != arMap.end();)
 		it = auiFrame - it->second.uiLastSeen > kForgetFrames ? arMap.erase(it) : std::next(it);
+}
+
+// Sem cache o mapa é solto; com cache, entradas sem visita há kForgetFrames frames saem.
+void PruneLayerRefs(uint32_t auiFrame, bool abCache) {
+	if (!abCache) {
+		if (!g_kLayerRefs.empty())
+			g_kLayerRefs = {};
+		return;
+	}
+	if (auiFrame - g_uiLastLayerPrune < kForgetFrames)
+		return;
+	g_uiLastLayerPrune = auiFrame;
+	PruneMap(g_kLayerRefs, auiFrame);
 }
 
 void PruneRefMotion(uint32_t auiFrame) {
@@ -708,9 +740,9 @@ struct LoadedArea {
 class Walker {
 public:
 	// apProbe: modo sonda (v0.2, passo 4): só a camada estática, em entradas de hash, sem casters nem mapas.
-	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, Stats& arStats,
-	       std::vector<StaticEntry>* apProbe = nullptr)
-		: rOut(arOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits), pProbe(apProbe) {
+	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, CasterLists* apLayerOut,
+	       Stats& arStats, std::vector<StaticEntry>* apProbe = nullptr)
+		: rOut(arOut), pLayerOut(apLayerOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits), pProbe(apProbe) {
 		const uint32_t uiTerrain = arOptions.uiTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiTerrainCascades;
 		uiLandMask = kAllCascades & ~((1u << (kCascadeCount - uiTerrain)) - 1);
 		const uint32_t uiLod = arOptions.uiLodTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodTerrainCascades;
@@ -719,9 +751,15 @@ public:
 		uiLodObjMask = kAllCascades & ~((1u << (kCascadeCount - uiLodObj)) - 1);
 		// Só as cascatas redesenhadas neste frame entram nos testes (D39).
 		uiActiveMask  = arOptions.uiCascadeMask & kAllCascades;
-		uiLandMask   &= uiActiveMask;
-		uiLodMask    &= uiActiveMask;
-		uiLodObjMask &= uiActiveMask;
+		// Cache (v0.2, passo 5): nas cascatas com camada, as origens estáticas só entram quando a camada é
+		// redesenhada. Sem lista da camada (sonda), sem cache.
+		uiLayerMask     = apLayerOut && !apProbe ? arOptions.uiLayerMask & kAllCascades : 0;
+		uiLayerDrawMask = arOptions.uiLayerDrawMask & uiLayerMask & uiActiveMask;
+		uiStaticMask    = uiActiveMask & (~uiLayerMask | uiLayerDrawMask);
+		uiEventMask     = uiLayerMask & ~uiLayerDrawMask;
+		uiLandMask   &= uiStaticMask;
+		uiLodMask    &= uiStaticMask;
+		uiLodObjMask &= uiStaticMask;
 		kBoxes.pFrame = &arFrame;
 		uiFrame       = arFrame.uiFrame;
 		bTrackMotion  = Settings::bFrameStats.Bool() && !apProbe;
@@ -787,12 +825,20 @@ public:
 			NiNode* pRoot = pRef->GetNode();
 			if (bTrackMotion && pRoot)
 				TrackRefState(pRef, pRoot);
+			const uint8_t ucType = pRef->pBaseForm ? pRef->pBaseForm->ucFormType : 0;
+			// Cache (v0.2, passo 5): refs paradas acompanhadas antes do teste de culled (o culled troca o estado).
+			LayerRef* pLayer      = nullptr;
+			bool      bLayerMoved = false;
+			if (uiLayerMask && pRoot && IsStillType(ucType))
+				pLayer = TrackLayerRef(pRef, pRoot, bLayerMoved);
 			if (!pRoot || (pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
 				continue;
 			rStats.uiRefs++;
 			// Movimento antes do teste de caixa: o mapa fica em dia também para as refs fora das cascatas deste
-			// frame (a sonda o consulta com outra caixa).
-			const bool bMoved = bTrackMotion && RefMoved(pRef, pRoot->m_kWorld, uiFrame);
+			// frame (a sonda o consulta com outra caixa). Com o cache, o das refs paradas vem do mapa dele.
+			bool bMoved = bTrackMotion && RefMoved(pRef, pRoot->m_kWorld, uiFrame);
+			if (pLayer)
+				bMoved = bLayerMoved;
 			bool bSmall;
 			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, uiActiveMask, false, bSmall);
 			if (!uiMask) {
@@ -800,7 +846,6 @@ public:
 				continue;
 			}
 			// Estático × dinâmico (v0.2, passo 1): tipo do form base e movimento recente da raiz.
-			const uint8_t ucType = pRef->pBaseForm ? pRef->pBaseForm->ucFormType : 0;
 			rStats.uiRefTypes[ucType]++;
 			bool bDynamic = true;
 			ucRefDynReason = kDynGeo_Type;
@@ -823,12 +868,26 @@ public:
 					ucRefDynReason = kDynGeo_Moved;
 				bDynamic = true;
 			}
+			// Cache: ref parada sem nada a emitir neste frame (as estáticas dela estão na camada congelada e ela não
+			// tem sub-árvore dinâmica nessas cascatas): a árvore não é percorrida.
+			if (pLayer && !bDynamic && !(uiMask & uiStaticMask) && !(uiMask & pLayer->ucDynSub)) {
+				rStats.uiLayerRefsSkipped++;
+				continue;
+			}
 			ucRefCtl = kCtl_None;
 			pCurRef  = pRef;
 			bInRef   = true;
+			uiRefDynFound = 0;
 			WalkTree(pRoot, uiMask, bDynamic ? kSrc_Dynamic : kSrc_Static);
 			bInRef   = false;
 			pCurRef  = nullptr;
+			if (pLayer && !bDynamic) {
+				// Controlador dinâmico visto na ref: todas as cascatas percorridas, mesmo com a geometria podada
+				// (culled, pequena) neste frame. Na entrada nova, os bits de "desconhecido" saem.
+				const uint32_t uiFound = uiRefDynFound | (ucRefCtl >= kCtl_FirstDynamic ? uiMask : 0u);
+				pLayer->ucDynSub  = uint8_t((pLayer->ucDynSub & ~(pLayer->ucUnknown & uiMask)) | uiFound);
+				pLayer->ucUnknown = uint8_t(pLayer->ucUnknown & ~uiMask);
+			}
 			rStats.uiDynamicRefs[kDyn_Controller] += ucRefCtl != kCtl_None;
 			rStats.uiRefCtl[ucRefCtl] += ucRefCtl != kCtl_None;
 		}
@@ -842,10 +901,16 @@ private:
 	};
 
 	CasterLists& rOut;
+	CasterLists* pLayerOut;               // estáticos das camadas redesenhadas (v0.2, passo 5); nulo na sonda
 	Stats&       rStats;
 	LightBoxes   kBoxes;
 	uint32_t     uiTreeBits;
 	uint32_t     uiActiveMask = kAllCascades;
+	uint32_t     uiLayerMask     = 0;     // cascatas com camada estática (cache ligado)
+	uint32_t     uiLayerDrawMask = 0;     // camadas redesenhadas neste frame
+	uint32_t     uiStaticMask    = kAllCascades;  // cascatas em que as origens estáticas são emitidas neste frame
+	uint32_t     uiEventMask     = 0;     // camadas congeladas neste frame: as que um evento suja
+	uint32_t     uiRefDynFound   = 0;     // cascatas em que a ref percorrida emitiu geometria não estática
 	uint32_t     uiLandMask = 0;
 	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
@@ -885,6 +950,87 @@ private:
 		}
 		it->second = { ucState, uiFrame };
 	}
+
+	// Cache (v0.2, passo 5; D48): movimento, Enable/Disable e culled da raiz de uma ref parada. Entrada nova ou
+	// estado mudado suja as camadas congeladas cuja caixa (com tamanho mínimo) contém a ref agora ou continha no
+	// evento anterior. arbMoved: moveu nos últimos kMovedFrames frames (a ref vai como dinâmica).
+	LayerRef* TrackLayerRef(TESObjectREFR* apRef, NiNode* apRoot, bool& arbMoved) {
+		const NiTransform& x = apRoot->m_kWorld;
+		const float fPos[3] = { x.m_Translate.x, x.m_Translate.y, x.m_Translate.z };
+		const float fDir[3] = { x.m_Rotate.m_pEntry[0][0], x.m_Rotate.m_pEntry[1][0], x.m_Rotate.m_pEntry[2][0] };
+		auto [it, bNew] = g_kLayerRefs.try_emplace(apRef);
+		LayerRef& e = it->second;
+		if (bNew) {
+			e.uiLastMoved = UINT32_MAX;
+			e.ucState     = 0;
+			e.ucMask      = 0;
+			e.ucDynSub    = uint8_t(kAllCascades);  // desconhecido: percorre até saber
+			e.ucUnknown   = uint8_t(kAllCascades);
+			e.kBound      = NiBound();
+		}
+		else {
+			bool bMoved = false;
+			for (int i = 0; i < 3; i++)
+				bMoved = bMoved || !(fabsf(fPos[i] - e.fPos[i]) <= 0.01f) || !(fabsf(fDir[i] - e.fDir[i]) <= 1e-4f);
+			if (bMoved)
+				e.uiLastMoved = uiFrame;
+		}
+		for (int i = 0; i < 3; i++) {
+			e.fPos[i] = fPos[i];
+			e.fDir[i] = fDir[i];
+		}
+		e.uiLastSeen = uiFrame;
+		arbMoved = e.uiLastMoved != UINT32_MAX && uiFrame - e.uiLastMoved < kMovedFrames;
+		const NiBound kOldBound = e.kBound;
+		const bool    bHadBound = !bNew && kOldBound.m_fRadius > 0.0f;
+		if (const NiBound* pBound = apRoot->m_pWorldBound)
+			e.kBound = *pBound;
+
+		uint8_t ucState = arbMoved ? kLayer_Moved : 0;
+		ucState |= (apRef->uiFlags & World::TESForm::kFlag_Disabled) ? kLayer_Disabled : 0;
+		ucState |= (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? kLayer_Culled : 0;
+		if (bNew || ucState != e.ucState) {
+			bool bSmall;
+			const uint32_t uiNow  = kBoxes.Test(apRoot->m_pWorldBound, uiLayerMask, true, bSmall);
+			// Posição antiga: o bound do frame anterior (teleporte por script) e as cascatas do evento anterior.
+			const uint32_t uiOld  = bHadBound ? kBoxes.Test(&kOldBound, uiLayerMask, true, bSmall) : 0u;
+			const uint32_t uiHit  = (uiNow | uiOld | e.ucMask) & uiEventMask;
+			const uint8_t  ucDiff = bNew ? 0 : uint8_t(ucState ^ e.ucState);
+			e.ucMask  = uint8_t(uiNow);
+			e.ucState = ucState;
+			if (uiHit) {
+				rStats.uiLayerEventMask |= uiHit;
+				if (bNew || (ucDiff & kLayer_Gone))
+					rStats.uiLayerEvents[kEvt_New]++;
+				rStats.uiLayerEvents[kEvt_Moved]    += (ucDiff & kLayer_Moved) != 0;
+				rStats.uiLayerEvents[kEvt_Disabled] += (ucDiff & kLayer_Disabled) != 0;
+				rStats.uiLayerEvents[kEvt_Culled]   += (ucDiff & kLayer_Culled) != 0;
+			}
+		}
+		return &e;
+	}
+
+public:
+	// Cache: refs paradas vistas no frame anterior e não neste (apagadas, 3D descarregado) sujam as camadas
+	// congeladas pelo bound guardado. A chave não é desreferenciada. Quem volta acha o estado kLayer_Gone e gera
+	// um evento de troca de estado.
+	void SweepGoneRefs() {
+		if (!uiLayerMask)
+			return;
+		for (auto& [pKey, e] : g_kLayerRefs) {
+			if (e.uiLastSeen != uiFrame - 1 || (e.ucState & kLayer_Gone))
+				continue;
+			bool bSmall;
+			const uint32_t uiOld = e.kBound.m_fRadius > 0.0f ? kBoxes.Test(&e.kBound, uiLayerMask, true, bSmall) : 0u;
+			const uint32_t uiHit = (uiOld | e.ucMask) & uiEventMask;
+			e.ucState = kLayer_Gone;
+			if (uiHit) {
+				rStats.uiLayerEventMask |= uiHit;
+				rStats.uiLayerEvents[kEvt_Gone]++;
+			}
+		}
+	}
+private:
 
 	void WalkLodRoot(NiNode* apRoot, uint32_t auiMask, LodStats& arLod, LodDumpState& arDump, bool abLand) {
 		if (!auiMask)
@@ -1225,12 +1371,25 @@ private:
 					}
 					if (bTrackMotion && bInRef && eKind != kKind_Leaf)
 						CountRefGeometry(pGeo, aeSource, eSource, ucCtl, kEntry.uiMask);
+					const bool bStaticSrc = eSource == kSrc_Static || eSource == kSrc_Land || eSource == kSrc_LodLand ||
+					                        eSource == kSrc_LodObject;
+					if (bInRef && !bStaticSrc)
+						uiRefDynFound |= kEntry.uiMask;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
-						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource });
-							rStats.uiPerCascade[i]++;
-							rStats.uiPerSource[i][eSource]++;
+						if (!(kEntry.uiMask & (1u << i)))
+							continue;
+						const Caster kCaster = { pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource };
+						if (bStaticSrc && (uiLayerMask & (1u << i))) {
+							// Cache: a estática vai para a camada redesenhada, ou fica de fora (camada congelada).
+							if (!(uiLayerDrawMask & (1u << i)))
+								continue;
+							(*pLayerOut)[i].push_back(kCaster);
 						}
+						else {
+							rOut[i].push_back(kCaster);
+						}
+						rStats.uiPerCascade[i]++;
+						rStats.uiPerSource[i][eSource]++;
 					}
 				}
 				continue;
@@ -1322,23 +1481,33 @@ uint64_t Mix(uint64_t x) {  // splitmix64
 
 } // namespace
 
-void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, Stats& arStats) {
+void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, CasterLists& arLayerCasters,
+             Stats& arStats) {
 	const uint32_t uiActorBits = arOptions.uiActorBits;
 	for (std::vector<Caster>& rList : arCasters)
+		rList.clear();
+	for (std::vector<Caster>& rList : arLayerCasters)
 		rList.clear();
 	arStats = {};
 
 	PruneRefMotion(arFrame.uiFrame);
+	PruneLayerRefs(arFrame.uiFrame, arOptions.uiLayerMask != 0);
 	World::TES* pTes = World::TES::Get();
 	if (!pTes)
 		return;
 
-	Walker kWalker(arFrame, arOptions, arCasters, arStats);
+	Walker kWalker(arFrame, arOptions, arCasters, &arLayerCasters, arStats);
 	// Ordena as listas em qualquer saída abaixo (D42).
 	struct SortOnExit {
 		CasterLists& r;
-		~SortOnExit() { SortForDraw(r); }
-	} kSort{ arCasters };
+		CasterLists& rLayer;
+		Stats&       rStats;
+		~SortOnExit() {
+			SortForDraw(r);
+			SortForDraw(rLayer);
+			rStats.uiLayerRefs = uint32_t(g_kLayerRefs.size());
+		}
+	} kSort{ arCasters, arLayerCasters, arStats };
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;
 
@@ -1360,6 +1529,7 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		}
 	}
 	WalkWorld(kWalker, pTes, pPlayerCell);
+	kWalker.SweepGoneRefs();
 }
 
 uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Options& arOptions,
@@ -1374,7 +1544,9 @@ uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Optio
 	static CasterLists kUnused;  // a sonda não emite casters
 	static Stats       kStats;   // contadores da sonda: descartados
 	kStats = {};
-	Walker kWalker(arFrame, kOptions, kUnused, kStats, &arEntries);
+	kOptions.uiLayerMask     = 0;
+	kOptions.uiLayerDrawMask = 0;
+	Walker kWalker(arFrame, kOptions, kUnused, nullptr, kStats, &arEntries);
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	WalkWorld(kWalker, pTes, pPlayer ? pPlayer->pParentCell : nullptr);
 
@@ -1389,6 +1561,32 @@ uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Optio
 		ullHash += h;
 	}
 	return ullHash;
+}
+
+uint64_t GridSignature() {
+	World::TES* pTes = World::TES::Get();
+	World::GridCellArray* pGrid = pTes ? pTes->pGridCells : nullptr;
+	if (!pGrid)
+		return 0;
+	uint64_t h = 1469598103934665603ull;
+	auto Add = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+	Add(uint32_t(pGrid->iWorldX));
+	Add(uint32_t(pGrid->iWorldY));
+	Add(pGrid->ucSize);
+	if (pGrid->ppCells) {
+		const uint32_t uiCount = uint32_t(pGrid->ucSize) * pGrid->ucSize;
+		for (uint32_t i = 0; i < uiCount; i++) {
+			World::TESObjectCELL* pCell = pGrid->GetCell(i);
+			Add(uintptr_t(pCell));
+			// Nó do terreno (v0.2, passo 5): o 3D da célula chega depois do ponteiro dela.
+			NiNode* pRoot = pCell ? pCell->GetNode() : nullptr;
+			Add(pRoot && pRoot->m_kChildren.m_usSize > TESObjectCELL::kNode_Land
+			        ? uintptr_t(pRoot->m_kChildren.m_pBase[TESObjectCELL::kNode_Land]) : 0);
+		}
+	}
+	Add(uintptr_t(World::LodLandRoot()));
+	Add(uintptr_t(World::LodObjectRoot()));
+	return h;
 }
 
 const char* GeometryName(const StaticEntry& arEntry) {

@@ -106,6 +106,16 @@ enum DynamicGeoReason : uint32_t {
 	kDynGeo_Count
 };
 
+// Eventos numa ref parada que sujam a camada estática das cascatas cuja caixa a contém (v0.2, passo 5; D48).
+enum LayerEvent : uint32_t {
+	kEvt_New = 0,    // ref nova (3D carregado, ref criada por script)
+	kEvt_Moved,      // começou ou parou de se mover (transform da raiz, 60 frames)
+	kEvt_Disabled,   // kFlag_Disabled trocou (Enable/Disable)
+	kEvt_Culled,     // APP_CULLED da raiz trocou
+	kEvt_Gone,       // sumiu da travessia (ref apagada ou 3D descarregado numa célula que continua carregada)
+	kEvt_Count
+};
+
 // Histograma dos controladores por nome do RTTI (ponteiro estático do jogo).
 constexpr uint32_t kCtlNameSlots = 24;
 struct ControllerName {
@@ -147,6 +157,11 @@ struct Stats {
 	uint32_t uiRefFadeToggles;                        // refs cuja raiz (fade node) cruzou alpha 0,25
 	uint32_t uiRefMidFade;                            // refs com a raiz no meio do fade (0 < alpha < 1)
 	uint32_t uiRefDisabledVisible;                    // refs desabilitadas com a raiz não culled
+	// v0.2, passo 5 (cache da camada estática; sempre preenchidos com o cache ligado).
+	uint32_t uiLayerEventMask;                        // cascatas com camada sujas por evento de ref neste frame
+	uint32_t uiLayerEvents[kEvt_Count];               // eventos por tipo (só os que caíram em alguma camada)
+	uint32_t uiLayerRefs;                             // refs paradas no mapa do cache
+	uint32_t uiLayerRefsSkipped;                      // refs paradas com a árvore pulada (só estáticas, camada congelada)
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
 	LodStats  kLod;
@@ -196,10 +211,19 @@ struct Options {
 	uint32_t uiTreeBits;         // TreeBits
 	uint32_t uiLodTerrainCascades;  // em quantas cascatas, contando da última, o LOD de terreno entra (0 = nenhuma)
 	uint32_t uiLodObjectCascades;   // idem, LOD de objetos (fora das células carregadas)
+	// Cache da camada estática (v0.2, passo 5). Nas cascatas de uiLayerMask as origens estáticas (estático, terreno,
+	// LOD) não vão para o atlas: vão para a lista da camada se a cascata está em uiLayerDrawMask, senão ficam de
+	// fora (a camada congelada já as tem). 0 = sem cache, como antes.
+	uint32_t uiLayerMask;
+	uint32_t uiLayerDrawMask;    // camadas redesenhadas neste frame (dentro de uiCascadeMask)
 };
 
-// Preenche arCasters (reaproveitadas entre frames).
-void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, Stats& arStats);
+// Preenche arCasters e, com cache, arLayerCasters (estáticos das camadas redesenhadas); listas reaproveitadas
+// entre frames. arFrame pode ter cascatas congeladas (cada uma com o kCamPos dela).
+void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, CasterLists& arLayerCasters,
+             Stats& arStats);
+// Assinatura da grade de células carregadas: centro, lado, células, nó do terreno de cada uma e raízes do LOD.
+uint64_t GridSignature();
 
 // Geometria da camada estática vista pela sonda (v0.2, passo 4). Tudo copiado: os ponteiros só servem de chave
 // (e para ler o nome no mesmo frame em que a entrada foi colhida).

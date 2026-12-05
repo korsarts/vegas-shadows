@@ -94,6 +94,15 @@ struct Counters {
 	uint32_t uiStale[kCascadeCount][kStale_Count];
 	uint32_t uiForced[kCascadeCount][kStale_Count];
 	uint32_t uiFull[kFull_Count];
+	// v0.2, passo 5: cache da camada estática.
+	uint32_t uiCacheFrames;                          // frames válidos com o cache ativo
+	uint32_t uiLayerRedraws[kCascadeCount][kLayer_Count];
+	uint64_t ullLayerEvents[CasterWalk::kEvt_Count];
+	uint64_t ullLayerEventFrames;                    // frames com algum evento que sujou camada
+	uint64_t ullLayerRefs, ullLayerSkipped, ullAvoided, ullLayerDraws, ullCopies;
+	uint32_t uiLayerFrames;                          // frames com camada redesenhada
+	double   dLayerCpuMs, dCopyCpuMs;
+	float    fMaxLayerCpuMs;
 };
 
 Counters kCounters       = {};
@@ -299,8 +308,40 @@ void LogAtlasDetail(const Counters& c, double an, double afSeconds) {
 		                 (f[1] + f[2] + f[3] + f[4]) / s, f[1] / s, f[2] / s, f[3] / s, f[4] / s);
 	}
 	const uint32_t* u = c.uiFull;
-	_MESSAGE("[stale] intervalo %.1f s | %s | completos: sem anterior %u, buraco %u, resolução %u, sol %u, skip %u",
-	         afSeconds, cBuf, u[kFull_NoPrevious], u[kFull_Gap], u[kFull_Resolution], u[kFull_SunJump], u[kFull_Skip]);
+	_MESSAGE("[stale] intervalo %.1f s | %s | completos: sem anterior %u, buraco %u, resolução %u, sol %u, skip %u, cache %u",
+	         afSeconds, cBuf, u[kFull_NoPrevious], u[kFull_Gap], u[kFull_Resolution], u[kFull_SunJump], u[kFull_Skip],
+	         u[kFull_Cache]);
+}
+
+static_assert(kLayer_Count == 7 && CasterWalk::kEvt_Count == 5);
+
+// Cache da camada estática (v0.2, passo 5). afSeconds: duração do intervalo.
+void LogCache(const Counters& c, double afSeconds) {
+	if (!c.uiCacheFrames) {
+		_MESSAGE("[cache] desligado ou sem frames com cache neste intervalo");
+		return;
+	}
+	const double s  = afSeconds > 0.0 ? afSeconds : 1.0;
+	const double cf = double(c.uiCacheFrames);
+	char cBuf[512];
+	int  iLen = 0;
+	for (uint32_t i = 1; i < kCascadeCount && iLen < int(sizeof(cBuf)); i++) {
+		const uint32_t* r = c.uiLayerRedraws[i];
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s%u: %.2f/s (%.2f/%.2f/%.2f/%.2f/%.2f/%.2f)", i > 1 ? " | " : "",
+		                 i, (r[1] + r[2] + r[3] + r[4] + r[5] + r[6]) / s, r[1] / s, r[2] / s, r[3] / s, r[4] / s, r[5] / s,
+		                 r[6] / s);
+	}
+	const uint64_t* e = c.ullLayerEvents;
+	_MESSAGE("[cache] frames com cache %u | redesenhos da camada por cascata (completo/sol/câmera/raio/células/evento): %s"
+	         " | eventos/s: nova %.2f, moveu %.2f, disable %.2f, culled %.2f, sumiu %.2f (frames com evento %.2f/s)",
+	         c.uiCacheFrames, cBuf, e[CasterWalk::kEvt_New] / s, e[CasterWalk::kEvt_Moved] / s,
+	         e[CasterWalk::kEvt_Disabled] / s, e[CasterWalk::kEvt_Culled] / s, e[CasterWalk::kEvt_Gone] / s,
+	         c.ullLayerEventFrames / s);
+	_MESSAGE("[cache] por frame: refs paradas rastreadas %.0f, árvores puladas %.0f, quadrantes copiados %.2f, draws"
+	         " estáticos evitados %.0f, CPU da cópia %.3f ms | redesenho: %u frames, %.0f draws e CPU %.3f ms (máx %.3f) por"
+	         " frame com redesenho", c.ullLayerRefs / cf, c.ullLayerSkipped / cf, c.ullCopies / cf, c.ullAvoided / cf,
+	         c.dCopyCpuMs / cf, c.uiLayerFrames, c.uiLayerFrames ? double(c.ullLayerDraws) / c.uiLayerFrames : 0.0,
+	         c.uiLayerFrames ? c.dLayerCpuMs / c.uiLayerFrames : 0.0, c.fMaxLayerCpuMs);
 }
 
 void FlushIfDue(uint32_t auiFrame) {
@@ -376,6 +417,7 @@ void FlushIfDue(uint32_t auiFrame) {
 		LogSources(c, n);
 		LogStatic(c, n, fSeconds);
 		LogAtlasDetail(c, n, fSeconds);
+		LogCache(c, fSeconds);
 		StaticProbe::Flush(fSeconds);
 	}
 	if (Settings::bFrameStats.Bool())
@@ -494,6 +536,27 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.ullRefTypes[t] += arStats.uiRefTypes[t];
 	if (arAtlas.ucFull < kFull_Count)
 		c.uiFull[arAtlas.ucFull]++;
+	if (arAtlas.bCache) {
+		c.uiCacheFrames++;
+		for (uint32_t i = 1; i < kCascadeCount; i++)
+			if ((arAtlas.uiLayerMask >> i) & 1u)
+				c.uiLayerRedraws[i][arAtlas.ucLayerReason[i] < kLayer_Count ? arAtlas.ucLayerReason[i] : 0]++;
+		for (uint32_t k = 0; k < CasterWalk::kEvt_Count; k++)
+			c.ullLayerEvents[k] += arStats.uiLayerEvents[k];
+		c.ullLayerEventFrames += arStats.uiLayerEventMask != 0;
+		c.ullLayerRefs    += arStats.uiLayerRefs;
+		c.ullLayerSkipped += arStats.uiLayerRefsSkipped;
+		c.ullAvoided      += arAtlas.uiAvoidedDraws;
+		c.dCopyCpuMs      += arAtlas.fCopyCpuMs;
+		for (uint32_t i = 1; i < kCascadeCount; i++)
+			c.ullCopies += (arAtlas.uiCopyMask >> i) & 1u;
+		if (arAtlas.uiLayerMask) {
+			c.uiLayerFrames++;
+			c.ullLayerDraws  += arAtlas.uiLayerDraws;
+			c.dLayerCpuMs    += arAtlas.fLayerCpuMs;
+			c.fMaxLayerCpuMs  = fmaxf(c.fMaxLayerCpuMs, arAtlas.fLayerCpuMs);
+		}
+	}
 	c.uiFullRedraws += abFull;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		const bool bDrawn = (auiUpdateMask >> i) & 1u;
@@ -562,12 +625,16 @@ void OnGpu(const float* afMs, uint32_t auiDraws) {
 		return;
 	const float fAtlas = afMs[GpuTimer::kSeg_Atlas];
 	if (fAtlas >= 0.0f) {
-		// Resto: só com todas as partes medidas (sem casters o CasterDraw não emite os passes).
+		// Resto: só com as partes de todo frame medidas (sem casters o CasterDraw não emite os passes). A camada e
+		// a cópia (v0.2, passo 5) não saem em todo frame: entram quando medidas.
 		float fParts = 0.0f;
 		bool  bAll   = true;
 		for (uint32_t i = GpuTimer::kSeg_TopCount; i < GpuTimer::kSeg_Count; i++) {
-			bAll    = bAll && afMs[i] >= 0.0f;
-			fParts += afMs[i];
+			const bool bOptional = i == GpuTimer::kSeg_AtlasLayer || i == GpuTimer::kSeg_AtlasCopy;
+			if (afMs[i] >= 0.0f)
+				fParts += afMs[i];
+			else if (!bOptional)
+				bAll = false;
 		}
 		if (bAll) {
 			c.uiGpuRestFrames++;

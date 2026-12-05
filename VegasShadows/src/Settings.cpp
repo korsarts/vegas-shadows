@@ -18,6 +18,7 @@ CustomGameSetting fFarMinRadiusTexels;
 CustomGameSetting fActorMinRadiusTexels;
 CustomGameSetting uFarCascadeInterval;
 CustomGameSetting uMidCascadeInterval;
+CustomGameSetting bStaticCache;
 CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
 CustomGameSetting uCascadeRes;
@@ -206,6 +207,8 @@ void Load() {
 	// Peças de ator (0.1.9, D45): no personalizado, 0, como antes (peças sem teste).
 	fActorMinRadiusTexels.Initialize("fVSActorMinRadiusTexels",
 	                                 ReadFloat("Shadows", "fActorMinRadiusTexels", bPreset ? kDef.fActorMinRadius : 0.0f));
+	// Cache da camada estática (0.1.13, v0.2 passo 5): fora dos presets; MCM e padrão final na release (passo 8).
+	bStaticCache.Initialize("iVSStaticCache", static_cast<uint32_t>(ReadUInt("Shadows", "bStaticCache", 1) != 0));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
@@ -233,8 +236,8 @@ void Load() {
 	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
 	_MESSAGE("  fVSMidMinRadiusTexels=%.1f fVSFarMinRadiusTexels=%.1f fVSActorMinRadiusTexels=%.1f iVSFarCascadeInterval=%u"
-	         " iVSMidCascadeInterval=%u", fMidMinRadiusTexels.Float(), fFarMinRadiusTexels.Float(),
-	         fActorMinRadiusTexels.Float(), FarCascadeInterval(), MidCascadeInterval());
+	         " iVSMidCascadeInterval=%u iVSStaticCache=%u", fMidMinRadiusTexels.Float(), fFarMinRadiusTexels.Float(),
+	         fActorMinRadiusTexels.Float(), FarCascadeInterval(), MidCascadeInterval(), bStaticCache.Bool());
 	_MESSAGE("  iVSTerrainCascades=%u iVSLodTerrain=%u iVSLodObjects=%u iVSActorShadows=%u iVSTreeShadows=%u",
 	         uTerrainCascades.UInt(), uLodTerrain.UInt(), uLodObjects.UInt(), uActorShadows.UInt(), uTreeShadows.UInt());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),

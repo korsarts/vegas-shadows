@@ -44,6 +44,7 @@ extern CustomGameSetting fFarMinRadiusTexels; // fVSFarMinRadiusTexels: idem, ca
 extern CustomGameSetting fActorMinRadiusTexels; // fVSActorMinRadiusTexels: peças de ator, em texels, nas cascatas 1-3 (a 0 usa fVSMinRadiusTexels); 0 = sem teste nas peças, como na 0.1.8 (D45)
 extern CustomGameSetting uFarCascadeInterval; // iVSFarCascadeInterval: cascatas 2 e 3 redesenhadas a cada N frames, alternadas (1-4, D39)
 extern CustomGameSetting uMidCascadeInterval; // iVSMidCascadeInterval: cascata 1 redesenhada a cada 1 ou 2 frames (D41)
+extern CustomGameSetting bStaticCache;     // iVSStaticCache: camada estática cacheada nas cascatas 1-3 (v0.2, passo 5; D48, D49)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas

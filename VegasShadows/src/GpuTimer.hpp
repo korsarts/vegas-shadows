@@ -20,6 +20,8 @@ enum Segment : uint32_t {
 	kSeg_AtlasActors,   // atores: peças rígidas e skinned
 	kSeg_AtlasLeaves,   // folhas SpeedTree
 	kSeg_AtlasLod,      // LOD de objetos e de terreno
+	kSeg_AtlasLayer,    // redesenho da camada estática no cache (v0.2, passo 5; não sai em todo frame)
+	kSeg_AtlasCopy,     // cópia das camadas para o atlas (v0.2, passo 5)
 	kSeg_Count
 };
 

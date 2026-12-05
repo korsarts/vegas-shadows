@@ -81,25 +81,6 @@ double ElapsedMs(const LARGE_INTEGER& a, const LARGE_INTEGER& b) {
 	return double(b.QuadPart - a.QuadPart) * 1000.0 / double(kFreq.QuadPart);
 }
 
-// Assinatura da grade de células carregadas: centro, lado e ponteiros das células.
-uint64_t GridSignature() {
-	World::TES* pTes = World::TES::Get();
-	World::GridCellArray* pGrid = pTes ? pTes->pGridCells : nullptr;
-	if (!pGrid)
-		return 0;
-	uint64_t h = 1469598103934665603ull;
-	auto Add = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-	Add(uint32_t(pGrid->iWorldX));
-	Add(uint32_t(pGrid->iWorldY));
-	Add(pGrid->ucSize);
-	if (pGrid->ppCells) {
-		const uint32_t uiCount = uint32_t(pGrid->ucSize) * pGrid->ucSize;
-		for (uint32_t i = 0; i < uiCount; i++)
-			Add(uintptr_t(pGrid->GetCell(i)));
-	}
-	return h;
-}
-
 bool LessGeo(const CasterWalk::StaticEntry& a, const CasterWalk::StaticEntry& b) {
 	return std::less<const void*>()(a.pGeometry, b.pGeometry);
 }
@@ -215,7 +196,7 @@ void Run(const ShadowFrame& arFrame, bool abFull, const CasterWalk::Options& arO
 	l.bHasLastProbe = true;
 
 	// Testes baratos, na ordem em que o passo 5 os faria.
-	const uint64_t ullGrid = GridSignature();
+	const uint64_t ullGrid = CasterWalk::GridSignature();
 	uint32_t uiReason = kRe_Count;
 	if (!l.bValid) {
 		uiReason = kRe_First;

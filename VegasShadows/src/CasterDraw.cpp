@@ -301,7 +301,8 @@ bool HasShaders() {
 	return spVertexShader && spPixelShader && spVertexShader->m_hShader && spPixelShader->m_hShader;
 }
 
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame, DrawStats& arStats) {
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame, DrawStats& arStats,
+              bool abTimePasses) {
 	const NiPoint3& arCamPos = arFrame.kCamPos;
 	const NiPoint3& arSunDir = arFrame.kSunDir;
 	arStats = {};
@@ -502,13 +503,15 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	LARGE_INTEGER kFreq, kT0, kT1;
 	QueryPerformanceFrequency(&kFreq);
 	auto BeginPass = [&](uint32_t auiPass) {
-		GpuTimer::Begin(GpuTimer::Segment(GpuTimer::kSeg_AtlasStatic + auiPass));
+		if (abTimePasses)
+			GpuTimer::Begin(GpuTimer::Segment(GpuTimer::kSeg_AtlasStatic + auiPass));
 		QueryPerformanceCounter(&kT0);
 		return uiDrawn;
 	};
 	auto EndPass = [&](uint32_t auiPass, uint32_t auiDrawnBefore) {
 		QueryPerformanceCounter(&kT1);
-		GpuTimer::End(GpuTimer::Segment(GpuTimer::kSeg_AtlasStatic + auiPass));
+		if (abTimePasses)
+			GpuTimer::End(GpuTimer::Segment(GpuTimer::kSeg_AtlasStatic + auiPass));
 		arStats.uiDraws[auiPass] = uiDrawn - auiDrawnBefore;
 		arStats.fCpuMs[auiPass]  = float(double(kT1.QuadPart - kT0.QuadPart) * 1000.0 / double(kFreq.QuadPart));
 	};
