@@ -12,6 +12,9 @@ namespace {
 
 constexpr float    kDegToRad      = 0.0174532925f;
 constexpr uint32_t kDefaultFovPtr = 0x1203160;  // valor do GMST fDefaultWorldFOV (VS ShadowsExterior.cpp:2046)
+// Piso do fim da cascata 0 com fVSNearCascade: abaixo disso a faixa de transição (fVSHandoverBlend,
+// 70 por padrão, e no mínimo 10 % do raio) tomaria quase toda a cascata.
+constexpr float    kMinNearCascade = 300.0f;
 
 struct CameraBasis {
 	D3DXVECTOR3 kDir, kUp, kRight;
@@ -33,22 +36,45 @@ float FovFactor(float afFovDeg) {
 // Uma fatia [afNear, afFar] -> esfera -> LookAt/Ortho -> texel snap.
 bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DXVECTOR3& arSun, float afNear,
                   float afFar, float afFovFactor, uint32_t auiResolution, ShadowCascade& arOut) {
-	D3DXVECTOR3 kCorners[8];
-	uint32_t n = 0;
-	for (float fDepth : { afNear, afFar })
-		for (uint32_t iy = 0; iy < 2; iy++)
-			for (uint32_t ix = 0; ix < 2; ix++)
-				kCorners[n++] = fDepth * (arCam.kDir + arCam.kRight * arCam.fX[ix] + arCam.kUp * arCam.fY[iy]);
-
 	D3DXVECTOR3 kCenter(0.0f, 0.0f, 0.0f);
-	for (const D3DXVECTOR3& c : kCorners)
-		kCenter += c;
-	kCenter *= 1.0f / 8.0f;
+	float       fRadius = 0.0f;
 
-	float fRadius = 0.0f;
-	for (const D3DXVECTOR3& c : kCorners) {
-		D3DXVECTOR3 d = c - kCenter;
-		fRadius = fmaxf(fRadius, D3DXVec3Length(&d));
+	// Esfera mínima do frustum simétrico (D36): os cantos ficam a distância k·z do eixo, com
+	// k² = tx² + ty². O centro que iguala cantos de perto e de longe está em z* = (n + f)(1 + k²)/2;
+	// se passar do plano de longe, o centro fica nele e o raio é f·k. Qual dos dois depende do FOV:
+	// com 96° h em 16:9 (k² ≈ 1,65) é o segundo, com ~6 % menos raio que a média dos 8 cantos; com
+	// 75° h a cascata 0 cai no primeiro (~12 % menos). Nos dois casos o lado de perto da esfera passa
+	// rente ao near, por isso a faixa de transição da máscara só vale do lado de longe.
+	const float fTx = fmaxf(fabsf(arCam.fX[0]), fabsf(arCam.fX[1]));
+	const float fTy = fmaxf(fabsf(arCam.fY[0]), fabsf(arCam.fY[1]));
+	const bool  bSymmetric = fabsf(arCam.fX[0] + arCam.fX[1]) <= 1e-3f * fTx && fabsf(arCam.fY[0] + arCam.fY[1]) <= 1e-3f * fTy;
+	if (bSymmetric) {
+		const float fK2 = fTx * fTx + fTy * fTy;
+		float fZ = 0.5f * (afNear + afFar) * (1.0f + fK2);
+		if (fZ >= afFar) {
+			fZ      = afFar;
+			fRadius = afFar * sqrtf(fK2);
+		}
+		else {
+			fRadius = sqrtf((afFar - fZ) * (afFar - fZ) + afFar * afFar * fK2);
+		}
+		kCenter = arCam.kDir * fZ;
+	}
+	else {
+		// Frustum assimétrico: esfera pela média dos 8 cantos (até a 0.1.2).
+		D3DXVECTOR3 kCorners[8];
+		uint32_t n = 0;
+		for (float fDepth : { afNear, afFar })
+			for (uint32_t iy = 0; iy < 2; iy++)
+				for (uint32_t ix = 0; ix < 2; ix++)
+					kCorners[n++] = fDepth * (arCam.kDir + arCam.kRight * arCam.fX[ix] + arCam.kUp * arCam.fY[iy]);
+		for (const D3DXVECTOR3& c : kCorners)
+			kCenter += c;
+		kCenter *= 1.0f / 8.0f;
+		for (const D3DXVECTOR3& c : kCorners) {
+			D3DXVECTOR3 d = c - kCenter;
+			fRadius = fmaxf(fRadius, D3DXVec3Length(&d));
+		}
 	}
 	fRadius = ceilf(fRadius * 16.0f) / 16.0f * afFovFactor;  // raio estável entre frames
 	if (!(fRadius > 0.0f) || !std::isfinite(fRadius))
@@ -91,8 +117,8 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 
 } // namespace
 
-bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, uint32_t auiResolution,
-             ShadowFrame& arFrame) {
+bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, float afNearCascade,
+             uint32_t auiResolution, ShadowFrame& arFrame) {
 	if (!apCamera || apCamera->m_kViewFrustum.m_bOrtho || auiResolution == 0)
 		return false;
 
@@ -109,13 +135,42 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 
 	// Splits (VS :1889-1906): de near + 10 até near + distância (limitada ao far);
 	// d_i = λ·(log − uniforme) + uniforme, com share = (i + 1) / 4.
+	// Com afNearCascade > 0 (D36), a cascata 0 termina nesse valor (no mínimo kMinNearCascade), seja
+	// qual for a distância, e as
+	// cascatas 1-3 dividem o resto com a mesma fórmula (share = i / 3, log a partir do fim da 0). Antes
+	// o fim da 0 crescia com a distância: com 30 000, ia a 3806 u e o texel dela a 2,56 u em 4096.
 	const float fMin = kFrustum.m_fNear + 10.0f;
 	const float fMax = fminf(kFrustum.m_fNear + afDistance, kFrustum.m_fFar);
 	if (!(fMax > fMin) || !(fMin > 0.0f))
 		return false;
 	const float fLambda = fminf(fmaxf(afLambda, 0.0f), 1.0f);
-	const float fRatio  = fMax / fMin;
-	const float fSpan   = fMax - fMin;
+
+	// Fim de cada cascata.
+	float fEnds[kCascadeCount];
+	// Só com alcance para isso (fMax >= 8·fMin, ou seja, ¼ do alcance >= 2·fMin); NaN cai no ramo de baixo.
+	if (afNearCascade > 0.0f && fMax >= 8.0f * fMin) {
+		const float fFirst = fminf(fmaxf(afNearCascade, fmaxf(kMinNearCascade, 2.0f * fMin)), 0.25f * fMax);
+		const float fRatio = fMax / fFirst;
+		const float fSpan  = fMax - fFirst;
+		fEnds[0] = fFirst;
+		for (uint32_t i = 1; i < kCascadeCount; i++) {
+			const float fShare = float(i) / float(kCascadeCount - 1);
+			const float fLog   = fFirst * powf(fRatio, fShare);
+			const float fUni   = fFirst + fSpan * fShare;
+			fEnds[i] = fLambda * (fLog - fUni) + fUni;
+		}
+	}
+	else {
+		const float fRatio = fMax / fMin;
+		const float fSpan  = fMax - fMin;
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			const float fShare = float(i + 1) / float(kCascadeCount);
+			const float fLog   = fMin * powf(fRatio, fShare);
+			const float fUni   = fMin + fSpan * fShare;
+			fEnds[i] = fLambda * (fLog - fUni) + fUni;
+		}
+	}
+	fEnds[kCascadeCount - 1] = fMax;
 
 	const D3DXVECTOR3 kSun(arFrame.kSunDir.x, arFrame.kSunDir.y, arFrame.kSunDir.z);
 	const NiPoint3    kCamPos    = apCamera->m_kWorld.m_Translate;
@@ -123,13 +178,9 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 
 	float fStart = fMin;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
-		const float fShare = float(i + 1) / float(kCascadeCount);
-		const float fLog   = fMin * powf(fRatio, fShare);
-		const float fUni   = fMin + fSpan * fShare;
-		const float fEnd   = (i + 1 == kCascadeCount) ? fMax : fLambda * (fLog - fUni) + fUni;
-		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnd, fFovFactor, auiResolution, arFrame.kCascades[i]))
+		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, auiResolution, arFrame.kCascades[i]))
 			return false;
-		fStart = fEnd;
+		fStart = fEnds[i];
 	}
 
 	arFrame.kCamPos      = kCamPos;

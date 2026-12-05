@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 101
+			"version": 103
 		}
 	],
 	"submenus": {
@@ -303,6 +303,25 @@
 					"enable": 1
 				},
 				"3": {
+					"title": "$NearCascade",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$NearCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSNearCascade",
+							"configINI": "Shadows:fNearCascade",
+							"default": 1000
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 100,
+						"valueMin": 0,
+						"valueMax": 3000
+					}
+				},
+				"5": {
 					"title": "$Lambda",
 					"type": 2.5,
 					"enable": 1,
@@ -321,7 +340,7 @@
 						"valueMax": 1
 					}
 				},
-				"5": {
+				"7": {
 					"title": "$Handover",
 					"type": 2.5,
 					"enable": 1,
@@ -340,7 +359,7 @@
 						"valueMax": 500
 					}
 				},
-				"7": {
+				"9": {
 					"title": "$BlurSharpness",
 					"type": 2.5,
 					"enable": 1,
@@ -359,12 +378,12 @@
 						"valueMax": 200
 					}
 				},
-				"9": {
+				"11": {
 					"title": "$HeaderSun",
 					"type": 0,
 					"enable": 1
 				},
-				"11": {
+				"13": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,
@@ -383,7 +402,7 @@
 						"valueMax": 0.95
 					}
 				},
-				"13": {
+				"15": {
 					"title": "$QuantizeSun",
 					"type": 5,
 					"enable": 1,
@@ -396,7 +415,7 @@
 						}
 					]
 				},
-				"15": {
+				"17": {
 					"title": "$SunStep",
 					"type": 2.5,
 					"enable": 1,
@@ -415,7 +434,7 @@
 						"valueMax": 45
 					}
 				},
-				"17": {
+				"19": {
 					"title": "$SunGlide",
 					"type": 2.5,
 					"enable": 1,

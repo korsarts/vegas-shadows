@@ -216,8 +216,8 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 	SceneGraph* pWorld  = TESMain::GetWorldSceneGraph();
 	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
 	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
-	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(), uiCascadeRes,
-	                       arFrame))
+	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(),
+	                       Settings::fNearCascade.Float(), uiCascadeRes, arFrame))
 		return false;
 
 	ReadLodLand(arFrame);

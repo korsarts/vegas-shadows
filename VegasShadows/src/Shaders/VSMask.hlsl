@@ -140,6 +140,13 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
     // Faixa de transição no fim da esfera (VS Shadow.hlsl:63-64).
     float band = max(0.1f * radius, min(CascadeParams.x, radius));
     float blend = smoothstep(radius - band, radius, dist);
+    // Só do lado de longe da esfera (D36): com a esfera mínima, o centro fica perto do fim da fatia e o
+    // lado de perto da esfera passa rente ao near; ali a cascata seguinte não serve. Rampa de uma banda
+    // antes do plano do centro, para não marcar os cantos da tela.
+    float3 center = cascade < 0.5f ? CascadeSphere[0].xyz
+                  : (cascade < 1.5f ? CascadeSphere[1].xyz : (cascade < 2.5f ? CascadeSphere[2].xyz : CascadeSphere[3].xyz));
+    float3 axis = center / max(length(center), 1e-3f);
+    blend *= saturate(dot(pos - center, axis) / band + 1.0f);
     blendOut = cascade > 2.5f ? 0.0f : blend;
 
     float4 pick = float4(cascade == 0.0f, cascade == 1.0f, cascade == 2.0f, cascade == 3.0f);

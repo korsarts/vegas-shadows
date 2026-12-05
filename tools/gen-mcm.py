@@ -53,6 +53,7 @@ casters = page("PageCasters", [
 
 advanced = page("PageAdvanced", [
     hdr("HeaderCascades"),
+    opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
     opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),

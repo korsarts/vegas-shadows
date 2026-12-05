@@ -33,7 +33,8 @@ extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não 
 
 // Sombra. Todas ajustáveis ao vivo; a resolução recria o atlas no próximo frame.
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
-extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos
+extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos (cascatas 1-3 com fVSNearCascade > 0)
+extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (unidades), fixo; 0 = só pelo λ (D36)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado
