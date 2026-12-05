@@ -1,6 +1,7 @@
 #include "FrameStats.hpp"
 
 #include "CasterWalk.hpp"
+#include "GpuTimer.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
 
@@ -8,6 +9,7 @@
 #include "Gamebryo/NiDX9Renderer.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace FrameStats {
@@ -43,9 +45,22 @@ struct Counters {
 	uint64_t ullLodObjPath[CasterWalk::kLodPathCount];
 	uint64_t ullLodObjRejected[CasterWalk::kReject_Count];
 	uint32_t uiMaxDrawn;
+	uint32_t uiCascadesDrawn;  // soma das cascatas redesenhadas (D39)
+	uint32_t uiFullRedraws;    // redesenhos completos forçados
+	uint32_t uiCascadeUpdates[kCascadeCount];
 	double   dWalkMs, dDrawMs;
 	float    fMaxWalkMs, fMaxDrawMs;
 	ShadowFrame kLast;
+
+	// GPU (GpuTimer): frames lidos, somas e máximos por segmento e do total (soma dos segmentos do frame).
+	uint32_t uiGpuFrames;
+	uint32_t uiGpuFullFrames;  // com atlas e apply: só esses entram no total
+	uint32_t uiGpuSegFrames[GpuTimer::kSeg_Count];
+	double   dGpuMs[GpuTimer::kSeg_Count];
+	float    fGpuMaxMs[GpuTimer::kSeg_Count];
+	double   dGpuTotalMs;
+	float    fGpuMaxTotalMs;
+	uint32_t uiGpuDrops[GpuTimer::kDrop_Count];
 };
 
 Counters kCounters       = {};
@@ -56,6 +71,40 @@ bool     bLoggedView     = false;
 
 float FovDeg(float afProjScale) {
 	return afProjScale > 0.0f ? 2.0f * atanf(1.0f / afProjScale) * 57.2957795f : 0.0f;
+}
+
+// Casters da cascata i por redesenho: as de longe não são redesenhadas em todo frame (D39).
+double PerRedraw(const Counters& c, uint32_t i) {
+	return c.uiCascadeUpdates[i] ? double(c.ullPerCascade[i]) / c.uiCascadeUpdates[i] : 0.0;
+}
+
+void LogGpu(const Counters& c) {
+	const uint32_t* d = c.uiGpuDrops;
+	if (!c.uiGpuFrames) {
+		uint32_t uiDrops = 0;
+		for (uint32_t i = 0; i < GpuTimer::kDrop_Count; i++)
+			uiDrops += d[i];
+		if (!uiDrops)
+			return;  // nada medido nem descartado (interior, efeito desligado, medição sem suporte)
+		_MESSAGE("[gpu] sem medição (atrasados %u, disjoint %u, repetidos %u, erros %u)", d[GpuTimer::kDrop_Late],
+		         d[GpuTimer::kDrop_Disjoint], d[GpuTimer::kDrop_Repeat], d[GpuTimer::kDrop_Error]);
+		return;
+	}
+	char cSegs[512];
+	int  iLen = 0;
+	for (uint32_t i = 0; i < GpuTimer::kSeg_Count && iLen < int(sizeof(cSegs)); i++) {
+		const uint32_t n = c.uiGpuSegFrames[i];
+		if (n)
+			iLen += snprintf(cSegs + iLen, sizeof(cSegs) - iLen, "%s%s %.3f (%.3f, %u frames)", i ? ", " : "",
+			                 GpuTimer::kSegmentNames[i], c.dGpuMs[i] / n, c.fGpuMaxMs[i], n);
+		else
+			iLen += snprintf(cSegs + iLen, sizeof(cSegs) - iLen, "%s%s -", i ? ", " : "", GpuTimer::kSegmentNames[i]);
+	}
+	const uint32_t uiFull = c.uiGpuFullFrames;
+	_MESSAGE("[gpu] frames medidos %u (atrasados %u, disjoint %u, repetidos %u, erros %u) | ms médios (máx): %s"
+	         " | total nos %u frames com atlas e apply %.3f (máx %.3f)",
+	         c.uiGpuFrames, d[GpuTimer::kDrop_Late], d[GpuTimer::kDrop_Disjoint], d[GpuTimer::kDrop_Repeat],
+	         d[GpuTimer::kDrop_Error], cSegs, uiFull, uiFull ? c.dGpuTotalMs / uiFull : 0.0, c.fGpuMaxTotalMs);
 }
 
 void FlushIfDue(uint32_t auiFrame) {
@@ -87,8 +136,11 @@ void FlushIfDue(uint32_t auiFrame) {
 		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
 		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
 		         c.ullRejected[4] / n, c.ullRejected[5] / n, c.ullRejected[6] / n);
-		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, LOD objetos %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
-		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullLodObjPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
+		_MESSAGE("[sombra] cascatas redesenhadas %.2f por frame (0: %u, 1: %u, 2: %u, 3: %u), redesenhos completos %u",
+		         double(c.uiCascadesDrawn) / n, c.uiCascadeUpdates[0], c.uiCascadeUpdates[1], c.uiCascadeUpdates[2],
+		         c.uiCascadeUpdates[3], c.uiFullRedraws);
+		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, LOD objetos %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata (média por redesenho): %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
+		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullLodObjPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, PerRedraw(c, 0), PerRedraw(c, 1), PerRedraw(c, 2), PerRedraw(c, 3),
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
 		const uint64_t* l = c.ullLandPath;
 		const uint64_t* r = c.ullLandRejected;
@@ -120,6 +172,8 @@ void FlushIfDue(uint32_t auiFrame) {
 		         f.kCascades[1].fRadius, f.kCascades[2].fRadius, f.kCascades[3].fRadius, f.kCascades[0].fTexelWorld,
 		         f.kCascades[1].fTexelWorld, f.kCascades[2].fTexelWorld, f.kCascades[3].fTexelWorld);
 	}
+	if (Settings::bFrameStats.Bool())
+		LogGpu(kCounters);
 	uiStartFrame = auiFrame;
 	kCounters    = {};
 }
@@ -170,13 +224,19 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
 }
 
 void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
-              float afDrawMs) {
+              float afDrawMs, uint32_t auiUpdateMask, bool abFull) {
 	Counters& c = kCounters;
 	c.uiShadowFrames++;
 	c.kLast = arFrame;
 	if (!arFrame.bValid)
 		return;
 	c.uiShadowValid++;
+	c.uiFullRedraws += abFull;
+	for (uint32_t i = 0; i < kCascadeCount; i++) {
+		const bool bDrawn = (auiUpdateMask >> i) & 1u;
+		c.uiCascadesDrawn     += bDrawn;
+		c.uiCascadeUpdates[i] += bDrawn;
+	}
 	c.ullCells      += arStats.uiCells;
 	c.ullRefs       += arStats.uiRefs;
 	c.ullRefsCulled += arStats.uiRefsCulled;
@@ -219,6 +279,34 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 	c.fMaxDrawMs = fmaxf(c.fMaxDrawMs, afDrawMs);
 	if (auiDrawn > c.uiMaxDrawn)
 		c.uiMaxDrawn = auiDrawn;
+}
+
+void OnGpu(const float* afMs) {
+	Counters& c = kCounters;
+	float fTotal = 0.0f;
+	bool  bAny   = false;
+	for (uint32_t i = 0; i < GpuTimer::kSeg_Count; i++) {
+		if (!(afMs[i] >= 0.0f))
+			continue;
+		c.uiGpuSegFrames[i]++;
+		c.dGpuMs[i]    += afMs[i];
+		c.fGpuMaxMs[i]  = fmaxf(c.fGpuMaxMs[i], afMs[i]);
+		fTotal         += afMs[i];
+		bAny            = true;
+	}
+	if (!bAny)
+		return;
+	c.uiGpuFrames++;
+	if (afMs[GpuTimer::kSeg_Atlas] >= 0.0f && afMs[GpuTimer::kSeg_Apply] >= 0.0f) {
+		c.uiGpuFullFrames++;
+		c.dGpuTotalMs   += fTotal;
+		c.fGpuMaxTotalMs = fmaxf(c.fGpuMaxTotalMs, fTotal);
+	}
+}
+
+void OnGpuDrop(uint32_t auiReason) {
+	if (auiReason < GpuTimer::kDrop_Count)
+		kCounters.uiGpuDrops[auiReason]++;
 }
 
 void OnEffectIsActive(bool abActive) {

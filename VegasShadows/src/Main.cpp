@@ -6,6 +6,7 @@
 // GPLv3. Baseado no Depth Resolve e no Vanilla Plus AO (pr0bability).
 
 #include "ApplyEffect.hpp"
+#include "GpuTimer.hpp"
 #include "Settings.hpp"
 #include "ShadowMaps.hpp"
 #include "Version.hpp"
@@ -102,6 +103,7 @@ bool DeviceResetCallback(bool abBeforeReset, void*) {
 	}
 	ShadowMaps::OnDeviceReset(abBeforeReset);
 	ApplyEffect::OnDeviceReset(abBeforeReset);
+	GpuTimer::OnDeviceReset(abBeforeReset);
 	return true;
 }
 

@@ -2,6 +2,7 @@
 
 #include "FrameStats.hpp"
 #include "FullscreenPass.hpp"
+#include "GpuTimer.hpp"
 #include "ImageSpaceShaderEx.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
@@ -258,7 +259,9 @@ public:
 		RenderManualPasses();
 
 		// ImageSpaceEffect::Render original: desenha o pass de aplicação.
+		GpuTimer::Begin(GpuTimer::kSeg_Apply);
 		ThisCall(0xBA3F20, this, apScreenShape, apRenderer, apParam, abEndFrame);
+		GpuTimer::End(GpuTimer::kSeg_Apply);
 	}
 
 	void RenderManualPasses() {
@@ -270,14 +273,17 @@ public:
 			return;
 		IDirect3DTexture9* pAtlasOrDepth = pAtlas ? pAtlas : pDepth;  // sem atlas, AtlasData.w = 0
 
+		GpuTimer::Begin(GpuTimer::kSeg_Mask);
 		FullscreenPass::Draw(kMaskShader, pMaskSurf, uiWidth, uiHeight, pDepth, pAtlasOrDepth, kConsts.fMask,
 		                     kMaskConsts);
+		GpuTimer::End(GpuTimer::kSeg_Mask);
 
 		// Acúmulo temporal: escreve o histórico [cur] e o blur lê dele.
 		IDirect3DTexture9* pBlurInput = pMaskTex;
 		const uint32_t     uiCur      = uiHistCur;
 		bool bTemporalDebug = false;
 		if (PrepareTemporal()) {
+			GpuTimer::Begin(GpuTimer::kSeg_Temporal);
 			FullscreenPass::Draw(kTemporalShader, pHistSurf[uiCur], uiWidth, uiHeight, pMaskTex, pHistTex[1 - uiCur],
 			                     kConsts.fTemporal, kTemporalConsts);
 			// Modo 11: a classificação vai num pass à parte, direto para a entrada do blur V (que repassa
@@ -287,6 +293,7 @@ public:
 				                     kConsts.fTemporalDebug, kTemporalConsts);
 				bTemporalDebug = true;
 			}
+			GpuTimer::End(GpuTimer::kSeg_Temporal);
 			pBlurInput = pHistTex[uiCur];
 			uiHistCur  = 1 - uiCur;
 			bHistValid = true;  // o próximo frame lê o que acabou de ser escrito
@@ -295,11 +302,13 @@ public:
 			bHistValid = false;
 		}
 
+		GpuTimer::Begin(GpuTimer::kSeg_Blur);
 		if (!bTemporalDebug)
 			FullscreenPass::Draw(kBlurShader, pBlurHSurf, uiWidth, uiHeight, pBlurInput, pAtlasOrDepth, kConsts.fBlurH,
 			                     kBlurConsts);
 		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pBlurHTex, pAtlasOrDepth, kConsts.fBlurV,
 		                     kBlurConsts);
+		GpuTimer::End(GpuTimer::kSeg_Blur);
 
 		if (Settings::DumpStage() == 2) {
 			FullscreenPass::DumpRenderTarget(pMaskSurf, "VegasShadows_mask.dds");
@@ -436,16 +445,6 @@ public:
 		const ShadowFrame& kFrame = g_kShadowFrame;
 		const bool bShadow = kFrame.bValid && ShadowMaps::GetAtlasD3D();
 
-		// O atlas foi feito com a câmera do hook; o efeito reconstrói relativo à câmera atual.
-		// pos_hook = pos_efeito + (câmera_efeito - câmera_hook).
-		float fDelta[3] = { 0.0f, 0.0f, 0.0f };
-		if (bShadow) {
-			fDelta[0] = fViewCamPos[0] - kFrame.kCamPos.x;
-			fDelta[1] = fViewCamPos[1] - kFrame.kCamPos.y;
-			fDelta[2] = fViewCamPos[2] - kFrame.kCamPos.z;
-		}
-		D3DXMATRIX kShift;
-		D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
 
 		const uint32_t uiAtlas    = ShadowMaps::GetAtlasSize();
 		const float    fQuadScale = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
@@ -459,6 +458,17 @@ public:
 		float fOffsets[kCascadeCount];
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			const ShadowCascade& c = kFrame.kCascades[i];
+			// Cada cascata foi feita com a câmera do hook do frame em que foi desenhada (as de longe podem ser
+			// de frames anteriores, D39); o efeito reconstrói relativo à câmera atual.
+			// pos_cascata = pos_efeito + (câmera_efeito - câmera_cascata).
+			float fDelta[3] = { 0.0f, 0.0f, 0.0f };
+			if (bShadow) {
+				fDelta[0] = fViewCamPos[0] - c.kCamPos.x;
+				fDelta[1] = fViewCamPos[1] - c.kCamPos.y;
+				fDelta[2] = fViewCamPos[2] - c.kCamPos.z;
+			}
+			D3DXMATRIX kShift;
+			D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
 			const D3DXMATRIX kShadowViewProj = kShift * c.kViewProj;
 			SetMatrix(m, 7 + 4 * i, kShadowViewProj);  // c7-c22
 			// Sem sombra, raio 0: nenhum pixel cai numa cascata.

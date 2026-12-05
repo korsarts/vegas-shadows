@@ -90,12 +90,14 @@ enum CasterKind : uint8_t {
 // pAlphaTexture: difusa para o alpha test (folhas: textura das folhas do BSTreeModel); nullptr = opaco.
 // pLeafBase: só nas folhas, float4[48] da SpeedTreeLeafShaderProperty.
 // fMorph: só no LOD de terreno, fMorphDistance da BSShaderPPLightingProperty.
+// pBuffer: NiGeometryBufferData da geometria (chave de ordenação, D42); nulo no skinned (partições).
 struct Caster {
 	NiGeometry*            pGeometry;
 	IDirect3DBaseTexture9* pAlphaTexture;
 	const float*           pLeafBase;
 	CasterKind             eKind;
 	float                  fMorph;
+	const void*            pBuffer;
 };
 
 enum ActorBits : uint32_t {
@@ -111,7 +113,8 @@ enum TreeBits : uint32_t {
 using CasterLists = std::vector<Caster>[kCascadeCount];
 
 struct Options {
-	float    fMinRadiusTexels;   // raio mínimo da cascata i = isto × texel_i, ×10 nas duas de longe (VS ShadowsExterior.cpp:327)
+	float    fMinRadiusTexels[3];  // raio mínimo em texels da cascata: [0] cascata 0, [1] cascata 1, [2] cascatas 2 e 3 (D40)
+	uint32_t uiCascadeMask;        // cascatas redesenhadas neste frame (D39); as outras ficam de fora da travessia
 	uint32_t uiTerrainCascades;  // em quantas cascatas, contando da última, o terreno entra (0 = nenhuma, 4 = todas)
 	uint32_t uiActorBits;        // ActorBits
 	uint32_t uiTreeBits;         // TreeBits

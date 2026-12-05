@@ -17,10 +17,12 @@ struct ShadowCascade {
 	float      fTexelWorld = 0.0f;    // tamanho de um texel em unidades do jogo
 	float      fSliceNear  = 0.0f;    // fatia do frustum coberta (distância à câmera)
 	float      fSliceFar   = 0.0f;
+	NiPoint3   kCamPos     = { 0.0f, 0.0f, 0.0f };  // câmera do hook quando a cascata foi desenhada (D39)
+	NiPoint3   kSunDir     = { 0.0f, 0.0f, 1.0f };  // sol com que ela foi desenhada (D39)
 };
 
 struct ShadowFrame {
-	bool       bValid       = false;  // atlas desenhado neste frame com as 4 cascatas válidas
+	bool       bValid       = false;  // as 4 cascatas do atlas são válidas (as de longe podem ser de frames anteriores, D39)
 	uint32_t   uiFrame      = 0;
 
 	// Sol

@@ -16,7 +16,9 @@
 #include "Gamebryo/NiSkinInstance.hpp"
 #include "Gamebryo/NiTexture.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace CasterWalk {
 
@@ -489,9 +491,14 @@ public:
 		uiLodMask = kAllCascades & ~((1u << (kCascadeCount - uiLod)) - 1);
 		const uint32_t uiLodObj = arOptions.uiLodObjectCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodObjectCascades;
 		uiLodObjMask = kAllCascades & ~((1u << (kCascadeCount - uiLodObj)) - 1);
+		// Só as cascatas redesenhadas neste frame entram nos testes (D39).
+		uiActiveMask  = arOptions.uiCascadeMask & kAllCascades;
+		uiLandMask   &= uiActiveMask;
+		uiLodMask    &= uiActiveMask;
+		uiLodObjMask &= uiActiveMask;
 		kBoxes.pFrame = &arFrame;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
-			kBoxes.fMinRadius[i] = arOptions.fMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
+			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i < 2 ? i : 2], 0.0f) * arFrame.kCascades[i].fTexelWorld;
 	}
 
 	// Ator: culling só pela raiz (o bound da geometria skinned fica velho); os filhos herdam a máscara.
@@ -502,7 +509,7 @@ public:
 		if (apRoot->IsFadeNode() && static_cast<World::BSFadeNodeView*>(apRoot)->fFadeAlpha < 0.25f)
 			return 0;  // ator sumindo (fade) não faz sombra inteira
 		bool bSmall;
-		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, kAllCascades, false, bSmall);
+		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, uiActiveMask, false, bSmall);
 		if (!uiMask)
 			return 0;
 		rStats.uiActors++;
@@ -548,7 +555,7 @@ public:
 				continue;
 			rStats.uiRefs++;
 			bool bSmall;
-			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, kAllCascades, false, bSmall);
+			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, uiActiveMask, false, bSmall);
 			if (!uiMask) {
 				rStats.uiRefsCulled++;
 				continue;
@@ -567,6 +574,7 @@ private:
 	Stats&       rStats;
 	LightBoxes   kBoxes;
 	uint32_t     uiTreeBits;
+	uint32_t     uiActiveMask = kAllCascades;
 	uint32_t     uiLandMask = 0;
 	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
@@ -797,9 +805,11 @@ private:
 					rStats.uiSkinned     += eKind == kKind_Skinned;
 					rStats.uiBranches    += bBranch;
 					rStats.uiLeaves      += eKind == kKind_Leaf;
+					NiGeometryData* pGeoData = eKind == kKind_Skinned ? nullptr : pGeo->GetModelData();
+					const void*     pBuffer  = pGeoData ? pGeoData->m_pkBuffData : nullptr;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph });
+							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer });
 							rStats.uiPerCascade[i]++;
 						}
 					}
@@ -845,6 +855,20 @@ private:
 	}
 };
 
+// Ordem de desenho dentro de cada pass (D42): tipo, textura do alpha test e buffer, para o driver ver menos
+// trocas de textura e de buffer seguidas. O cache de binds da 0.1.6 saiu na 0.1.7 (0–1 % pulados).
+void SortForDraw(CasterLists& arCasters) {
+	for (std::vector<Caster>& rList : arCasters) {
+		std::sort(rList.begin(), rList.end(), [](const Caster& a, const Caster& b) {
+			if (a.eKind != b.eKind)
+				return a.eKind < b.eKind;
+			if (a.pAlphaTexture != b.pAlphaTexture)
+				return std::less<const void*>()(a.pAlphaTexture, b.pAlphaTexture);
+			return std::less<const void*>()(a.pBuffer, b.pBuffer);
+		});
+	}
+}
+
 } // namespace
 
 void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, Stats& arStats) {
@@ -858,6 +882,11 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		return;
 
 	Walker kWalker(arFrame, arOptions, arCasters, arStats);
+	// Ordena as listas em qualquer saída abaixo (D42).
+	struct SortOnExit {
+		CasterLists& r;
+		~SortOnExit() { SortForDraw(r); }
+	} kSort{ arCasters };
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;

@@ -183,6 +183,10 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 		fStart = fEnds[i];
 	}
 
+	for (ShadowCascade& c : arFrame.kCascades) {
+		c.kCamPos = kCamPos;
+		c.kSunDir = arFrame.kSunDir;
+	}
 	arFrame.kCamPos      = kCamPos;
 	arFrame.fFovFactor   = fFovFactor;
 	arFrame.uiCascadeRes = auiResolution;
