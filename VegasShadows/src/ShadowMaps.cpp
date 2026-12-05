@@ -203,6 +203,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, FrameStats::Atl
 				arInfo.uiPassDraws[p] = kDrawStats.uiDraws[p];
 				arInfo.fPassCpuMs[p]  = kDrawStats.fCpuMs[p];
 			}
+			arInfo.uiPalettes = kDrawStats.uiPalettes;
 		}
 	}
 
@@ -370,7 +371,7 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				const CasterWalk::Options kOptions = {
 					{ Settings::fMinRadiusTexels.Float(), Settings::fMidMinRadiusTexels.Float(),
 					  Settings::fFarMinRadiusTexels.Float() },
-					uiMask, Settings::uTerrainCascades.UInt(), Settings::uActorShadows.UInt(),
+					Settings::fActorMinRadiusTexels.Float(), uiMask, Settings::uTerrainCascades.UInt(), Settings::uActorShadows.UInt(),
 					Settings::uTreeShadows.UInt(), Settings::uLodTerrain.UInt(), Settings::uLodObjects.UInt() };
 				CasterWalk::Collect(kNew, kOptions, kCasters, kStats);
 			}

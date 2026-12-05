@@ -71,8 +71,10 @@ struct Counters {
 	double   dClearCpuMs;
 	double   dPassCpuMs[kAtlasPasses];
 	uint64_t ullPassDraws[kAtlasPasses];
+	uint64_t ullPalettes;
 	// Origem dos casters por cascata, refs dinâmicas por motivo, tipos das refs.
 	uint64_t ullPerSource[kCascadeCount][CasterWalk::kSrc_Count];
+	uint64_t ullActorSmall[2][kCascadeCount];  // peças de ator podadas por tamanho (rígidas, skinned; D45)
 	uint64_t ullDynamicRefs[CasterWalk::kDyn_Count];
 	uint64_t ullRefTypes[256];
 	// Stale por cascata e motivo: ficaria velha e forçou o redesenho; redesenhos completos por motivo.
@@ -171,6 +173,15 @@ void LogSources(const Counters& c, double an) {
 	_MESSAGE("[origem] por cascata, média por redesenho (estáticos/dinâmicos/terreno/atores/folhas/LOD terreno/"
 	         "LOD objetos): %s", cBuf);
 
+	// Peças de ator podadas pelo tamanho mínimo (v0.2, passo 2; D45).
+	iLen = 0;
+	for (uint32_t i = 0; i < kCascadeCount && iLen < int(sizeof(cBuf)); i++) {
+		const double r = c.uiCascadeUpdates[i] ? double(c.uiCascadeUpdates[i]) : 1.0;
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s%u: %.0f/%.0f", i ? " | " : "", i,
+		                 c.ullActorSmall[0][i] / r, c.ullActorSmall[1][i] / r);
+	}
+	_MESSAGE("[origem] peças de ator podadas por tamanho, média por redesenho (rígidas/skinned): %s", cBuf);
+
 	// Os 8 tipos de form mais comuns entre as refs percorridas.
 	uint32_t uiTop[8];
 	uint32_t uiTopCount = 0;
@@ -201,9 +212,9 @@ void LogSources(const Counters& c, double an) {
 // CPU por pass do atlas e motivos do stale e dos redesenhos completos (v0.2, passo 1). an: frames válidos;
 // afSeconds: duração do intervalo.
 void LogAtlasDetail(const Counters& c, double an, double afSeconds) {
-	_MESSAGE("[atlas cpu] ms médios: limpeza %.3f, estáticos %.3f (%.0f draws), atores %.3f (%.0f), folhas %.3f (%.0f),"
-	         " LOD %.3f (%.0f)", c.dClearCpuMs / an, c.dPassCpuMs[0] / an, c.ullPassDraws[0] / an, c.dPassCpuMs[1] / an,
-	         c.ullPassDraws[1] / an, c.dPassCpuMs[2] / an, c.ullPassDraws[2] / an, c.dPassCpuMs[3] / an,
+	_MESSAGE("[atlas cpu] ms médios: limpeza %.3f, estáticos %.3f (%.0f draws), atores %.3f (%.0f, %.0f paletas),"
+	         " folhas %.3f (%.0f), LOD %.3f (%.0f)", c.dClearCpuMs / an, c.dPassCpuMs[0] / an, c.ullPassDraws[0] / an,
+	         c.dPassCpuMs[1] / an, c.ullPassDraws[1] / an, c.ullPalettes / an, c.dPassCpuMs[2] / an, c.ullPassDraws[2] / an, c.dPassCpuMs[3] / an,
 	         c.ullPassDraws[3] / an);
 	const double s = afSeconds > 0.0 ? afSeconds : 1.0;
 	char cBuf[768];
@@ -359,9 +370,12 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.dPassCpuMs[p]   += arAtlas.fPassCpuMs[p];
 		c.ullPassDraws[p] += arAtlas.uiPassDraws[p];
 	}
+	c.ullPalettes += arAtlas.uiPalettes;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		for (uint32_t k = 0; k < CasterWalk::kSrc_Count; k++)
 			c.ullPerSource[i][k] += arStats.uiPerSource[i][k];
+		for (uint32_t k = 0; k < 2; k++)
+			c.ullActorSmall[k][i] += arStats.uiActorSmall[k][i];
 		if (abFull || i == 0)
 			continue;  // no redesenho completo o motivo não é avaliado; a cascata 0 sai sempre
 		const uint8_t ucReason = arAtlas.ucStale[i] < kStale_Count ? arAtlas.ucStale[i] : uint8_t(kStale_None);

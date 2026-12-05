@@ -40,6 +40,7 @@ extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = p
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado na cascata 0
 extern CustomGameSetting fMidMinRadiusTexels; // fVSMidMinRadiusTexels: idem, cascata 1 (D40)
 extern CustomGameSetting fFarMinRadiusTexels; // fVSFarMinRadiusTexels: idem, cascatas 2 e 3 (antes 10× a da 0, D40)
+extern CustomGameSetting fActorMinRadiusTexels; // fVSActorMinRadiusTexels: peças de ator, em texels, nas cascatas 1-3 (a 0 usa fVSMinRadiusTexels); 0 = sem teste nas peças, como na 0.1.8 (D45)
 extern CustomGameSetting uFarCascadeInterval; // iVSFarCascadeInterval: cascatas 2 e 3 redesenhadas a cada N frames, alternadas (1-4, D39)
 extern CustomGameSetting uMidCascadeInterval; // iVSMidCascadeInterval: cascata 1 redesenhada a cada 1 ou 2 frames (D41)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu

@@ -48,6 +48,7 @@ casters = page("PageCasters", [
     opt("MinRadius", 2.5, "fVSMinRadiusTexels", "Shadows:fMinRadiusTexels", 2, scale=(1, 0.5, 0.5, 10)),
     opt("MidMinRadius", 2.5, "fVSMidMinRadiusTexels", "Shadows:fMidMinRadiusTexels", 4, scale=(1, 0.5, 1, 20)),
     opt("FarMinRadius", 2.5, "fVSFarMinRadiusTexels", "Shadows:fFarMinRadiusTexels", 30, scale=(0, 5, 5, 100)),
+    opt("ActorMinRadius", 2.5, "fVSActorMinRadiusTexels", "Shadows:fActorMinRadiusTexels", 3, scale=(1, 0.5, 0, 20)),
 ], [
     hdr("HeaderTerrain"),
     opt("TerrainCascades", 2, "iVSTerrainCascades", "Shadows:uTerrainCascades", 4, scale=(0, 1, 0, 4)),

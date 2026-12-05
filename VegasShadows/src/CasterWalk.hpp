@@ -100,6 +100,7 @@ struct Stats {
 	uint32_t uiPerSource[kCascadeCount][kSrc_Count];  // geometrias por cascata e origem
 	uint32_t uiDynamicRefs[kDyn_Count];               // refs de célula percorridas, por motivo de dinâmica
 	uint32_t uiRefTypes[256];                         // refs de célula percorridas, por tipo do form base
+	uint32_t uiActorSmall[2][kCascadeCount];          // peças de ator podadas por tamanho, por cascata: [0] rígidas, [1] skinned
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
 	LodStats  kLod;
@@ -142,6 +143,7 @@ using CasterLists = std::vector<Caster>[kCascadeCount];
 
 struct Options {
 	float    fMinRadiusTexels[3];  // raio mínimo em texels da cascata: [0] cascata 0, [1] cascata 1, [2] cascatas 2 e 3 (D40)
+	float    fActorMinRadiusTexels; // peças de ator, cascatas 1 a 3 (D45); na cascata 0 vale fMinRadiusTexels[0]
 	uint32_t uiCascadeMask;        // cascatas redesenhadas neste frame (D39); as outras ficam de fora da travessia
 	uint32_t uiTerrainCascades;  // em quantas cascatas, contando da última, o terreno entra (0 = nenhuma, 4 = todas)
 	uint32_t uiActorBits;        // ActorBits

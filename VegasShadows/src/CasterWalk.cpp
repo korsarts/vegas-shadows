@@ -63,6 +63,19 @@ struct LightBoxes {
 		arbSmall = bAnyInside && !uiOut;
 		return uiOut;
 	}
+
+	// Peças de ator (D45): cascatas de auiMask em que o raio afR alcança o mínimo das peças. Raio não finito
+	// passa (quem decide é o teste da geometria).
+	float fActorMinRadius[kCascadeCount];
+	uint32_t SizeMask(float afR, uint32_t auiMask) const {
+		if (!std::isfinite(afR))
+			return auiMask;
+		uint32_t uiOut = 0;
+		for (uint32_t i = 0; i < kCascadeCount; i++)
+			if ((auiMask & (1u << i)) && afR >= fActorMinRadius[i])
+				uiOut |= 1u << i;
+		return uiOut;
+	}
 };
 
 // Tipos de ref parados (VS core/ShadowManagerInternal.h:16-39, RefMovesByKind). TREE também: os troncos vão sem
@@ -567,9 +580,15 @@ public:
 		bTrackMotion  = Settings::bFrameStats.Bool();
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i < 2 ? i : 2], 0.0f) * arFrame.kCascades[i].fTexelWorld;
+		// Peças de ator (D45): a cascata 0 com o mínimo dela, as outras com o mínimo próprio dos atores. Com 0, as
+		// peças não passam por teste nenhum, como na 0.1.8 (A/B do teste).
+		bActorParts = arOptions.fActorMinRadiusTexels > 0.0f;
+		kBoxes.fActorMinRadius[0] = kBoxes.fMinRadius[0];
+		for (uint32_t i = 1; i < kCascadeCount; i++)
+			kBoxes.fActorMinRadius[i] = fmaxf(arOptions.fActorMinRadiusTexels, 0.0f) * arFrame.kCascades[i].fTexelWorld;
 	}
 
-	// Ator: culling só pela raiz (o bound da geometria skinned fica velho); os filhos herdam a máscara.
+	// Ator: caixa pela raiz (o bound da geometria skinned fica velho); as peças passam pelo ActorChildMask (D45).
 	// Retorna o número de geometrias skinned aceitas.
 	uint32_t WalkActor(NiNode* apRoot) {
 		if (!apRoot || (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
@@ -713,7 +732,8 @@ private:
 		pLodStats->uiPrunedLoaded++;
 		return true;
 	}
-	bool         bActor     = false;  // percorrendo um ator: filhos herdam a máscara da raiz
+	bool         bActor     = false;  // percorrendo um ator: nós herdam a máscara da raiz, peças passam pelo ActorChildMask
+	bool         bActorParts = false; // fVSActorMinRadiusTexels > 0: peças de ator testadas (D45)
 
 	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120), que também
 	// passa a máscara direto para os filhos.
@@ -813,6 +833,39 @@ private:
 		         apGeo->m_pWorldBound ? apGeo->m_pWorldBound->m_fRadius : 0.0f);
 	}
 
+	// Filho dentro de um ator (D45). Nós intermediários herdam a máscara (o bound deles pode ser velho).
+	// Peça rígida: o bound do mundo é confiável, então posição e tamanho pelo mínimo das peças. Peça skinned:
+	// o bound do mundo é velho; só o tamanho, pelo bound do modelo × escala do mundo, e a posição é a da raiz.
+	// Bound sem conta (degenerado no mundo, raio do modelo <= 1: arma recém-equipada, NIF de mod sem bound)
+	// passa sem teste, como na 0.1.8.
+	uint32_t ActorChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
+		NiGeometry* pGeo = apObject->IsGeometry();
+		if (!pGeo)
+			return auiParentMask;
+		uint32_t uiIn, uiOut;
+		uint32_t uiKind;
+		if (pGeo->GetSkinInstance()) {
+			NiGeometryData* pData = pGeo->GetModelData();
+			if (!pData || !(pData->m_kBound.m_fRadius > 1.0f))
+				return auiParentMask;  // sem dados o TestSkinned descarta; sem bound, passa
+			uiKind = 1;
+			uiIn   = auiParentMask;
+			uiOut  = kBoxes.SizeMask(pData->m_kBound.m_fRadius * pGeo->m_kWorld.m_fScale, uiIn);
+		}
+		else {
+			if (IsDegenerate(apObject->m_pWorldBound))
+				return auiParentMask;
+			uiKind = 0;
+			bool bSmall;
+			uiIn = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, false, bSmall);
+			uiOut = apObject->m_pWorldBound ? kBoxes.SizeMask(apObject->m_pWorldBound->m_fRadius, uiIn) : uiIn;
+		}
+		const uint32_t uiPruned = uiIn & ~uiOut;
+		for (uint32_t i = 0; i < kCascadeCount; i++)
+			rStats.uiActorSmall[uiKind][i] += (uiPruned >> i) & 1u;
+		return uiOut;
+	}
+
 	// Máscara do filho dentro da do pai; 0 = desligado, pequeno demais ou fora de todas as caixas.
 	uint32_t ChildMask(NiAVObject* apObject, uint32_t auiParentMask) {
 		if (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) {
@@ -822,7 +875,7 @@ private:
 			return 0;
 		}
 		if (bActor)
-			return auiParentMask;
+			return bActorParts ? ActorChildMask(apObject, auiParentMask) : auiParentMask;
 		if (bLodLand && IsDegenerate(apObject->m_pWorldBound)) {
 			pLodStats->uiDegenerate++;
 			return auiParentMask;

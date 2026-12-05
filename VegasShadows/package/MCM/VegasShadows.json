@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 107
+			"version": 109
 		}
 	],
 	"submenus": {
@@ -301,6 +301,25 @@
 						"valueIncrement": 5,
 						"valueMin": 5,
 						"valueMax": 100
+					}
+				},
+				"13": {
+					"title": "$ActorMinRadius",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$ActorMinRadiusMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSActorMinRadiusTexels",
+							"configINI": "Shadows:fActorMinRadiusTexels",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 0,
+						"valueMax": 20
 					}
 				},
 				"2": {

@@ -36,10 +36,11 @@ enum Pass : uint32_t {
 	kPass_Count
 };
 
-// Draws e tempo de CPU (ms) por pass, para o log (v0.2, passo 1).
+// Draws e tempo de CPU (ms) por pass, para o log (v0.2, passo 1), e as paletas do skinned.
 struct DrawStats {
 	uint32_t uiDraws[kPass_Count];
 	float    fCpuMs[kPass_Count];
+	uint32_t uiPalettes;  // paletas de ossos calculadas (uma por partição skinned, em todos os lotes: v0.2, passo 2)
 };
 
 // Desenha os lotes (render target e depth já ligados pelo chamador; o viewport fica no de um lote e o

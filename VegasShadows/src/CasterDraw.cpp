@@ -17,9 +17,11 @@
 #include "Gamebryo/NiSkinPartition.hpp"
 #include "Gamebryo/NiVBChip.hpp"
 
+#include <algorithm>
 #include <cmath>
-
+#include <functional>
 #include <utility>
+#include <vector>
 
 namespace CasterDraw {
 
@@ -395,9 +397,11 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 		uiDrawn++;
 	};
 
-	// Skinned: por partição, com a paleta de ossos em c9 (o world já está nos ossos).
+	// Skinned, geometry-major (v0.2, passo 2): por partição, a paleta de ossos em c9 é calculada uma vez e a
+	// partição é desenhada em cada lote de auiBatchMask (o world já está nos ossos; a paleta é relativa a
+	// arCamPos, igual em todos os lotes). afnSetBatch liga o lote b (viewport, c4, PS c0) quando ele muda.
 	float fPalette[kMaxBones * 12];
-	auto DrawSkinned = [&](NiGeometry* pGeo) {
+	auto DrawSkinned = [&](NiGeometry* pGeo, uint32_t auiBatchMask, auto&& afnSetBatch) {
 		NiSkinInstance*  pSkin = pGeo->GetSkinInstance();
 		NiSkinPartition* pPart = pSkin ? pSkin->m_spSkinPartition.m_pObject : nullptr;
 		if (!pPart || !pPart->m_pkPartitions)
@@ -420,19 +424,25 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			if (pDismember && pDismember->pPartitions && int32_t(p) < pDismember->iPartitions &&
 			    !pDismember->pPartitions[p].ucEnabled)
 				continue;
+			arStats.uiPalettes++;
 			if (!ComputePalette(pSkin, &kPart, &arCamPos, fPalette))
-				return;  // osso podre ou não finito: a geometria inteira fica de fora neste frame
+				return;  // osso podre ou não finito: a geometria inteira fica de fora neste frame, em todos os lotes
 			if (!BindBuffer(kPart.m_pkBuffData))
 				continue;
 			pDevice->SetVertexShaderConstantF(9, fPalette, kPart.m_usBones * 3);
-			if (!bProbedSkin) {
-				bProbedSkin = true;
-				ProbeSkinned(pDevice, pRenderer, pGeo, &kPart);
+			for (uint32_t b = 0; b < auiCount; b++) {
+				if (!(auiBatchMask & (1u << b)))
+					continue;
+				afnSetBatch(b);
+				if (!bProbedSkin) {
+					bProbedSkin = true;
+					ProbeSkinned(pDevice, pRenderer, pGeo, &kPart);
+				}
+				else {
+					ThisCall(kDrawPartition, pRenderer, kPart.m_pkBuffData, &kPart, nullptr);
+				}
+				uiDrawn++;
 			}
-			else {
-				ThisCall(kDrawPartition, pRenderer, kPart.m_pkBuffData, &kPart, nullptr);
-			}
-			uiDrawn++;
 		}
 	};
 
@@ -547,21 +557,54 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 		});
 	}
 	if (bSkin) {
-		bool bSkinPass = false;
-		ForEach([](const CasterWalk::Caster& c) { return c.eKind == CasterWalk::kKind_Skinned; },
-		        [&](const CasterWalk::Caster& c) {
-			if (!bSkinPass) {
-				bSkinPass = true;
-				pState->SetVertexShader(spSkinVertexShader->m_hShader, false);
+		// Junta as skinned de todos os lotes, uma entrada por (geometria, lote), e ordena por (alpha, geometria,
+		// lote): opacos primeiro e cada geometria contígua, com a máscara dos lotes em que entra.
+		struct SkinEntry {
+			NiGeometry*            pGeo;
+			IDirect3DBaseTexture9* pAlpha;
+			uint32_t               uiBatch;
+		};
+		static std::vector<SkinEntry> kSkin;  // reaproveitado entre frames (só o hook usa)
+		kSkin.clear();
+		for (uint32_t b = 0; b < auiCount; b++)
+			for (const CasterWalk::Caster& c : *apBatches[b].pCasters)
+				if (c.eKind == CasterWalk::kKind_Skinned)
+					kSkin.push_back({ c.pGeometry, c.pAlphaTexture, b });
+		std::sort(kSkin.begin(), kSkin.end(), [](const SkinEntry& a, const SkinEntry& b) {
+			if (a.pAlpha != b.pAlpha)
+				return std::less<const void*>()(a.pAlpha, b.pAlpha);
+			if (a.pGeo != b.pGeo)
+				return std::less<const void*>()(a.pGeo, b.pGeo);
+			return a.uiBatch < b.uiBatch;
+		});
+		uint32_t uiBoundBatch = UINT32_MAX;
+		auto SetSkinBatch = [&](uint32_t b) {
+			if (b != uiBoundBatch) {
+				uiBoundBatch = b;
+				SetBatch(apBatches[b]);
 			}
-			const bool bCut = c.pAlphaTexture && bAlpha;
-			pState->SetPixelShader(bCut ? spAlphaPixelShader->m_hShader : spPixelShader->m_hShader, false);
+		};
+		if (!kSkin.empty())
+			pState->SetVertexShader(spSkinVertexShader->m_hShader, false);
+		int iCut = -1;  // PS ligado: -1 nenhum, 0 opaco, 1 alpha test
+		for (size_t i = 0; i < kSkin.size();) {
+			const SkinEntry& kFirst = kSkin[i];
+			uint32_t uiMask = 0;
+			size_t   j      = i;
+			for (; j < kSkin.size() && kSkin[j].pGeo == kFirst.pGeo && kSkin[j].pAlpha == kFirst.pAlpha; j++)
+				uiMask |= 1u << kSkin[j].uiBatch;
+			const bool bCut = kFirst.pAlpha && bAlpha;
+			if (int(bCut) != iCut) {
+				iCut = int(bCut);
+				pState->SetPixelShader(bCut ? spAlphaPixelShader->m_hShader : spPixelShader->m_hShader, false);
+			}
 			if (bCut) {
 				BindAlphaSampler();
-				pState->SetTexture(0, c.pAlphaTexture);
+				pState->SetTexture(0, kFirst.pAlpha);
 			}
-			DrawSkinned(c.pGeometry);
-		});
+			DrawSkinned(kFirst.pGeo, uiMask, SetSkinBatch);
+			i = j;
+		}
 	}
 	EndPass(kPass_Actors, uiBefore);
 
