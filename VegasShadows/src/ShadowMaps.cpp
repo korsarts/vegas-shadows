@@ -74,6 +74,38 @@ bool CreateResources() {
 	return true;
 }
 
+// Cria o atlas com auiRes por cascata ou, se falhar, 1024 a menos por vez, até 1024 (só valores que o
+// CascadeRes() aceita). Se ficou menor que o pedido, grava a resolução obtida na opção e no INI: assim o
+// próximo boot não repete a falha.
+bool CreateWithFallback(uint32_t auiRes) {
+	for (uint32_t uiRes = auiRes; uiRes >= 1024; uiRes -= 1024) {
+		uiCascadeRes = uiRes;
+		uiAtlasSize  = 2 * uiRes;
+		if (CreateResources()) {
+			if (uiRes != auiRes) {
+				_MESSAGE("Aviso: atlas de %u por cascata não criado; usando %u (gravado no INI).", auiRes, uiRes);
+				Settings::WriteCascadeRes(uiRes);
+			}
+			return true;
+		}
+	}
+	uiCascadeRes = auiRes;  // nada criado: o hook fica sem atlas até o próximo reset do device
+	uiAtlasSize  = 2 * auiRes;
+	return false;
+}
+
+// Resolução mudou (iVSCascadeRes ou preset): recria o atlas antes de qualquer estado salvo no frame.
+void ResizeIfNeeded() {
+	const uint32_t uiWanted = Settings::CascadeRes();
+	if (uiWanted == uiCascadeRes)
+		return;
+	_MESSAGE("Resolução do atlas: %u -> %u por cascata.", uiCascadeRes, uiWanted);
+	ReleaseResources();
+	uiLastAtlasFrame = UINT32_MAX;
+	if (!CreateWithFallback(uiWanted))
+		_MESSAGE("ERRO: nenhum atlas criado (%u a 1024); sem sombra até o próximo reset do device.", uiWanted);
+}
+
 bool IsMainCamera() {
 	SceneGraph* pWorld = TESMain::GetWorldSceneGraph();
 	NiCamera*   pCurrent = BSShaderManager::pCamera;
@@ -184,8 +216,8 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 	SceneGraph* pWorld  = TESMain::GetWorldSceneGraph();
 	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
 	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
-	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(), uiCascadeRes,
-	                       arFrame))
+	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(),
+	                       Settings::fNearCascade.Float(), uiCascadeRes, arFrame))
 		return false;
 
 	ReadLodLand(arFrame);
@@ -199,6 +231,9 @@ bool PrepareFrame(ShadowFrame& arFrame, CasterWalk::Stats& arStats) {
 }
 
 void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
+	Settings::ApplyPresetIfChanged();
+	ResizeIfNeeded();
+
 	const uint32_t uiFrame = FrameStats::CurrentFrameID();
 	const bool     bMain   = IsMainCamera();
 	bool bDrew = false, bBlocked = false;
@@ -238,9 +273,7 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 bool bShadersLoaded = false;  // Init chegou a carregar os shaders do atlas
 
 bool Init() {
-	uiCascadeRes = Settings::CascadeRes();
-	uiAtlasSize  = 2 * uiCascadeRes;
-	if (!CreateResources())
+	if (!CreateWithFallback(Settings::CascadeRes()))
 		return false;
 	CasterDraw::LoadShaders();
 	bShadersLoaded = true;

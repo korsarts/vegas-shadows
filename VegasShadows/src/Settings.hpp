@@ -20,18 +20,21 @@ enum DebugMode : uint32_t {
 	kDebug_EngineInput = 8, // diagnóstico: 2ª entrada do Apply ligada pela engine, crua
 	kDebug_NdotL      = 9,  // N·L da normal reconstruída (sem sombra)
 	kDebug_CascadeOnly = 10, // tom por cascata sem a sombra; 1,0 na faixa de transição
+	kDebug_Temporal   = 11, // acúmulo temporal: 1 = histórico aceito, 0,5 = cortado pelo clamp, 0 = rejeitado
 	kDebug_Count
 };
 
 extern CustomGameSetting bEnabled;    // iVSEnabled
+extern CustomGameSetting uPreset;     // iVSPreset: 0 = personalizado, 1-4 = Low/Medium/High/Ultra (aplicado ao mudar)
 extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting bFrameStats; // iVSFrameStats
 extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo
 
-// Sombra. Ajustáveis ao vivo, exceto a resolução, lida só na carga.
+// Sombra. Todas ajustáveis ao vivo; a resolução recria o atlas no próximo frame.
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
-extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos
+extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos (cascatas 1-3 com fVSNearCascade > 0)
+extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (unidades), fixo; 0 = só pelo λ (D36)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado
@@ -43,19 +46,38 @@ extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando 
 extern CustomGameSetting uLodObjects;      // iVSLodObjects: cascatas (contando da última) em que o LOD de objetos faz sombra
 extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
 extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
-extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles
+extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
+extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
 extern CustomGameSetting fSunGlide;        // fVSSunGlide: duração do glide entre passos (segundos; 0 = salto)
+extern CustomGameSetting fTemporal;        // fVSTemporal: peso do histórico no acúmulo temporal da máscara a 60 fps (0 = desligado, D34)
 extern CustomGameSetting fDepthBias;       // fVSDepthBias: bias constante da comparação, em clip z do mapa (× 2R em unidades)
 extern CustomGameSetting fNormalOffset;    // fVSNormalOffset: normal offset em texels da cascata (× inclinação)
 extern CustomGameSetting uSlopeMode;       // iVSSlopeMode: inclinação do normal offset, 0 = 1 - N·L, 1 = sen θ (padrão, D26)
 extern CustomGameSetting fSlopeBias;       // fVSSlopeBias: slope-scaled bias no atlas, em texels × (variação de z por texel) (padrão 3, D28)
 extern CustomGameSetting fSlopeMin;        // fVSSlopeMin: piso (0..1) da inclinação do normal offset (padrão 1 = offset cheio, D29)
 
+enum Preset : uint32_t {
+	kPreset_Custom = 0,
+	kPreset_Low    = 1,
+	kPreset_Medium = 2,
+	kPreset_High   = 3,  // = padrões do Load()
+	kPreset_Ultra  = 4,
+	kPreset_Count
+};
+
 void Load();
+// Chamado 1×/frame pelo hook: se iVSPreset mudou para 1-4, grava os valores do preset nas opções e no INI.
+void ApplyPresetIfChanged();
+// Grava a resolução por cascata na opção e no INI (fallback quando o atlas não pôde ser criado).
+void WriteCascadeRes(uint32_t auiRes);
 
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
-inline uint32_t CascadeRes() { uint32_t u = uCascadeRes.UInt(); return u < 512 ? 512 : (u > 4096 ? 4096 : u); }
+// Lado de cada cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
+inline uint32_t CascadeRes() {
+	uint32_t u = uCascadeRes.UInt();
+	return u >= 4096 ? 4096 : (u < 1024 ? 1024 : u / 1024 * 1024);
+}
 // Dump: o hook salva o atlas e passa para 2; o efeito salva a máscara e o blur e volta para 0.
 enum DebugSkip : uint32_t {
 	kSkip_Casters = 1,  // o hook limpa o atlas mas não desenha os casters

@@ -56,9 +56,16 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts  = 31;
-constexpr uint32_t kBlurConsts  = 2;
+constexpr uint32_t kMaskConsts     = 31;
+constexpr uint32_t kTemporalConsts = 11;
+constexpr uint32_t kBlurConsts     = 2;
 constexpr uint32_t kApplyConsts = 10;
+
+// Acúmulo temporal (D34): histórico inválido depois de uma pausa, de um salto da câmera ou com
+// limiar de rejeição de profundidade relativa acima deste.
+constexpr float kTemporalMaxGapSeconds = 0.25f;
+constexpr float kTemporalMaxCamJump    = 300.0f;  // unidades por frame
+constexpr float kTemporalRejectDepth   = 0.03f;
 
 using ShaderApply = ShaderEx::ImageSpaceShaderEx<sVSApply, 2>;
 
@@ -73,8 +80,14 @@ IDirect3DSurface9* pBlurHSurf = nullptr;
 IDirect3DTexture9* pBlurTex  = nullptr;  // pass V (final); referência própria (o wrapper tem outra)
 IDirect3DSurface9* pBlurSurf = nullptr;
 NiTexturePtr       spBlurTexture = nullptr;
+// Histórico do acúmulo temporal, em ping-pong: o pass lê [1 - cur] e escreve [cur].
+IDirect3DTexture9* pHistTex[2]  = {};
+IDirect3DSurface9* pHistSurf[2] = {};
+uint32_t           uiHistCur    = 0;
+bool               bHistCreated = false;  // RTs recém-criados: conteúdo indefinido, histórico inválido
 
 FullscreenPass::Shader kMaskShader = { "VSMask" };
+FullscreenPass::Shader kTemporalShader = { "VSTemporal" };
 FullscreenPass::Shader kBlurShader = { "VSBlur" };
 ShaderApply*           pShaderApply = nullptr;
 
@@ -99,6 +112,10 @@ void ReleaseMaskTextures() {
 	if (pBlurHTex)  { pBlurHTex->Release();  pBlurHTex  = nullptr; }
 	if (pBlurSurf) { pBlurSurf->Release(); pBlurSurf = nullptr; }
 	if (pBlurTex)  { pBlurTex->Release();  pBlurTex  = nullptr; }
+	for (uint32_t i = 0; i < 2; i++) {
+		if (pHistSurf[i]) { pHistSurf[i]->Release(); pHistSurf[i] = nullptr; }
+		if (pHistTex[i])  { pHistTex[i]->Release();  pHistTex[i]  = nullptr; }
+	}
 	spBlurTexture = nullptr;
 }
 
@@ -123,11 +140,30 @@ void CreateMaskTextures() {
 	spBlurTexture = BSD3DTexture::CreateObject(pBlurTex);
 	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, H %p, V %p; NiTexture do blur %p)", uiWidth, uiHeight,
 	         pMaskTex, pBlurHTex, pBlurTex, spBlurTexture.m_pObject);
+
+	// Sem o histórico a sombra continua, só sem o acúmulo temporal.
+	if (CreateRT(pHistTex[0], pHistSurf[0]) && CreateRT(pHistTex[1], pHistSurf[1])) {
+		_MESSAGE("Histórico do acúmulo temporal criado: 2 × %ux%u G16R16F (%p, %p)", uiWidth, uiHeight, pHistTex[0],
+		         pHistTex[1]);
+	}
+	else {
+		for (uint32_t i = 0; i < 2; i++) {
+			if (pHistSurf[i]) { pHistSurf[i]->Release(); pHistSurf[i] = nullptr; }
+			if (pHistTex[i])  { pHistTex[i]->Release();  pHistTex[i]  = nullptr; }
+		}
+		_MESSAGE("ERRO: histórico do acúmulo temporal não criado; a máscara segue sem ele.");
+	}
+	uiHistCur    = 0;
+	bHistCreated = true;
 }
+
+bool HasHistory() { return pHistSurf[0] && pHistSurf[1]; }
 
 // Constantes dos três passes, calculadas uma vez por frame.
 struct PassConstants {
 	float fMask[kMaskConsts * 4];
+	float fTemporal[kTemporalConsts * 4];
+	float fTemporalDebug[kTemporalConsts * 4];  // igual, com o modo 11 (pass só de visualização)
 	float fBlurH[kBlurConsts * 4];
 	float fBlurV[kBlurConsts * 4];
 	float fApply[kApplyConsts * 4];
@@ -157,6 +193,16 @@ public:
 	float             fGridOffset[3];
 	PassConstants     kConsts;
 
+	// Frame anterior, para o acúmulo temporal.
+	D3DXMATRIX        kPrevViewProjRel;  // viewproj relativa à câmera anterior
+	float             fPrevCamPos[3];
+	float             fPrevNear;
+	float             fPrevFar;
+	LONGLONG          llPrevQpc;
+	bool              bPrevShadow;       // g_kShadowFrame.bValid no frame anterior
+	uint32_t          uiPrevMode;        // modo debug no frame anterior (o histórico de outro modo não serve)
+	bool              bHistValid;        // o histórico [1 - cur] corresponde ao frame anterior
+
 	static ImageSpaceEffectShadow* CreateObject() {
 		ImageSpaceEffectShadow* pEffect = NiNew<ImageSpaceEffectShadow>();
 
@@ -171,6 +217,14 @@ public:
 		for (uint32_t i = 0; i < 3; i++)
 			pEffect->fViewCamPos[i] = pEffect->fGridOffset[i] = 0.0f;
 		memset(&pEffect->kConsts, 0, sizeof(PassConstants));
+		D3DXMatrixIdentity(&pEffect->kPrevViewProjRel);
+		for (uint32_t i = 0; i < 3; i++)
+			pEffect->fPrevCamPos[i] = 0.0f;
+		pEffect->fPrevNear   = pEffect->fPrevFar = 0.0f;
+		pEffect->llPrevQpc   = 0;
+		pEffect->bPrevShadow = false;
+		pEffect->uiPrevMode  = 0;
+		pEffect->bHistValid  = false;
 
 		if (!vtable[0]) [[unlikely]] {
 			for (uint32_t i = 0; i < _countof(vtable); i++)
@@ -218,16 +272,108 @@ public:
 
 		FullscreenPass::Draw(kMaskShader, pMaskSurf, uiWidth, uiHeight, pDepth, pAtlasOrDepth, kConsts.fMask,
 		                     kMaskConsts);
-		FullscreenPass::Draw(kBlurShader, pBlurHSurf, uiWidth, uiHeight, pMaskTex, pAtlasOrDepth, kConsts.fBlurH,
-		                     kBlurConsts);
+
+		// Acúmulo temporal: escreve o histórico [cur] e o blur lê dele.
+		IDirect3DTexture9* pBlurInput = pMaskTex;
+		const uint32_t     uiCur      = uiHistCur;
+		bool bTemporalDebug = false;
+		if (PrepareTemporal()) {
+			FullscreenPass::Draw(kTemporalShader, pHistSurf[uiCur], uiWidth, uiHeight, pMaskTex, pHistTex[1 - uiCur],
+			                     kConsts.fTemporal, kTemporalConsts);
+			// Modo 11: a classificação vai num pass à parte, direto para a entrada do blur V (que repassa
+			// os modos >= 9), para não gravar a visualização no histórico.
+			if (Settings::DebugMode() == Settings::kDebug_Temporal) {
+				FullscreenPass::Draw(kTemporalShader, pBlurHSurf, uiWidth, uiHeight, pMaskTex, pHistTex[1 - uiCur],
+				                     kConsts.fTemporalDebug, kTemporalConsts);
+				bTemporalDebug = true;
+			}
+			pBlurInput = pHistTex[uiCur];
+			uiHistCur  = 1 - uiCur;
+			bHistValid = true;  // o próximo frame lê o que acabou de ser escrito
+		}
+		else {
+			bHistValid = false;
+		}
+
+		if (!bTemporalDebug)
+			FullscreenPass::Draw(kBlurShader, pBlurHSurf, uiWidth, uiHeight, pBlurInput, pAtlasOrDepth, kConsts.fBlurH,
+			                     kBlurConsts);
 		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pBlurHTex, pAtlasOrDepth, kConsts.fBlurV,
 		                     kBlurConsts);
 
 		if (Settings::DumpStage() == 2) {
 			FullscreenPass::DumpRenderTarget(pMaskSurf, "VegasShadows_mask.dds");
+			if (pBlurInput != pMaskTex)
+				FullscreenPass::DumpRenderTarget(pHistSurf[uiCur], "VegasShadows_temporal.dds");
 			FullscreenPass::DumpRenderTarget(pBlurSurf, "VegasShadows_blur.dds");
 			Settings::SetDumpStage(0);
 		}
+	}
+
+	// Decide se o pass temporal roda neste frame, calcula as constantes dele e guarda o estado
+	// deste frame para o próximo. Com o histórico inválido o pass roda mesmo assim, só copiando a
+	// máscara (TemporalParams.w = 0), para semear o histórico.
+	bool PrepareTemporal() {
+		LARGE_INTEGER kNow, kFreq;
+		QueryPerformanceCounter(&kNow);
+		QueryPerformanceFrequency(&kFreq);
+		const float fSeconds = llPrevQpc && kFreq.QuadPart ? float(double(kNow.QuadPart - llPrevQpc) / double(kFreq.QuadPart)) : 1e9f;
+
+		NiCamera* pCamera = BSShaderManager::pCamera;
+		const float fNear = pCamera ? pCamera->m_kViewFrustum.m_fNear : 5.0f;
+		const float fFar  = pCamera ? pCamera->m_kViewFrustum.m_fFar : 300000.0f;
+		const bool  bShadow = g_kShadowFrame.bValid && ShadowMaps::GetAtlasD3D();
+
+		D3DXMATRIX kViewRel = kView;
+		kViewRel._41 = kViewRel._42 = kViewRel._43 = 0.0f;
+		const D3DXMATRIX kViewProjRel = kViewRel * kProj;
+
+		const float fDelta[3] = { fViewCamPos[0] - fPrevCamPos[0], fViewCamPos[1] - fPrevCamPos[1],
+		                          fViewCamPos[2] - fPrevCamPos[2] };
+		const float fJump = sqrtf(fDelta[0] * fDelta[0] + fDelta[1] * fDelta[1] + fDelta[2] * fDelta[2]);
+
+		const uint32_t uiMode    = Settings::DebugMode();
+		const bool     bShadowMode = uiMode == Settings::kDebug_Off || uiMode == Settings::kDebug_RawMask ||
+		                             uiMode == Settings::kDebug_Mask || uiMode == Settings::kDebug_Cascade ||
+		                             uiMode == Settings::kDebug_Temporal;
+		const float    fWeight = fminf(Settings::fTemporal.Float(), 0.98f);
+		const bool     bRun    = fWeight > 0.0f && bShadowMode && HasHistory() && kTemporalShader.IsValid();
+
+		const bool bValid = bRun && bHistValid && !bHistCreated && fSeconds <= kTemporalMaxGapSeconds &&
+		                    fJump <= kTemporalMaxCamJump && std::isfinite(fJump) && fNear == fPrevNear &&
+		                    fFar == fPrevFar && bShadow == bPrevShadow && uiMode == uiPrevMode;
+
+		if (bRun) {
+			// Peso definido a 60 fps: α = peso^(dt·60), com dt entre 1 ms e 0,1 s.
+			const float fDt    = fminf(fmaxf(fSeconds, 0.001f), 0.1f);
+			const float fAlpha = powf(fWeight, fDt * 60.0f);
+
+			// Posição relativa à câmera anterior = relativa à atual + (atual - anterior).
+			D3DXMATRIX kShift;
+			D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
+			const D3DXMATRIX kPrev = kShift * kPrevViewProjRel;
+
+			float* t = kConsts.fTemporal;
+			SetReg(t, 0, fNear, fFar, fFar - fNear, fNear * fFar);
+			// O pass que grava o histórico roda sempre como modo 0; o modo 11 tem pass próprio.
+			SetReg(t, 1, fAlpha, kTemporalRejectDepth, 0.0f, bValid ? 1.0f : 0.0f);
+			SetReg(t, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
+			SetMatrix(t, 3, kInvViewProj);  // c3-c6
+			SetMatrix(t, 7, kPrev);         // c7-c10
+			memcpy(kConsts.fTemporalDebug, t, sizeof(kConsts.fTemporalDebug));
+			kConsts.fTemporalDebug[1 * 4 + 2] = float(Settings::kDebug_Temporal);
+			bHistCreated = false;
+		}
+
+		kPrevViewProjRel = kViewProjRel;
+		for (uint32_t i = 0; i < 3; i++)
+			fPrevCamPos[i] = fViewCamPos[i];
+		fPrevNear   = fNear;
+		fPrevFar    = fFar;
+		llPrevQpc   = kNow.QuadPart;
+		bPrevShadow = bShadow;
+		uiPrevMode  = uiMode;
+		return bRun;
 	}
 
 	void SetupEx(ImageSpaceManager* apISManager, ImageSpaceEffectParam* apParam) {
@@ -307,7 +453,7 @@ public:
 		float* m = kConsts.fMask;
 		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
 		SetReg(m, 1, fMode, Settings::uSlopeMode.UInt() == 1 ? 1.0f : 0.0f,
-		       fminf(fmaxf(Settings::fSlopeMin.Float(), 0.0f), 1.0f), 0.0f);
+		       fminf(fmaxf(Settings::fSlopeMin.Float(), 0.0f), 1.0f), (Settings::uBackFace.UInt() >= 2 ? 2.0f : float(Settings::uBackFace.UInt())));
 		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
 		SetMatrix(m, 3, kInvViewProj);  // c3-c6
 		float fOffsets[kCascadeCount];
@@ -421,6 +567,7 @@ ImageSpaceEffect* Init() {
 	CreateMaskTextures();
 
 	kMaskShader.Load();
+	kTemporalShader.Load();
 	kBlurShader.Load();
 	pShaderApply = ShaderApply::CreateObject(&UseMultiplyBlend);
 	pEffect      = ImageSpaceEffectShadow::CreateObject();
@@ -428,8 +575,9 @@ ImageSpaceEffect* Init() {
 	pShaderApply->ReloadShaders();
 	pEffect->Setup(ImageSpaceManager::GetSingleton(), nullptr);
 
-	_MESSAGE("Efeito criado (%p): apply %p na engine; máscara e blur como passes manuais (%s, %s).", pEffect,
-	         pShaderApply, kMaskShader.IsValid() ? "ok" : "FALTANDO", kBlurShader.IsValid() ? "ok" : "FALTANDO");
+	_MESSAGE("Efeito criado (%p): apply %p na engine; máscara, temporal e blur como passes manuais (%s, %s, %s).",
+	         pEffect, pShaderApply, kMaskShader.IsValid() ? "ok" : "FALTANDO",
+	         kTemporalShader.IsValid() ? "ok" : "FALTANDO", kBlurShader.IsValid() ? "ok" : "FALTANDO");
 	return pEffect;
 }
 
@@ -437,6 +585,7 @@ void ReloadShaders() {
 	if (!pShaderApply)
 		return;
 	kMaskShader.Load();
+	kTemporalShader.Load();
 	kBlurShader.Load();
 	pShaderApply->ReloadShaders();
 	_MESSAGE("Shaders recarregados.");

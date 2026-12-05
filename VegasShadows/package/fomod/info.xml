@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fomod>
+	<Name>Vegas Shadows</Name>
+	<Author>korsarts</Author>
+	<Version>0.1.3</Version>
+	<Website>https://github.com/korsarts/vegas-shadows</Website>
+	<Description>Real-time sun and moon shadows, drawn on top of Depth Resolve. Requires xNVSE, Depth Resolve 1.3+ (with LOD Flicker Fix) and Fallout Shader Loader 1.31+. MCM optional.</Description>
+	<Groups>
+		<element>Visuals and Graphics</element>
+	</Groups>
+</fomod>

@@ -1,0 +1,100 @@
+# Vegas Shadows
+
+Real-time sun and moon shadows for Fallout: New Vegas, as a small xNVSE plugin built on top of
+[Depth Resolve](https://github.com/pr0bability/fnv-depth-resolve).
+
+- Shadows from statics, terrain, distant LOD, trees (trunks and leaves), alpha-tested foliage and fences,
+  NPCs, creatures and the player.
+- Four cascades up to a configurable distance, with temporal smoothing of the shadow mask so that shadows follow the sun without shimmering.
+- Applied in screen space right after the scene depth is resolved, so shadows never fall on water,
+  glass or particles, and they run before Vanilla Plus AO.
+- No game shader is replaced. The plugin only adds its own shaders, loaded through the Fallout Shader Loader.
+- Exteriors only for now.
+
+## Requirements
+
+- [xNVSE](https://github.com/xNVSE/NVSE)
+- [Depth Resolve](https://github.com/pr0bability/fnv-depth-resolve) 1.3 or newer, and the LOD Flicker Fix it requires.
+  Depth Resolve also needs a GPU with RESZ support (AMD, Intel or DXVK) or an Nvidia GPU with NVAPI; it checks
+  this itself and tells you if something is missing.
+- Fallout Shader Loader 1.31 or newer
+- Optional: The Mod Configuration Menu, to change the options in game
+
+## Installation
+
+Install the archive with your mod manager (Mod Organizer 2, Vortex, Amethyst...). It contains:
+
+```
+NVSE/Plugins/VegasShadows.dll
+NVSE/Plugins/VegasShadows.ini        options, with comments
+Shaders/Loose/VegasShadows/*.vso|pso  the plugin's own shaders
+MCM/VegasShadows.json                 MCM menu
+MCM/Translations/VegasShadows.ini
+```
+
+To uninstall, remove the mod. Nothing is written to your save.
+
+## Configuration
+
+Every option can be changed while playing, in three ways:
+
+- **MCM:** *Vegas Shadows*, with the pages General, Casters, Advanced and Debug.
+- **INI:** `Data\NVSE\Plugins\VegasShadows.ini`, read at startup. Each key is commented.
+- **Console:** `SetGS <name> <value>`, for example `SetGS fVSDistance 12000`. The game setting name of each option
+  is written next to it in the INI.
+
+Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High matches the defaults.
+
+| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size (texels) | Tree shadows |
+|---|---|---|---|---|---|---|
+| Low | 1024 | 6000 | 0 | 2 | 4 | trunks |
+| Medium | 2048 | 8000 | 2 | 4 | 3 | trunks and leaves |
+| High | 2048 | 10000 | 4 | 4 | 2 | trunks and leaves |
+| Ultra | 4096 | 14000 | 4 | 4 | 1.5 | trunks and leaves |
+
+Changing one of these options afterwards switches the preset back to Custom. Very long distances cost a lot of
+CPU time, because more objects have to be drawn into the shadow map.
+
+## Compatibility
+
+- **Not compatible** with Vegas Shaders or New Vegas Reloaded, which draw their own shadows. If one of them is
+  loaded, Vegas Shadows turns itself off and says so in `logs\VegasShadows.log`.
+- **Not compatible** with ENB.
+- **Vanilla actor shadows:** turn them off to avoid double shadows under actors. In `FalloutPrefs.ini`, section
+  `[Display]`: `bDrawShadows=0`, `iActorShadowCountExt=0`, `iActorShadowCountInt=0`.
+- **Canopy shadows** (`bDoCanopyShadowPass` in `[Display]`) can darken the ground under trees a second time.
+  Cloud Shadows relies on them, so keep them on if you use it.
+- Developed in a load order with Real Time Menus (the shadows stay visible behind the Pip-Boy and menus),
+  Real Time Reflections, Vanilla Plus AO, MoonlightNVSE and Climate Control, with MSAA 8x and DXVK on Linux.
+
+## Known limitations
+
+- Exteriors only: interiors have no shadows from this mod.
+- The first-person weapon is not part of the depth buffer, so it is never shadowed.
+- Like every screen-space shadow, it also darkens the ambient light in shadowed areas.
+- The player's shadow in first person needs a first-person body, for example from Enhanced Camera.
+- The shadows disappear while looking through a B42 Optics scope.
+- Tree branches cast their shadow without wind animation.
+
+## Building from source
+
+The plugin is built on Linux with clang-cl, lld-link and xwin (CMake + Ninja); shaders are compiled with `fxc`
+running in Wine.
+
+```bash
+tools/fetch-deps.sh   # pinned dependencies in third_party/
+tools/build.sh        # DLL and shaders in build/vs
+tools/package.sh      # release archive in build/package/
+```
+
+## Credits
+
+- pr0bability, for [Depth Resolve](https://github.com/pr0bability/fnv-depth-resolve) and
+  [Vanilla Plus AO](https://github.com/pr0bability/fnv-vanilla-plus-ao). This plugin uses their code and follows
+  the way Vanilla Plus AO registers its screen effect.
+- The TESReloaded, New Vegas Reloaded and [Vegas Shaders](https://github.com/adeesababa/VegasShaders) authors.
+  Their sun shadow implementation was the reference for the cascades, caster selection and filtering.
+
+## License
+
+GPLv3, see [LICENSE](LICENSE). Source code: <https://github.com/korsarts/vegas-shadows>.
