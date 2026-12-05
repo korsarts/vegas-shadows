@@ -26,10 +26,26 @@ struct Batch {
 	D3DVIEWPORT9                    kViewport;
 };
 
-// Desenha os lotes em sequência (render target e depth já ligados pelo chamador; o viewport fica
-// no do último lote e o chamador o restaura). Do frame: kCamPos, kSunDir (eixos de billboard das
-// folhas), área carregada e drop do LOD de terreno. Retorna o número de desenhos feitos.
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame);
+// Passes do desenho, na ordem (cada um percorre todos os lotes). O tempo de GPU de cada um vai no segmento
+// GpuTimer::kSeg_AtlasStatic + pass.
+enum Pass : uint32_t {
+	kPass_Static = 0,  // células: estáticos, dinâmicos e terreno, opacos e alpha test
+	kPass_Actors,      // atores: peças rígidas e skinned
+	kPass_Leaves,      // folhas SpeedTree
+	kPass_Lod,         // LOD de objetos e de terreno
+	kPass_Count
+};
+
+// Draws e tempo de CPU (ms) por pass, para o log (v0.2, passo 1).
+struct DrawStats {
+	uint32_t uiDraws[kPass_Count];
+	float    fCpuMs[kPass_Count];
+};
+
+// Desenha os lotes (render target e depth já ligados pelo chamador; o viewport fica no de um lote e o
+// chamador o restaura). Do frame: kCamPos, kSunDir (eixos de billboard das folhas), área carregada e drop
+// do LOD de terreno. Retorna o número de desenhos feitos.
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame, DrawStats& arStats);
 
 // Log dos elementos de uma declaração de vértices (sondas da travessia). ahDecl pode ser nulo.
 void LogDeclaration(const char* apTag, void* ahDecl);

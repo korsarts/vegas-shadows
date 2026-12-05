@@ -2,6 +2,7 @@
 
 #include "CasterDraw.hpp"
 #include "FrameStats.hpp"
+#include "Settings.hpp"
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
 
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <unordered_map>
 
 namespace CasterWalk {
 
@@ -62,6 +64,70 @@ struct LightBoxes {
 		return uiOut;
 	}
 };
+
+// Tipos de ref parados (VS core/ShadowManagerInternal.h:16-39, RefMovesByKind). TREE também: os troncos vão sem
+// vento (D23) e as folhas têm origem própria.
+bool IsStillType(uint8_t aucType) {
+	using F = World::TESForm;
+	switch (aucType) {
+	case F::kType_Static: case F::kType_StaticCollection: case F::kType_Container: case F::kType_Furniture:
+	case F::kType_Terminal: case F::kType_Flora: case F::kType_IdleMarker: case F::kType_Grass:
+	case F::kType_PlaceableWater: case F::kType_Activator: case F::kType_TalkActivator: case F::kType_Light:
+	case F::kType_Tree:
+		return true;
+	default:
+		return false;
+	}
+}
+
+// Movimento recente das refs de célula, pelo transform da raiz (só com iVSFrameStats). Pega o que o Havok,
+// as portas e os scripts movem, sem ler o Havok (os fontes não têm os offsets do bhkRigidBody).
+constexpr uint32_t kMovedFrames = 60;   // moveu há menos que isto: dinâmica
+constexpr uint32_t kForgetFrames = 600; // sem visita há mais que isto: sai do mapa
+struct RefMotion {
+	float    fPos[3];
+	float    fDir[3];      // coluna 0 da rotação
+	uint32_t uiLastMoved;  // UINT32_MAX = nunca
+	uint32_t uiLastSeen;
+};
+std::unordered_map<const void*, RefMotion> g_kRefMotion;
+uint32_t                                   g_uiLastPrune = 0;
+
+bool RefMoved(const void* apRef, const NiTransform& arXf, uint32_t auiFrame) {
+	const float fPos[3] = { arXf.m_Translate.x, arXf.m_Translate.y, arXf.m_Translate.z };
+	const float fDir[3] = { arXf.m_Rotate.m_pEntry[0][0], arXf.m_Rotate.m_pEntry[1][0], arXf.m_Rotate.m_pEntry[2][0] };
+	auto [it, bNew] = g_kRefMotion.try_emplace(apRef);
+	RefMotion& m = it->second;
+	if (!bNew) {
+		bool bMoved = false;
+		for (int i = 0; i < 3; i++)
+			bMoved = bMoved || !(fabsf(fPos[i] - m.fPos[i]) <= 0.01f) || !(fabsf(fDir[i] - m.fDir[i]) <= 1e-4f);
+		if (bMoved)
+			m.uiLastMoved = auiFrame;
+	}
+	else {
+		m.uiLastMoved = UINT32_MAX;
+	}
+	for (int i = 0; i < 3; i++) {
+		m.fPos[i] = fPos[i];
+		m.fDir[i] = fDir[i];
+	}
+	m.uiLastSeen = auiFrame;
+	return m.uiLastMoved != UINT32_MAX && auiFrame - m.uiLastMoved < kMovedFrames;
+}
+
+void PruneRefMotion(uint32_t auiFrame) {
+	if (!Settings::bFrameStats.Bool()) {
+		if (!g_kRefMotion.empty())
+			g_kRefMotion = {};
+		return;
+	}
+	if (auiFrame - g_uiLastPrune < kForgetFrames)
+		return;
+	g_uiLastPrune = auiFrame;
+	for (auto it = g_kRefMotion.begin(); it != g_kRefMotion.end();)
+		it = auiFrame - it->second.uiLastSeen > kForgetFrames ? g_kRefMotion.erase(it) : std::next(it);
+}
 
 bool HasFlag(const BSShaderProperty* apProp, uint32_t auiFlag) {
 	return (apProp->ulFlags[auiFlag >> 5].GetField() & (1u << (auiFlag & 31))) != 0;
@@ -497,6 +563,8 @@ public:
 		uiLodMask    &= uiActiveMask;
 		uiLodObjMask &= uiActiveMask;
 		kBoxes.pFrame = &arFrame;
+		uiFrame       = arFrame.uiFrame;
+		bTrackMotion  = Settings::bFrameStats.Bool();
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i < 2 ? i : 2], 0.0f) * arFrame.kCascades[i].fTexelWorld;
 	}
@@ -515,7 +583,7 @@ public:
 		rStats.uiActors++;
 		const uint32_t uiBefore = rStats.uiSkinned;
 		bActor = true;
-		WalkTree(apRoot, uiMask);
+		WalkTree(apRoot, uiMask, kSrc_Actor);
 		bActor = false;
 		return rStats.uiSkinned - uiBefore;
 	}
@@ -560,7 +628,27 @@ public:
 				rStats.uiRefsCulled++;
 				continue;
 			}
-			WalkTree(pRoot, uiMask);
+			// Estático × dinâmico (v0.2, passo 1): tipo do form base e movimento recente da raiz.
+			const uint8_t ucType = pRef->pBaseForm ? pRef->pBaseForm->ucFormType : 0;
+			rStats.uiRefTypes[ucType]++;
+			bool bDynamic = true;
+			if (ucType == World::TESForm::kType_Door)
+				rStats.uiDynamicRefs[kDyn_Door]++;
+			else if (ucType == World::TESForm::kType_MoveableStatic)
+				rStats.uiDynamicRefs[kDyn_Moveable]++;
+			else if (!IsStillType(ucType))
+				rStats.uiDynamicRefs[kDyn_OtherType]++;
+			else
+				bDynamic = false;
+			if (bTrackMotion && RefMoved(pRef, pRoot->m_kWorld, uiFrame)) {
+				rStats.uiDynamicRefs[kDyn_Moved]++;
+				bDynamic = true;
+			}
+			bRefController = false;
+			bInRef         = true;
+			WalkTree(pRoot, uiMask, bDynamic ? kSrc_Dynamic : kSrc_Static);
+			bInRef         = false;
+			rStats.uiDynamicRefs[kDyn_Controller] += bRefController;
 		}
 	}
 
@@ -568,6 +656,7 @@ private:
 	struct Entry {
 		NiAVObject* pObject;
 		uint32_t    uiMask;
+		bool        bAnimated;  // algum ancestral (ou ele) tem controlador: geometria dinâmica
 	};
 
 	CasterLists& rOut;
@@ -578,6 +667,10 @@ private:
 	uint32_t     uiLandMask = 0;
 	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
+	bool         bInRef     = false;  // percorrendo uma ref de célula: controladores marcam dinâmico
+	bool         bRefController = false;  // a ref percorrida tem algum nó com controlador
+	bool         bTrackMotion = false;    // iVSFrameStats: mapa de movimento das refs
+	uint32_t     uiFrame    = 0;
 	uint32_t     uiLodObjMask = 0;
 	bool         bLodLand   = false;  // percorrendo o LOD de terreno: sem raio mínimo, bound degenerado passa
 	bool         bLodObject = false;  // percorrendo o LOD de objetos: bound degenerado passa, poda dentro da área carregada
@@ -606,7 +699,7 @@ private:
 		bLodObject = !abLand;
 		pLodStats  = &arLod;
 		pLodDump   = &arDump;
-		WalkTree(apRoot, auiMask);
+		WalkTree(apRoot, auiMask, abLand ? kSrc_LodLand : kSrc_LodObject);
 		bLodLand   = false;
 		bLodObject = false;
 		pLodStats  = nullptr;
@@ -652,7 +745,7 @@ private:
 		// (9º teste, 0.0.14). Os BSMultiBoundNode filhos têm bound certo e são podados em ChildMask.
 		rLand.uiWalked++;
 		bLand = true;
-		WalkTree(pLandNode, uiLandMask);
+		WalkTree(pLandNode, uiLandMask, kSrc_Land);
 		bLand = false;
 	}
 
@@ -746,13 +839,20 @@ private:
 		return uiMask;
 	}
 
-	void WalkTree(NiNode* apRoot, uint32_t auiMask) {
+	// aeSource: origem das geometrias da árvore. Numa ref estática, a sub-árvore de um nó com controlador vira
+	// dinâmica; as folhas sempre têm origem própria.
+	void WalkTree(NiNode* apRoot, uint32_t auiMask, CasterSource aeSource) {
 		kStack.clear();
-		kStack.push_back({ apRoot, auiMask });
+		kStack.push_back({ apRoot, auiMask, false });
 		while (!kStack.empty()) {
 			const Entry kEntry = kStack.back();
 			kStack.pop_back();
 			NiAVObject* pObject = kEntry.pObject;
+			bool bAnimated = kEntry.bAnimated;
+			if (bInRef && pObject->m_spControllers.m_pObject) {
+				bAnimated      = true;
+				bRefController = true;
+			}
 
 			if (NiGeometry* pGeo = pObject->IsGeometry()) {
 				IDirect3DBaseTexture9* pAlphaTexture = nullptr;
@@ -807,10 +907,16 @@ private:
 					rStats.uiLeaves      += eKind == kKind_Leaf;
 					NiGeometryData* pGeoData = eKind == kKind_Skinned ? nullptr : pGeo->GetModelData();
 					const void*     pBuffer  = pGeoData ? pGeoData->m_pkBuffData : nullptr;
+					CasterSource    eSource  = aeSource;
+					if (eKind == kKind_Leaf)
+						eSource = kSrc_Leaf;  // também no LOD de objetos: vai no pass das folhas
+					else if (eSource == kSrc_Static && bAnimated)
+						eSource = kSrc_Dynamic;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer });
+							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource });
 							rStats.uiPerCascade[i]++;
+							rStats.uiPerSource[i][eSource]++;
 						}
 					}
 				}
@@ -831,7 +937,7 @@ private:
 					NiAVObject* pChild = pNode->m_kChildren.m_pBase[iIndex];
 					if (pChild && !SkipLoaded(pChild))
 						if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
-							kStack.push_back({ pChild, uiMask });
+							kStack.push_back({ pChild, uiMask, bAnimated });
 				}
 				continue;
 			}
@@ -849,7 +955,7 @@ private:
 				if (SkipLoaded(pChild))
 					continue;
 				if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
-					kStack.push_back({ pChild, uiMask });
+					kStack.push_back({ pChild, uiMask, bAnimated });
 			}
 		}
 	}
@@ -877,6 +983,7 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		rList.clear();
 	arStats = {};
 
+	PruneRefMotion(arFrame.uiFrame);
 	World::TES* pTes = World::TES::Get();
 	if (!pTes)
 		return;

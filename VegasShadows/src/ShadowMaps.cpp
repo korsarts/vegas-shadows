@@ -130,7 +130,7 @@ bool IsMainCamera() {
 // tudo: RTs 0-3 (o Clear limpa todos os RTs ligados), depth-stencil, viewport, scissor e máscara de cor.
 // Sem sombra (arFrame.bValid false), limpa o atlas inteiro e não desenha. Os quadrantes fora de auiMask
 // ficam com o desenho de um frame anterior (D39).
-uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask) {
+uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, FrameStats::AtlasInfo& arInfo) {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
 
 	IDirect3DSurface9* pOldRT[4] = {};
@@ -159,6 +159,10 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask) {
 
 	constexpr DWORD kClearFlags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL;
 	const uint32_t  uiMask      = arFrame.bValid ? (auiMask & kAllCascades) : kAllCascades;
+	LARGE_INTEGER kClear0, kClear1;
+	QueryPerformanceCounter(&kClear0);
+	if (arFrame.bValid)
+		GpuTimer::Begin(GpuTimer::kSeg_AtlasClear);
 	if (uiMask == kAllCascades) {
 		pDevice->Clear(0, nullptr, kClearFlags, 0xFFFFFFFF, 1.0f, 0);
 	}
@@ -174,6 +178,10 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask) {
 		if (uiRects)
 			pDevice->Clear(uiRects, kRects, kClearFlags, 0xFFFFFFFF, 1.0f, 0);
 	}
+	if (arFrame.bValid)
+		GpuTimer::End(GpuTimer::kSeg_AtlasClear);
+	QueryPerformanceCounter(&kClear1);
+	arInfo.fClearCpuMs = ElapsedMs(kClear0, kClear1);
 
 	uint32_t uiDrawn = 0;
 	if (arFrame.bValid && !Settings::Skip(Settings::kSkip_Casters)) {
@@ -187,8 +195,15 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask) {
 			b.pViewProj = &arFrame.kCascades[i].kViewProj;
 			b.kViewport = { (i % 2) * uiCascadeRes, (i / 2) * uiCascadeRes, uiCascadeRes, uiCascadeRes, 0.0f, 1.0f };
 		}
-		if (uiBatches)
-			uiDrawn = CasterDraw::Draw(kBatches, uiBatches, arFrame);
+		if (uiBatches) {
+			CasterDraw::DrawStats kDrawStats;
+			uiDrawn = CasterDraw::Draw(kBatches, uiBatches, arFrame, kDrawStats);
+			static_assert(CasterDraw::kPass_Count == FrameStats::kAtlasPasses);
+			for (uint32_t p = 0; p < CasterDraw::kPass_Count; p++) {
+				arInfo.uiPassDraws[p] = kDrawStats.uiDraws[p];
+				arInfo.fPassCpuMs[p]  = kDrawStats.fCpuMs[p];
+			}
+		}
 	}
 
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, dwOldColorWrite, BSRSL_NONE);
@@ -260,20 +275,26 @@ bool PrepareFrame(ShadowFrame& arFrame) {
 	return true;
 }
 
-// A cascata guardada (arOld, desenhada num frame anterior) ainda serve no lugar da nova?
-bool IsStale(const ShadowCascade& arOld, const ShadowCascade& arNew) {
+// A cascata guardada (arOld, desenhada num frame anterior) ainda serve no lugar da nova? kStale_None = serve;
+// senão, o motivo (v0.2, passo 1). Centro andou: deslocamento se a câmera sozinha andou mais que o limite
+// (o que sobraria com cascatas centradas na posição), giro se não.
+FrameStats::StaleReason IsStale(const ShadowCascade& arOld, const ShadowCascade& arNew) {
 	if (!(arOld.fRadius > 0.0f) || fabsf(arNew.fRadius - arOld.fRadius) > kStaleRadius * arNew.fRadius)
-		return true;
+		return FrameStats::kStale_Radius;
 	const float fSunDot = arNew.kSunDir.x * arOld.kSunDir.x + arNew.kSunDir.y * arOld.kSunDir.y +
 	                      arNew.kSunDir.z * arOld.kSunDir.z;
 	if (!(fSunDot >= kStaleSunCos))
-		return true;
+		return FrameStats::kStale_Sun;
 	// Centros no mundo: relativo à câmera + câmera.
 	const float dx = (arNew.fCenter[0] + arNew.kCamPos.x) - (arOld.fCenter[0] + arOld.kCamPos.x);
 	const float dy = (arNew.fCenter[1] + arNew.kCamPos.y) - (arOld.fCenter[1] + arOld.kCamPos.y);
 	const float dz = (arNew.fCenter[2] + arNew.kCamPos.z) - (arOld.fCenter[2] + arOld.kCamPos.z);
 	const float fShift = kStaleShift * arNew.fRadius;
-	return !(dx * dx + dy * dy + dz * dz <= fShift * fShift);  // NaN = velha
+	if (dx * dx + dy * dy + dz * dz <= fShift * fShift)
+		return FrameStats::kStale_None;  // NaN cai abaixo: velha
+	const float cx = arNew.kCamPos.x - arOld.kCamPos.x, cy = arNew.kCamPos.y - arOld.kCamPos.y,
+	            cz = arNew.kCamPos.z - arOld.kCamPos.z;
+	return cx * cx + cy * cy + cz * cz <= fShift * fShift ? FrameStats::kStale_Turn : FrameStats::kStale_Move;
 }
 
 // Cascatas a redesenhar neste frame (D39, D41). A 0 sempre; a 1 a cada iVSMidCascadeInterval frames (nos
@@ -281,13 +302,22 @@ bool IsStale(const ShadowCascade& arOld, const ShadowCascade& arNew) {
 // os frames ficam {0,2} {0,1} {0,3} {0,1}: uma cascata grande além da 0 por frame. Qualquer uma entra antes
 // da vez se a guardada não serve mais. Todas quando não há um atlas
 // anterior contínuo: sem sombra no frame anterior, atlas recriado, buraco de frames (load) ou salto do sol.
-uint32_t ChooseUpdateMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arbFull) {
+uint32_t ChooseUpdateMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arbFull, FrameStats::AtlasInfo& arInfo) {
 	const ShadowFrame& kOld = g_kShadowFrame;
 	const float fSunDot = arNew.kSunDir.x * kOld.kSunDir.x + arNew.kSunDir.y * kOld.kSunDir.y +
 	                      arNew.kSunDir.z * kOld.kSunDir.z;
 	const bool bSkip = Settings::Skip(Settings::kSkip_Casters);
-	arbFull = !kOld.bValid || uiLastAtlasFrame == UINT32_MAX || auiFrame != uiLastAtlasFrame + 1 ||
-	          kOld.uiCascadeRes != arNew.uiCascadeRes || !(fSunDot >= kSunJumpCos) || bSkip || bSkippedCasters;
+	if (!kOld.bValid || uiLastAtlasFrame == UINT32_MAX)
+		arInfo.ucFull = FrameStats::kFull_NoPrevious;
+	else if (auiFrame != uiLastAtlasFrame + 1)
+		arInfo.ucFull = FrameStats::kFull_Gap;
+	else if (kOld.uiCascadeRes != arNew.uiCascadeRes)
+		arInfo.ucFull = FrameStats::kFull_Resolution;
+	else if (!(fSunDot >= kSunJumpCos))
+		arInfo.ucFull = FrameStats::kFull_SunJump;
+	else if (bSkip || bSkippedCasters)
+		arInfo.ucFull = FrameStats::kFull_Skip;
+	arbFull = arInfo.ucFull != FrameStats::kFull_None;
 	bSkippedCasters = bSkip;
 	if (arbFull)
 		return kAllCascades;
@@ -301,9 +331,15 @@ uint32_t ChooseUpdateMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arb
 		uiMask |= 1u << 2;
 	if (uiPhase == uiInterval / 2)
 		uiMask |= 1u << 3;
-	for (uint32_t i = 1; i < kCascadeCount; i++)
-		if (!(uiMask & (1u << i)) && IsStale(kOld.kCascades[i], arNew.kCascades[i]))
+	// O motivo é avaliado em todas (estatística: quantas vezes por segundo cada uma ficaria velha); só força
+	// o redesenho fora da vez.
+	for (uint32_t i = 1; i < kCascadeCount; i++) {
+		arInfo.ucStale[i] = IsStale(kOld.kCascades[i], arNew.kCascades[i]);
+		if (!(uiMask & (1u << i)) && arInfo.ucStale[i] != FrameStats::kStale_None) {
 			uiMask |= 1u << i;
+			arInfo.uiForcedMask |= 1u << i;
+		}
+	}
 	return uiMask;
 }
 
@@ -328,7 +364,8 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			kNew.bValid  = PrepareFrame(kNew);
 			kNew.uiFrame = uiFrame;
 			bool     bFull  = true;
-			uint32_t uiMask = kNew.bValid ? ChooseUpdateMask(kNew, uiFrame, bFull) : kAllCascades;
+			FrameStats::AtlasInfo kInfo = {};
+			uint32_t uiMask = kNew.bValid ? ChooseUpdateMask(kNew, uiFrame, bFull, kInfo) : kAllCascades;
 			if (kNew.bValid) {
 				const CasterWalk::Options kOptions = {
 					{ Settings::fMinRadiusTexels.Float(), Settings::fMidMinRadiusTexels.Float(),
@@ -349,16 +386,18 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			const bool bTimeAtlas = kNew.bValid;
 			if (bTimeAtlas)
 				GpuTimer::Begin(GpuTimer::kSeg_Atlas);
-			uint32_t uiDrawn = DrawAtlas(kNew, uiMask);
-			if (bTimeAtlas)
+			uint32_t uiDrawn = DrawAtlas(kNew, uiMask, kInfo);
+			if (bTimeAtlas) {
 				GpuTimer::End(GpuTimer::kSeg_Atlas);
+				GpuTimer::SetAtlasDraws(uiDrawn);
+			}
 			QueryPerformanceCounter(&kT2);
 			if (Settings::DumpStage() == 1) {
 				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
 				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame
 			}
 			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn, ElapsedMs(kT0, kT1), ElapsedMs(kT1, kT2),
-			                     kNew.bValid ? uiMask : 0, kNew.bValid && bFull);
+			                     kNew.bValid ? uiMask : 0, kNew.bValid && bFull, kInfo);
 			if (kNew.bValid)
 				uiAtlasTick++;
 			uiLastAtlasFrame = uiFrame;

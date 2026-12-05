@@ -1,4 +1,5 @@
 #include "CasterDraw.hpp"
+#include "GpuTimer.hpp"
 #include "Settings.hpp"
 
 #include "Game/World.hpp"
@@ -298,9 +299,10 @@ bool HasShaders() {
 	return spVertexShader && spPixelShader && spVertexShader->m_hShader && spPixelShader->m_hShader;
 }
 
-uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame) {
+uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame, DrawStats& arStats) {
 	const NiPoint3& arCamPos = arFrame.kCamPos;
 	const NiPoint3& arSunDir = arFrame.kSunDir;
+	arStats = {};
 	if (!HasShaders() || !auiCount)
 		return 0;
 	uint32_t uiTotal = 0;
@@ -448,107 +450,186 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	const bool bLod   = HasLodShaders();
 	D3DXVECTOR3 kBillboardRight, kBillboardUp;
 	BillboardAxes(arSunDir, kBillboardRight, kBillboardUp);
-	for (uint32_t b = 0; b < auiCount; b++) {
-		const Batch& kBatch = apBatches[b];
-		if (kBatch.pCasters->empty())
-			continue;
-		pDevice->SetViewport(&kBatch.kViewport);
-		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(kBatch.pViewProj), 4);
-		// Slope-scaled bias (PS c0, todos os PS do atlas). Ortho de 2R em xy e z: 1 texel numa rampa de 45°
-		// varia 1/res em clip z; teto em tan θ = 8.
-		const float fRes = float(kBatch.kViewport.Width ? kBatch.kViewport.Width : 1);
+
+	// Viewport, viewproj (c4) e slope-scaled bias (PS c0, todos os PS do atlas) do lote. Ortho de 2R em xy e z:
+	// 1 texel numa rampa de 45° varia 1/res em clip z; teto em tan θ = 8.
+	auto SetBatch = [&](const Batch& arBatch) {
+		pDevice->SetViewport(&arBatch.kViewport);
+		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(arBatch.pViewProj), 4);
+		const float fRes = float(arBatch.kViewport.Width ? arBatch.kViewport.Width : 1);
 		const float fSlopeBias[4] = { fmaxf(Settings::fSlopeBias.Float(), 0.0f), 8.0f / fRes, 0.0f, 0.0f };
 		pDevice->SetPixelShaderConstantF(0, fSlopeBias, 1);
-
-		// 1) Opacos estáticos (sem discard, early-Z); sem os shaders de alpha, o alpha vai como opaco.
-		pState->SetVertexShader(spVertexShader->m_hShader, false);
-		pState->SetPixelShader(spPixelShader->m_hShader, false);
-		for (const CasterWalk::Caster& kCaster : *kBatch.pCasters)
-			if (kCaster.eKind == CasterWalk::kKind_Static && (!kCaster.pAlphaTexture || !bAlpha))
-				DrawCaster(kCaster.pGeometry);
-
-		// 2) Estáticos com alpha test.
-		if (bAlpha) {
-			bool bAlphaPass = false;
-			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-				if (kCaster.eKind != CasterWalk::kKind_Static || !kCaster.pAlphaTexture)
+	};
+	// Percorre os lotes e chama afnDraw para os casters aceitos por afnWant, ligando o lote só se houver algum.
+	auto ForEach = [&](auto&& afnWant, auto&& afnDraw) {
+		for (uint32_t b = 0; b < auiCount; b++) {
+			bool bBound = false;
+			for (const CasterWalk::Caster& kCaster : *apBatches[b].pCasters) {
+				if (!afnWant(kCaster))
 					continue;
-				if (!bAlphaPass) {
-					bAlphaPass = true;
-					pState->SetVertexShader(spAlphaVertexShader->m_hShader, false);
-					pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
-					BindAlphaSampler();
+				if (!bBound) {
+					bBound = true;
+					SetBatch(apBatches[b]);
 				}
-				pState->SetTexture(0, kCaster.pAlphaTexture);
-				DrawCaster(kCaster.pGeometry);
+				afnDraw(kCaster);
 			}
 		}
+	};
+	// Estática que vai no pass das células: nem LOD nem peça rígida de ator.
+	auto IsCell = [](const CasterWalk::Caster& c) {
+		return c.eSource != CasterWalk::kSrc_LodObject && c.eSource != CasterWalk::kSrc_LodLand &&
+		       c.eSource != CasterWalk::kSrc_Actor;
+	};
 
-		// 3) Skinned (atores): PS opaco, ou o do alpha test (cabelo).
-		if (bSkin) {
-			bool bSkinPass = false;
-			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-				if (kCaster.eKind != CasterWalk::kKind_Skinned)
-					continue;
-				if (!bSkinPass) {
-					bSkinPass = true;
-					pState->SetVertexShader(spSkinVertexShader->m_hShader, false);
-				}
-				const bool bCut = kCaster.pAlphaTexture && bAlpha;
-				pState->SetPixelShader(bCut ? spAlphaPixelShader->m_hShader : spPixelShader->m_hShader, false);
-				if (bCut) {
-					BindAlphaSampler();
-					pState->SetTexture(0, kCaster.pAlphaTexture);
-				}
-				DrawSkinned(kCaster.pGeometry);
-			}
-		}
+	// Pass-major (v0.2, passo 1): cada pass percorre todos os lotes, para caber num par de timestamps. Os
+	// quadrantes são independentes e o depth test decide a ordem, então o atlas é o mesmo da 0.1.7.
+	LARGE_INTEGER kFreq, kT0, kT1;
+	QueryPerformanceFrequency(&kFreq);
+	auto BeginPass = [&](uint32_t auiPass) {
+		GpuTimer::Begin(GpuTimer::Segment(GpuTimer::kSeg_AtlasStatic + auiPass));
+		QueryPerformanceCounter(&kT0);
+		return uiDrawn;
+	};
+	auto EndPass = [&](uint32_t auiPass, uint32_t auiDrawnBefore) {
+		QueryPerformanceCounter(&kT1);
+		GpuTimer::End(GpuTimer::Segment(GpuTimer::kSeg_AtlasStatic + auiPass));
+		arStats.uiDraws[auiPass] = uiDrawn - auiDrawnBefore;
+		arStats.fCpuMs[auiPass]  = float(double(kT1.QuadPart - kT0.QuadPart) * 1000.0 / double(kFreq.QuadPart));
+	};
+	auto SetAlphaShaders = [&]() {
+		pState->SetVertexShader(spAlphaVertexShader->m_hShader, false);
+		pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
+		BindAlphaSampler();
+	};
 
-		// 4) Folhas SpeedTree: cartões montados no VS, recorte pela textura das folhas. Vento e eixos
-		// por lote (o skinned acima usa os mesmos registradores para os ossos).
-		if (bLeaf) {
-			bool bLeafPass = false;
-			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-				if (kCaster.eKind != CasterWalk::kKind_Leaf)
-					continue;
-				if (!bLeafPass) {
-					bLeafPass = true;
-					pState->SetVertexShader(spLeafVertexShader->m_hShader, false);
-					pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
-					BindAlphaSampler();
-					pDevice->SetVertexShaderConstantF(kLeafConstBase + 2, World::SpeedTreeRockParams(), 1);
-					pDevice->SetVertexShaderConstantF(kLeafConstBase + 3, World::SpeedTreeRustleParams(), 1);
-					pDevice->SetVertexShaderConstantF(kLeafWindReg, World::SpeedTreeWindMatrices(), 16);
-				}
-				const NiTransform& kXf = kCaster.pGeometry->m_kWorld;
-				float fAxes[8];
-				ToModel(kXf, kBillboardRight, &fAxes[0]);
-				ToModel(kXf, kBillboardUp, &fAxes[4]);
-				pDevice->SetVertexShaderConstantF(kLeafConstBase, fAxes, 2);
-				pDevice->SetVertexShaderConstantF(kLeafBaseReg, kCaster.pLeafBase, World::kLeafBaseCount);
-				pState->SetTexture(0, kCaster.pAlphaTexture);
-				DrawCaster(kCaster.pGeometry);
+	// 1) Células (estáticos, dinâmicos, terreno, troncos): opacos sem discard (early-Z), depois o alpha test.
+	// Sem os shaders de alpha, o alpha vai como opaco. As peças rígidas dos atores vão no pass 2.
+	uint32_t uiBefore = BeginPass(kPass_Static);
+	pState->SetVertexShader(spVertexShader->m_hShader, false);
+	pState->SetPixelShader(spPixelShader->m_hShader, false);
+	ForEach([&](const CasterWalk::Caster& c) {
+		return c.eKind == CasterWalk::kKind_Static && IsCell(c) && (!c.pAlphaTexture || !bAlpha);
+	}, [&](const CasterWalk::Caster& c) { DrawCaster(c.pGeometry); });
+	if (bAlpha) {
+		bool bAlphaPass = false;
+		ForEach([&](const CasterWalk::Caster& c) {
+			return c.eKind == CasterWalk::kKind_Static && IsCell(c) && c.pAlphaTexture;
+		}, [&](const CasterWalk::Caster& c) {
+			if (!bAlphaPass) {
+				bAlphaPass = true;
+				SetAlphaShaders();
 			}
-		}
-
-		// 5) LOD de terreno: morph e land drop no VS, PS opaco (slope bias).
-		if (bLod) {
-			bool bLodPass = false;
-			for (const CasterWalk::Caster& kCaster : *kBatch.pCasters) {
-				if (kCaster.eKind != CasterWalk::kKind_LodLand)
-					continue;
-				if (!bLodPass) {
-					bLodPass = true;
-					pState->SetVertexShader(spLodVertexShader->m_hShader, false);
-					pState->SetPixelShader(spPixelShader->m_hShader, false);
-					pDevice->SetVertexShaderConstantF(kLodRangeReg, arFrame.fLoadedRange, 1);
-				}
-				const float fLod[4] = { kCaster.fMorph, arFrame.fLodLandDrop, 0.0f, 0.0f };
-				pDevice->SetVertexShaderConstantF(kLodLandReg, fLod, 1);
-				DrawCaster(kCaster.pGeometry);
-			}
-		}
+			pState->SetTexture(0, c.pAlphaTexture);
+			DrawCaster(c.pGeometry);
+		});
 	}
+	EndPass(kPass_Static, uiBefore);
+
+	// 2) Atores: peças rígidas (arma na mão, chapéu) pelo caminho estático, depois o skinned, com PS opaco ou o
+	// do alpha test (cabelo).
+	uiBefore = BeginPass(kPass_Actors);
+	pState->SetVertexShader(spVertexShader->m_hShader, false);
+	pState->SetPixelShader(spPixelShader->m_hShader, false);
+	ForEach([&](const CasterWalk::Caster& c) {
+		return c.eKind == CasterWalk::kKind_Static && c.eSource == CasterWalk::kSrc_Actor && (!c.pAlphaTexture || !bAlpha);
+	}, [&](const CasterWalk::Caster& c) { DrawCaster(c.pGeometry); });
+	if (bAlpha) {
+		bool bAlphaPass = false;
+		ForEach([&](const CasterWalk::Caster& c) {
+			return c.eKind == CasterWalk::kKind_Static && c.eSource == CasterWalk::kSrc_Actor && c.pAlphaTexture;
+		}, [&](const CasterWalk::Caster& c) {
+			if (!bAlphaPass) {
+				bAlphaPass = true;
+				SetAlphaShaders();
+			}
+			pState->SetTexture(0, c.pAlphaTexture);
+			DrawCaster(c.pGeometry);
+		});
+	}
+	if (bSkin) {
+		bool bSkinPass = false;
+		ForEach([](const CasterWalk::Caster& c) { return c.eKind == CasterWalk::kKind_Skinned; },
+		        [&](const CasterWalk::Caster& c) {
+			if (!bSkinPass) {
+				bSkinPass = true;
+				pState->SetVertexShader(spSkinVertexShader->m_hShader, false);
+			}
+			const bool bCut = c.pAlphaTexture && bAlpha;
+			pState->SetPixelShader(bCut ? spAlphaPixelShader->m_hShader : spPixelShader->m_hShader, false);
+			if (bCut) {
+				BindAlphaSampler();
+				pState->SetTexture(0, c.pAlphaTexture);
+			}
+			DrawSkinned(c.pGeometry);
+		});
+	}
+	EndPass(kPass_Actors, uiBefore);
+
+	// 3) Folhas SpeedTree: cartões montados no VS, recorte pela textura das folhas. Vento uma vez por pass (o
+	// skinned acima usa os mesmos registradores para os ossos); eixos e leafBase por geometria.
+	uiBefore = BeginPass(kPass_Leaves);
+	if (bLeaf) {
+		bool bLeafPass = false;
+		ForEach([](const CasterWalk::Caster& c) { return c.eKind == CasterWalk::kKind_Leaf; },
+		        [&](const CasterWalk::Caster& c) {
+			if (!bLeafPass) {
+				bLeafPass = true;
+				pState->SetVertexShader(spLeafVertexShader->m_hShader, false);
+				pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
+				BindAlphaSampler();
+				pDevice->SetVertexShaderConstantF(kLeafConstBase + 2, World::SpeedTreeRockParams(), 1);
+				pDevice->SetVertexShaderConstantF(kLeafConstBase + 3, World::SpeedTreeRustleParams(), 1);
+				pDevice->SetVertexShaderConstantF(kLeafWindReg, World::SpeedTreeWindMatrices(), 16);
+			}
+			const NiTransform& kXf = c.pGeometry->m_kWorld;
+			float fAxes[8];
+			ToModel(kXf, kBillboardRight, &fAxes[0]);
+			ToModel(kXf, kBillboardUp, &fAxes[4]);
+			pDevice->SetVertexShaderConstantF(kLeafConstBase, fAxes, 2);
+			pDevice->SetVertexShaderConstantF(kLeafBaseReg, c.pLeafBase, World::kLeafBaseCount);
+			pState->SetTexture(0, c.pAlphaTexture);
+			DrawCaster(c.pGeometry);
+		});
+	}
+	EndPass(kPass_Leaves, uiBefore);
+
+	// 4) LOD: objetos (opacos, depois alpha test) e terreno (morph e land drop no VS, PS opaco).
+	uiBefore = BeginPass(kPass_Lod);
+	pState->SetVertexShader(spVertexShader->m_hShader, false);
+	pState->SetPixelShader(spPixelShader->m_hShader, false);
+	ForEach([&](const CasterWalk::Caster& c) {
+		return c.eSource == CasterWalk::kSrc_LodObject && c.eKind == CasterWalk::kKind_Static &&
+		       (!c.pAlphaTexture || !bAlpha);
+	}, [&](const CasterWalk::Caster& c) { DrawCaster(c.pGeometry); });
+	if (bAlpha) {
+		bool bAlphaPass = false;
+		ForEach([&](const CasterWalk::Caster& c) {
+			return c.eSource == CasterWalk::kSrc_LodObject && c.eKind == CasterWalk::kKind_Static && c.pAlphaTexture;
+		}, [&](const CasterWalk::Caster& c) {
+			if (!bAlphaPass) {
+				bAlphaPass = true;
+				SetAlphaShaders();
+			}
+			pState->SetTexture(0, c.pAlphaTexture);
+			DrawCaster(c.pGeometry);
+		});
+	}
+	if (bLod) {
+		bool bLodPass = false;
+		ForEach([](const CasterWalk::Caster& c) { return c.eKind == CasterWalk::kKind_LodLand; },
+		        [&](const CasterWalk::Caster& c) {
+			if (!bLodPass) {
+				bLodPass = true;
+				pState->SetVertexShader(spLodVertexShader->m_hShader, false);
+				pState->SetPixelShader(spPixelShader->m_hShader, false);
+				pDevice->SetVertexShaderConstantF(kLodRangeReg, arFrame.fLoadedRange, 1);
+			}
+			const float fLod[4] = { c.fMorph, arFrame.fLodLandDrop, 0.0f, 0.0f };
+			pDevice->SetVertexShaderConstantF(kLodLandReg, fLod, 1);
+			DrawCaster(c.pGeometry);
+		});
+	}
+	EndPass(kPass_Lod, uiBefore);
 
 	// Restaurar.
 	if (bTouchedSampler) {

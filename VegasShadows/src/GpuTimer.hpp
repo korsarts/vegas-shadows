@@ -14,6 +14,12 @@ enum Segment : uint32_t {
 	kSeg_Temporal,
 	kSeg_Blur,   // H + V
 	kSeg_Apply,
+	kSeg_TopCount,  // os de cima entram no total do frame; os de baixo são partes do atlas (v0.2, passo 1)
+	kSeg_AtlasClear = kSeg_TopCount,
+	kSeg_AtlasStatic,   // estáticos e dinâmicos das células: opacos e alpha test
+	kSeg_AtlasActors,   // atores: peças rígidas e skinned
+	kSeg_AtlasLeaves,   // folhas SpeedTree
+	kSeg_AtlasLod,      // LOD de objetos e de terreno
 	kSeg_Count
 };
 
@@ -30,6 +36,8 @@ extern const char* const kSegmentNames[kSeg_Count];
 
 void Begin(Segment aeSeg);
 void End(Segment aeSeg);
+// Draws do atlas no frame corrente: vão com o frame até a leitura (regressão custo fixo × por draw).
+void SetAtlasDraws(uint32_t auiDraws);
 
 // Antes do reset: libera as queries. Depois: nada, elas são recriadas no próximo uso.
 void OnDeviceReset(bool abBeforeReset);

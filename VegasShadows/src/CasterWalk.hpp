@@ -3,7 +3,8 @@
 // das cascatas cuja caixa o contém e em que ele não é pequeno demais. Porte de VS core/ShadowSunCascades.cpp:85-274.
 // Geometria estática opaca e com alpha test, o terreno das células e os atores (NPCs e criaturas das
 // ProcessLists, mais o jogador), com a geometria skinned, as árvores SpeedTree (troncos e folhas) e o LOD
-// de terreno (raiz do BGSTerrainManager). Sem LOD de objetos.
+// de terreno (raiz do BGSTerrainManager) e de objetos. Cada caster leva a origem (estático, dinâmico,
+// terreno, ator, folha, LOD), para medir quanto uma camada estática cacheada cobriria (v0.2, passo 1).
 
 #include "ShadowFrame.hpp"
 
@@ -60,6 +61,28 @@ struct LodStats {
 };
 constexpr uint32_t kLodPathCount = 12;  // campos de LodStats antes de uiRejected
 
+// De onde vem cada caster (v0.2, passo 1): mede quanto do atlas uma camada estática cacheada cobriria.
+enum CasterSource : uint8_t {
+	kSrc_Static = 0,  // ref de célula de tipo parado, sem controlador nem movimento recente
+	kSrc_Dynamic,     // ref de célula que se move: porta, MSTT, item, controlador ou transform mudou
+	kSrc_Land,        // terreno das células
+	kSrc_Actor,       // atores (skinned e o resto do nó, p. ex. a arma na mão)
+	kSrc_Leaf,        // folhas SpeedTree (o vento as move no shader)
+	kSrc_LodLand,     // LOD de terreno
+	kSrc_LodObject,   // LOD de objetos
+	kSrc_Count
+};
+
+// Por que uma ref de célula conta como dinâmica (contados à parte: uma ref pode ter vários).
+enum DynamicReason : uint32_t {
+	kDyn_Door = 0,     // DOOR
+	kDyn_Moveable,     // MSTT (Moveable Static: animado)
+	kDyn_OtherType,    // tipo fora da lista de parados do VS (itens, projéteis...)
+	kDyn_Controller,   // algum nó ou geometria com NiTimeController (só ele fica dinâmico, com os filhos)
+	kDyn_Moved,        // transform da raiz mudou nos últimos kMovedFrames frames (Havok, porta, script)
+	kDyn_Count
+};
+
 struct Stats {
 	uint32_t uiCells;
 	uint32_t uiRefs;
@@ -74,6 +97,9 @@ struct Stats {
 	uint32_t uiBranches;     // das aceitas, troncos e galhos SpeedTree (desenhados como estáticos)
 	uint32_t uiLeaves;       // das aceitas, folhas SpeedTree
 	uint32_t uiPerCascade[kCascadeCount];
+	uint32_t uiPerSource[kCascadeCount][kSrc_Count];  // geometrias por cascata e origem
+	uint32_t uiDynamicRefs[kDyn_Count];               // refs de célula percorridas, por motivo de dinâmica
+	uint32_t uiRefTypes[256];                         // refs de célula percorridas, por tipo do form base
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
 	LodStats  kLod;
@@ -91,6 +117,7 @@ enum CasterKind : uint8_t {
 // pLeafBase: só nas folhas, float4[48] da SpeedTreeLeafShaderProperty.
 // fMorph: só no LOD de terreno, fMorphDistance da BSShaderPPLightingProperty.
 // pBuffer: NiGeometryBufferData da geometria (chave de ordenação, D42); nulo no skinned (partições).
+// eSource: origem (estatística e pass de LOD do CasterDraw).
 struct Caster {
 	NiGeometry*            pGeometry;
 	IDirect3DBaseTexture9* pAlphaTexture;
@@ -98,6 +125,7 @@ struct Caster {
 	CasterKind             eKind;
 	float                  fMorph;
 	const void*            pBuffer;
+	CasterSource           eSource;
 };
 
 enum ActorBits : uint32_t {

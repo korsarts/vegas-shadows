@@ -9,7 +9,8 @@
 
 namespace GpuTimer {
 
-const char* const kSegmentNames[kSeg_Count] = { "atlas", "máscara", "temporal", "blur", "apply" };
+const char* const kSegmentNames[kSeg_Count] = { "atlas", "máscara", "temporal", "blur", "apply",
+                                                "limpeza", "estáticos", "atores", "folhas", "LOD" };
 
 namespace {
 
@@ -23,6 +24,7 @@ struct Slot {
 	uint32_t         uiBegun;    // bits dos segmentos com o início emitido
 	uint32_t         uiEnded;    // bits dos segmentos com o fim emitido
 	uint32_t         uiRepeat;   // bits dos segmentos repetidos neste frame (o fim da repetição é ignorado)
+	uint32_t         uiDraws;    // draws do atlas neste frame (SetAtlasDraws)
 	bool             bOpen;      // disjoint aberto (frame corrente)
 	bool             bPending;   // fechado, esperando a leitura
 };
@@ -149,7 +151,7 @@ void Collect(Slot& arSlot) {
 		}
 		fMs[i] = float(double(ullEnd - ullStart) * 1000.0 / double(ullFreq));
 	}
-	FrameStats::OnGpu(fMs);
+	FrameStats::OnGpu(fMs, arSlot.uiDraws);
 }
 
 // Slot do frame corrente; no primeiro uso de um frame novo fecha o anterior, lê o que vai ser reusado
@@ -172,7 +174,7 @@ Slot& CurrentSlot() {
 	if (s.bPending)
 		Collect(s);
 
-	s.uiBegun = s.uiEnded = s.uiRepeat = 0;
+	s.uiBegun = s.uiEnded = s.uiRepeat = s.uiDraws = 0;
 	s.pDisjoint->Issue(D3DISSUE_BEGIN);
 	s.pFreq->Issue(D3DISSUE_END);
 	s.bOpen = true;
@@ -219,6 +221,12 @@ void End(Segment aeSeg) {
 		s.bOpen    = false;
 		s.bPending = true;
 	}
+}
+
+void SetAtlasDraws(uint32_t auiDraws) {
+	if (!bCreated || FrameStats::CurrentFrameID() != uiLastFrame)
+		return;  // nenhum segmento aberto neste frame
+	kSlots[uiCur].uiDraws = auiDraws;
 }
 
 void OnDeviceReset(bool abBeforeReset) {

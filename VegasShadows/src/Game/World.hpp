@@ -27,7 +27,23 @@ struct TList {
 
 struct TESForm {
 	enum : uint32_t { kFlag_NotCastShadows = 0x200, kFlag_Disabled = 0x800 };
+	// VS NewVegas/nvse/Game.h:184-192 (fonte única; os tipos de item não têm valor confirmado nos fontes).
 	enum : uint8_t {
+		kType_Activator       = 0x15,
+		kType_TalkActivator   = 0x16,
+		kType_Terminal        = 0x17,
+		kType_Container       = 0x1B,
+		kType_Door            = 0x1C,
+		kType_Light           = 0x1E,
+		kType_Static          = 0x20,
+		kType_StaticCollection = 0x21,
+		kType_MoveableStatic  = 0x22,
+		kType_PlaceableWater  = 0x23,
+		kType_Grass           = 0x24,
+		kType_Tree            = 0x25,
+		kType_Flora           = 0x26,
+		kType_Furniture       = 0x27,
+		kType_IdleMarker      = 0x30,
 		kType_NPC             = 0x2A,
 		kType_Creature        = 0x2B,
 		kType_LeveledCreature = 0x2C,

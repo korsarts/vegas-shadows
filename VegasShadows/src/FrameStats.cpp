@@ -61,9 +61,28 @@ struct Counters {
 	double   dGpuTotalMs;
 	float    fGpuMaxTotalMs;
 	uint32_t uiGpuDrops[GpuTimer::kDrop_Count];
+
+	// v0.2, passo 1. Atlas: resto (atlas − partes) e regressão do tempo de GPU contra os draws do frame.
+	uint32_t uiGpuRestFrames;
+	double   dGpuRestMs;
+	uint32_t uiRegFrames, uiRegMinDraws, uiRegMaxDraws;
+	double   dRegX, dRegY, dRegXY, dRegXX, dRegYY;
+	// CPU e draws por pass do atlas (somas nos frames com sombra).
+	double   dClearCpuMs;
+	double   dPassCpuMs[kAtlasPasses];
+	uint64_t ullPassDraws[kAtlasPasses];
+	// Origem dos casters por cascata, refs dinâmicas por motivo, tipos das refs.
+	uint64_t ullPerSource[kCascadeCount][CasterWalk::kSrc_Count];
+	uint64_t ullDynamicRefs[CasterWalk::kDyn_Count];
+	uint64_t ullRefTypes[256];
+	// Stale por cascata e motivo: ficaria velha e forçou o redesenho; redesenhos completos por motivo.
+	uint32_t uiStale[kCascadeCount][kStale_Count];
+	uint32_t uiForced[kCascadeCount][kStale_Count];
+	uint32_t uiFull[kFull_Count];
 };
 
 Counters kCounters       = {};
+LARGE_INTEGER kIntervalStart = {};  // QPC do começo do intervalo ("por segundo")
 uint32_t uiStartFrame    = 0;
 uint32_t uiLastHookFrame = UINT32_MAX;
 uint32_t uiHookThisFrame = 0;
@@ -92,7 +111,7 @@ void LogGpu(const Counters& c) {
 	}
 	char cSegs[512];
 	int  iLen = 0;
-	for (uint32_t i = 0; i < GpuTimer::kSeg_Count && iLen < int(sizeof(cSegs)); i++) {
+	for (uint32_t i = 0; i < GpuTimer::kSeg_TopCount && iLen < int(sizeof(cSegs)); i++) {
 		const uint32_t n = c.uiGpuSegFrames[i];
 		if (n)
 			iLen += snprintf(cSegs + iLen, sizeof(cSegs) - iLen, "%s%s %.3f (%.3f, %u frames)", i ? ", " : "",
@@ -105,12 +124,109 @@ void LogGpu(const Counters& c) {
 	         " | total nos %u frames com atlas e apply %.3f (máx %.3f)",
 	         c.uiGpuFrames, d[GpuTimer::kDrop_Late], d[GpuTimer::kDrop_Disjoint], d[GpuTimer::kDrop_Repeat],
 	         d[GpuTimer::kDrop_Error], cSegs, uiFull, uiFull ? c.dGpuTotalMs / uiFull : 0.0, c.fGpuMaxTotalMs);
+
+	// Partes do atlas, resto e regressão (v0.2, passo 1).
+	iLen = 0;
+	for (uint32_t i = GpuTimer::kSeg_TopCount; i < GpuTimer::kSeg_Count && iLen < int(sizeof(cSegs)); i++) {
+		const uint32_t n    = c.uiGpuSegFrames[i];
+		const char*    pSep = i > GpuTimer::kSeg_TopCount ? ", " : "";
+		if (n)
+			iLen += snprintf(cSegs + iLen, sizeof(cSegs) - iLen, "%s%s %.3f (%.3f)", pSep, GpuTimer::kSegmentNames[i],
+			                 c.dGpuMs[i] / n, c.fGpuMaxMs[i]);
+		else
+			iLen += snprintf(cSegs + iLen, sizeof(cSegs) - iLen, "%s%s -", pSep, GpuTimer::kSegmentNames[i]);
+	}
+	char         cReg[160] = "sem frames";
+	const double n         = double(c.uiRegFrames);
+	const double fDen      = n * c.dRegXX - c.dRegX * c.dRegX;
+	if (c.uiRegFrames >= 2 && fDen > 0.0) {
+		const double fNum   = n * c.dRegXY - c.dRegX * c.dRegY;
+		const double fSlope = fNum / fDen;
+		const double fFixed = (c.dRegY - fSlope * c.dRegX) / n;
+		const double fDenY  = n * c.dRegYY - c.dRegY * c.dRegY;
+		const double fR2    = fDenY > 0.0 ? fNum * fNum / (fDen * fDenY) : 0.0;
+		snprintf(cReg, sizeof(cReg), "fixo %.3f ms + %.2f µs/draw (r² %.2f, %u frames, draws %u-%u)", fFixed,
+		         fSlope * 1000.0, fR2, c.uiRegFrames, c.uiRegMinDraws, c.uiRegMaxDraws);
+	}
+	else if (c.uiRegFrames) {
+		snprintf(cReg, sizeof(cReg), "sem variação de draws (%u frames, draws %u, atlas %.3f ms)", c.uiRegFrames,
+		         c.uiRegMinDraws, c.dRegY / n);
+	}
+	_MESSAGE("[gpu atlas] ms médios (máx): %s | resto (atlas − partes) %.3f nos %u frames | regressão: %s", cSegs,
+	         c.uiGpuRestFrames ? c.dGpuRestMs / c.uiGpuRestFrames : 0.0, c.uiGpuRestFrames, cReg);
+}
+
+static_assert(CasterWalk::kSrc_Count == 7);
+
+// Origem dos casters, refs dinâmicas e tipos das refs (v0.2, passo 1). an: frames válidos.
+void LogSources(const Counters& c, double an) {
+	char cBuf[640];
+	int  iLen = 0;
+	for (uint32_t i = 0; i < kCascadeCount && iLen < int(sizeof(cBuf)); i++) {
+		const double    r = c.uiCascadeUpdates[i] ? double(c.uiCascadeUpdates[i]) : 1.0;
+		const uint64_t* p = c.ullPerSource[i];
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s%u: %.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f", i ? " | " : "", i,
+		                 p[0] / r, p[1] / r, p[2] / r, p[3] / r, p[4] / r, p[5] / r, p[6] / r);
+	}
+	_MESSAGE("[origem] por cascata, média por redesenho (estáticos/dinâmicos/terreno/atores/folhas/LOD terreno/"
+	         "LOD objetos): %s", cBuf);
+
+	// Os 8 tipos de form mais comuns entre as refs percorridas.
+	uint32_t uiTop[8];
+	uint32_t uiTopCount = 0;
+	bool     bUsed[256] = {};
+	for (uint32_t k = 0; k < 8; k++) {
+		uint32_t uiBest = 256;
+		for (uint32_t t = 0; t < 256; t++)
+			if (!bUsed[t] && c.ullRefTypes[t] && (uiBest == 256 || c.ullRefTypes[t] > c.ullRefTypes[uiBest]))
+				uiBest = t;
+		if (uiBest == 256)
+			break;
+		bUsed[uiBest]       = true;
+		uiTop[uiTopCount++] = uiBest;
+	}
+	iLen = 0;
+	for (uint32_t k = 0; k < uiTopCount && iLen < int(sizeof(cBuf)); k++)
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s0x%02X %.1f", k ? ", " : "", uiTop[k],
+		                 c.ullRefTypes[uiTop[k]] / an);
+	if (!uiTopCount)
+		snprintf(cBuf, sizeof(cBuf), "-");
+	const uint64_t* d = c.ullDynamicRefs;
+	_MESSAGE("[origem] refs de célula por frame, dinâmicas por motivo: portas %.1f, MSTT %.1f, outro tipo %.1f,"
+	         " controlador %.1f, moveu %.1f | tipos mais comuns: %s", d[CasterWalk::kDyn_Door] / an,
+	         d[CasterWalk::kDyn_Moveable] / an, d[CasterWalk::kDyn_OtherType] / an, d[CasterWalk::kDyn_Controller] / an,
+	         d[CasterWalk::kDyn_Moved] / an, cBuf);
+}
+
+// CPU por pass do atlas e motivos do stale e dos redesenhos completos (v0.2, passo 1). an: frames válidos;
+// afSeconds: duração do intervalo.
+void LogAtlasDetail(const Counters& c, double an, double afSeconds) {
+	_MESSAGE("[atlas cpu] ms médios: limpeza %.3f, estáticos %.3f (%.0f draws), atores %.3f (%.0f), folhas %.3f (%.0f),"
+	         " LOD %.3f (%.0f)", c.dClearCpuMs / an, c.dPassCpuMs[0] / an, c.ullPassDraws[0] / an, c.dPassCpuMs[1] / an,
+	         c.ullPassDraws[1] / an, c.dPassCpuMs[2] / an, c.ullPassDraws[2] / an, c.dPassCpuMs[3] / an,
+	         c.ullPassDraws[3] / an);
+	const double s = afSeconds > 0.0 ? afSeconds : 1.0;
+	char cBuf[768];
+	int  iLen = 0;
+	for (uint32_t i = 1; i < kCascadeCount && iLen < int(sizeof(cBuf)); i++) {
+		const uint32_t* v = c.uiStale[i];
+		const uint32_t* f = c.uiForced[i];
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen,
+		                 "%scascata %u: velha %.1f/s (raio %.1f, sol %.1f, deslocamento %.1f, giro %.1f), forçou %.1f/s"
+		                 " (%.1f, %.1f, %.1f, %.1f)", i > 1 ? " | " : "", i,
+		                 (v[1] + v[2] + v[3] + v[4]) / s, v[1] / s, v[2] / s, v[3] / s, v[4] / s,
+		                 (f[1] + f[2] + f[3] + f[4]) / s, f[1] / s, f[2] / s, f[3] / s, f[4] / s);
+	}
+	const uint32_t* u = c.uiFull;
+	_MESSAGE("[stale] intervalo %.1f s | %s | completos: sem anterior %u, buraco %u, resolução %u, sol %u, skip %u",
+	         afSeconds, cBuf, u[kFull_NoPrevious], u[kFull_Gap], u[kFull_Resolution], u[kFull_SunJump], u[kFull_Skip]);
 }
 
 void FlushIfDue(uint32_t auiFrame) {
 	if (uiStartFrame == 0 || auiFrame < uiStartFrame) {
 		uiStartFrame = auiFrame;
 		kCounters    = {};
+		QueryPerformanceCounter(&kIntervalStart);
 		return;
 	}
 	uint32_t uiFrames = auiFrame - uiStartFrame;
@@ -171,11 +287,18 @@ void FlushIfDue(uint32_t auiFrame) {
 		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fFogStart, f.fFogEnd, f.fFogPower, f.fFovFactor, f.kCascades[0].fRadius,
 		         f.kCascades[1].fRadius, f.kCascades[2].fRadius, f.kCascades[3].fRadius, f.kCascades[0].fTexelWorld,
 		         f.kCascades[1].fTexelWorld, f.kCascades[2].fTexelWorld, f.kCascades[3].fTexelWorld);
+		LARGE_INTEGER kNow, kFreq;
+		QueryPerformanceCounter(&kNow);
+		QueryPerformanceFrequency(&kFreq);
+		const double fSeconds = double(kNow.QuadPart - kIntervalStart.QuadPart) / double(kFreq.QuadPart);
+		LogSources(c, n);
+		LogAtlasDetail(c, n, fSeconds);
 	}
 	if (Settings::bFrameStats.Bool())
 		LogGpu(kCounters);
 	uiStartFrame = auiFrame;
 	kCounters    = {};
+	QueryPerformanceCounter(&kIntervalStart);
 }
 
 } // namespace
@@ -224,13 +347,34 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
 }
 
 void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
-              float afDrawMs, uint32_t auiUpdateMask, bool abFull) {
+              float afDrawMs, uint32_t auiUpdateMask, bool abFull, const AtlasInfo& arAtlas) {
 	Counters& c = kCounters;
 	c.uiShadowFrames++;
 	c.kLast = arFrame;
 	if (!arFrame.bValid)
 		return;
 	c.uiShadowValid++;
+	c.dClearCpuMs += arAtlas.fClearCpuMs;
+	for (uint32_t p = 0; p < kAtlasPasses; p++) {
+		c.dPassCpuMs[p]   += arAtlas.fPassCpuMs[p];
+		c.ullPassDraws[p] += arAtlas.uiPassDraws[p];
+	}
+	for (uint32_t i = 0; i < kCascadeCount; i++) {
+		for (uint32_t k = 0; k < CasterWalk::kSrc_Count; k++)
+			c.ullPerSource[i][k] += arStats.uiPerSource[i][k];
+		if (abFull || i == 0)
+			continue;  // no redesenho completo o motivo não é avaliado; a cascata 0 sai sempre
+		const uint8_t ucReason = arAtlas.ucStale[i] < kStale_Count ? arAtlas.ucStale[i] : uint8_t(kStale_None);
+		c.uiStale[i][ucReason]++;
+		if (arAtlas.uiForcedMask & (1u << i))
+			c.uiForced[i][ucReason]++;
+	}
+	for (uint32_t k = 0; k < CasterWalk::kDyn_Count; k++)
+		c.ullDynamicRefs[k] += arStats.uiDynamicRefs[k];
+	for (uint32_t t = 0; t < 256; t++)
+		c.ullRefTypes[t] += arStats.uiRefTypes[t];
+	if (arAtlas.ucFull < kFull_Count)
+		c.uiFull[arAtlas.ucFull]++;
 	c.uiFullRedraws += abFull;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		const bool bDrawn = (auiUpdateMask >> i) & 1u;
@@ -281,7 +425,7 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.uiMaxDrawn = auiDrawn;
 }
 
-void OnGpu(const float* afMs) {
+void OnGpu(const float* afMs, uint32_t auiDraws) {
 	Counters& c = kCounters;
 	float fTotal = 0.0f;
 	bool  bAny   = false;
@@ -291,11 +435,35 @@ void OnGpu(const float* afMs) {
 		c.uiGpuSegFrames[i]++;
 		c.dGpuMs[i]    += afMs[i];
 		c.fGpuMaxMs[i]  = fmaxf(c.fGpuMaxMs[i], afMs[i]);
-		fTotal         += afMs[i];
-		bAny            = true;
+		if (i < GpuTimer::kSeg_TopCount)
+			fTotal += afMs[i];  // as partes do atlas já estão dentro dele
+		bAny = true;
 	}
 	if (!bAny)
 		return;
+	const float fAtlas = afMs[GpuTimer::kSeg_Atlas];
+	if (fAtlas >= 0.0f) {
+		// Resto: só com todas as partes medidas (sem casters o CasterDraw não emite os passes).
+		float fParts = 0.0f;
+		bool  bAll   = true;
+		for (uint32_t i = GpuTimer::kSeg_TopCount; i < GpuTimer::kSeg_Count; i++) {
+			bAll    = bAll && afMs[i] >= 0.0f;
+			fParts += afMs[i];
+		}
+		if (bAll) {
+			c.uiGpuRestFrames++;
+			c.dGpuRestMs += fAtlas - fParts;
+		}
+		const double x = double(auiDraws), y = double(fAtlas);
+		c.uiRegMinDraws = c.uiRegFrames ? (auiDraws < c.uiRegMinDraws ? auiDraws : c.uiRegMinDraws) : auiDraws;
+		c.uiRegMaxDraws = c.uiRegFrames ? (auiDraws > c.uiRegMaxDraws ? auiDraws : c.uiRegMaxDraws) : auiDraws;
+		c.uiRegFrames++;
+		c.dRegX  += x;
+		c.dRegY  += y;
+		c.dRegXY += x * y;
+		c.dRegXX += x * x;
+		c.dRegYY += y * y;
+	}
 	c.uiGpuFrames++;
 	if (afMs[GpuTimer::kSeg_Atlas] >= 0.0f && afMs[GpuTimer::kSeg_Apply] >= 0.0f) {
 		c.uiGpuFullFrames++;
