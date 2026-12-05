@@ -16,7 +16,9 @@
 #include "Gamebryo/NiSkinInstance.hpp"
 #include "Gamebryo/NiTexture.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace CasterWalk {
 
@@ -803,9 +805,11 @@ private:
 					rStats.uiSkinned     += eKind == kKind_Skinned;
 					rStats.uiBranches    += bBranch;
 					rStats.uiLeaves      += eKind == kKind_Leaf;
+					NiGeometryData* pGeoData = eKind == kKind_Skinned ? nullptr : pGeo->GetModelData();
+					const void*     pBuffer  = pGeoData ? pGeoData->m_pkBuffData : nullptr;
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
-							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph });
+							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer });
 							rStats.uiPerCascade[i]++;
 						}
 					}
@@ -851,6 +855,20 @@ private:
 	}
 };
 
+// Ordem de desenho dentro de cada pass (D42): tipo, textura do alpha test e buffer. Draws seguidos do mesmo
+// buffer (cópias do mesmo objeto) e da mesma textura pulam os binds repetidos no CasterDraw.
+void SortForDraw(CasterLists& arCasters) {
+	for (std::vector<Caster>& rList : arCasters) {
+		std::sort(rList.begin(), rList.end(), [](const Caster& a, const Caster& b) {
+			if (a.eKind != b.eKind)
+				return a.eKind < b.eKind;
+			if (a.pAlphaTexture != b.pAlphaTexture)
+				return std::less<const void*>()(a.pAlphaTexture, b.pAlphaTexture);
+			return std::less<const void*>()(a.pBuffer, b.pBuffer);
+		});
+	}
+}
+
 } // namespace
 
 void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, Stats& arStats) {
@@ -864,6 +882,11 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		return;
 
 	Walker kWalker(arFrame, arOptions, arCasters, arStats);
+	// Ordena as listas em qualquer saída abaixo (D42).
+	struct SortOnExit {
+		CasterLists& r;
+		~SortOnExit() { SortForDraw(r); }
+	} kSort{ arCasters };
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;

@@ -90,12 +90,14 @@ enum CasterKind : uint8_t {
 // pAlphaTexture: difusa para o alpha test (folhas: textura das folhas do BSTreeModel); nullptr = opaco.
 // pLeafBase: só nas folhas, float4[48] da SpeedTreeLeafShaderProperty.
 // fMorph: só no LOD de terreno, fMorphDistance da BSShaderPPLightingProperty.
+// pBuffer: NiGeometryBufferData da geometria (chave de ordenação, D42); nulo no skinned (partições).
 struct Caster {
 	NiGeometry*            pGeometry;
 	IDirect3DBaseTexture9* pAlphaTexture;
 	const float*           pLeafBase;
 	CasterKind             eKind;
 	float                  fMorph;
+	const void*            pBuffer;
 };
 
 enum ActorBits : uint32_t {

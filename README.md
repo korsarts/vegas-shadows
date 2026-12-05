@@ -45,16 +45,17 @@ Every option can be changed while playing, in three ways:
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Far cascade interval | Tree shadows |
+| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Middle / far cascade interval | Tree shadows |
 |---|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 4 | trunks |
-| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 3 | trunks and leaves |
-| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 2 | trunks and leaves |
-| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 2 | trunks and leaves |
+| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 2 / 4 | trunks |
+| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 2 / 4 | trunks and leaves |
+| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 2 / 4 | trunks and leaves |
+| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 1 / 2 | trunks and leaves |
 
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
 objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
-The two far cascades are redrawn every few frames, taking turns (Far Cascade Interval).
+Only the nearest cascade is redrawn every frame: the second one every other frame and the two far ones every few
+frames, taking turns (Middle and Far Cascade Interval).
 
 ## Compatibility
 

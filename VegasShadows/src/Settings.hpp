@@ -41,6 +41,7 @@ extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor q
 extern CustomGameSetting fMidMinRadiusTexels; // fVSMidMinRadiusTexels: idem, cascata 1 (D40)
 extern CustomGameSetting fFarMinRadiusTexels; // fVSFarMinRadiusTexels: idem, cascatas 2 e 3 (antes 10× a da 0, D40)
 extern CustomGameSetting uFarCascadeInterval; // iVSFarCascadeInterval: cascatas 2 e 3 redesenhadas a cada N frames, alternadas (1-4, D39)
+extern CustomGameSetting uMidCascadeInterval; // iVSMidCascadeInterval: cascata 1 redesenhada a cada 1 ou 2 frames (D41)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
@@ -80,6 +81,8 @@ inline uint32_t FarCascadeInterval() {
 	uint32_t u = uFarCascadeInterval.UInt();
 	return u < 1 ? 1 : (u > 4 ? 4 : u);
 }
+// Intervalo da cascata 1, limitado a 1-2.
+inline uint32_t MidCascadeInterval() { return uMidCascadeInterval.UInt() >= 2 ? 2 : 1; }
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 // Lado de cada cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
 inline uint32_t CascadeRes() {

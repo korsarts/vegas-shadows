@@ -43,7 +43,7 @@ uint32_t           uiAtlasTick      = 0;  // frames com atlas desenhado: agenda 
 bool               bSkippedCasters  = false;  // iVSDebugSkip bit 1 no último atlas: quadrantes só limpos
 
 constexpr uint32_t kAllCascades = (1u << kCascadeCount) - 1;
-constexpr uint32_t kNearCascades = 0x3;  // cascatas 0 e 1: sempre redesenhadas
+constexpr uint32_t kNearCascades = 0x1;  // cascata 0: sempre redesenhada
 // Cascata de longe velha demais: o centro da esfera andou mais que esta fração do raio (câmera andou ou
 // girou) ou o raio mudou mais de 1 % (distância, λ, FOV, zoom).
 constexpr float    kStaleShift  = 0.1f;
@@ -276,8 +276,10 @@ bool IsStale(const ShadowCascade& arOld, const ShadowCascade& arNew) {
 	return !(dx * dx + dy * dy + dz * dz <= fShift * fShift);  // NaN = velha
 }
 
-// Cascatas a redesenhar neste frame (D39). As 0 e 1 sempre; a 2 e a 3 alternadas a cada
-// iVSFarCascadeInterval frames, ou antes se a guardada não serve mais. Todas quando não há um atlas
+// Cascatas a redesenhar neste frame (D39, D41). A 0 sempre; a 1 a cada iVSMidCascadeInterval frames (nos
+// ticks ímpares, com 2); a 2 e a 3 alternadas a cada iVSFarCascadeInterval frames (ticks 0 e N/2). Com 4 e 2,
+// os frames ficam {0,2} {0,1} {0,3} {0,1}: uma cascata grande além da 0 por frame. Qualquer uma entra antes
+// da vez se a guardada não serve mais. Todas quando não há um atlas
 // anterior contínuo: sem sombra no frame anterior, atlas recriado, buraco de frames (load) ou salto do sol.
 uint32_t ChooseUpdateMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arbFull) {
 	const ShadowFrame& kOld = g_kShadowFrame;
@@ -293,11 +295,13 @@ uint32_t ChooseUpdateMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arb
 	const uint32_t uiInterval = Settings::FarCascadeInterval();
 	const uint32_t uiPhase    = uiAtlasTick % uiInterval;
 	uint32_t uiMask = kNearCascades;
+	if (Settings::MidCascadeInterval() == 1 || (uiAtlasTick & 1u))
+		uiMask |= 1u << 1;
 	if (uiPhase == 0)
 		uiMask |= 1u << 2;
 	if (uiPhase == uiInterval / 2)
 		uiMask |= 1u << 3;
-	for (uint32_t i = 2; i < kCascadeCount; i++)
+	for (uint32_t i = 1; i < kCascadeCount; i++)
 		if (!(uiMask & (1u << i)) && IsStale(kOld.kCascades[i], arNew.kCascades[i]))
 			uiMask |= 1u << i;
 	return uiMask;
@@ -353,8 +357,11 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
 				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame
 			}
+			uint32_t uiBinds = 0, uiSkippedBinds = 0;
+			if (uiDrawn)
+				CasterDraw::GetBindStats(uiBinds, uiSkippedBinds);
 			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn, ElapsedMs(kT0, kT1), ElapsedMs(kT1, kT2),
-			                     kNew.bValid ? uiMask : 0, kNew.bValid && bFull);
+			                     kNew.bValid ? uiMask : 0, kNew.bValid && bFull, uiBinds, uiSkippedBinds);
 			if (kNew.bValid)
 				uiAtlasTick++;
 			uiLastAtlasFrame = uiFrame;

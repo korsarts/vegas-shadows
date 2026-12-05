@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 105
+			"version": 106
 		}
 	],
 	"submenus": {
@@ -105,7 +105,7 @@
 						{
 							"gameSetting": "iVSFarCascadeInterval",
 							"configINI": "Shadows:uFarCascadeInterval",
-							"default": 2
+							"default": 4
 						}
 					],
 					"scale": {
@@ -113,6 +113,25 @@
 						"valueIncrement": 1,
 						"valueMin": 1,
 						"valueMax": 4
+					}
+				},
+				"13": {
+					"title": "$MidInterval",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$MidIntervalMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSMidCascadeInterval",
+							"configINI": "Shadows:uMidCascadeInterval",
+							"default": 2
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 1,
+						"valueMax": 2
 					}
 				},
 				"2": {
