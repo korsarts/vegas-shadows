@@ -34,6 +34,7 @@ general = page("PageGeneral", [
     opt("Distance", 2.5, "fVSDistance", "Shadows:fDistance", 10000, scale=(0, 500, 3000, 30000)),
     opt("FarInterval", 2.5, "iVSFarCascadeInterval", "Shadows:uFarCascadeInterval", 4, scale=(0, 1, 1, 4)),
     opt("MidInterval", 2.5, "iVSMidCascadeInterval", "Shadows:uMidCascadeInterval", 2, scale=(0, 1, 1, 2)),
+    opt("StaticCache", 5, "iVSStaticCache", "Shadows:bStaticCache", 0),
 ], [
     hdr("HeaderLook"),
     opt("Darkness", 2.5, "fVSDarkness", "Shadows:fDarkness", 0.6, scale=(2, 0.05, 0, 1)),

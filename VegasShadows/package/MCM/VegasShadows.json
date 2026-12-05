@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 109
+			"version": 114
 		}
 	],
 	"submenus": {
@@ -133,6 +133,19 @@
 						"valueMin": 1,
 						"valueMax": 2
 					}
+				},
+				"15": {
+					"title": "$StaticCache",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$StaticCacheMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSStaticCache",
+							"configINI": "Shadows:bStaticCache",
+							"default": 0
+						}
+					]
 				},
 				"2": {
 					"title": "$HeaderLook",

@@ -207,8 +207,8 @@ void Load() {
 	// Peças de ator (0.1.9, D45): no personalizado, 0, como antes (peças sem teste).
 	fActorMinRadiusTexels.Initialize("fVSActorMinRadiusTexels",
 	                                 ReadFloat("Shadows", "fActorMinRadiusTexels", bPreset ? kDef.fActorMinRadius : 0.0f));
-	// Cache da camada estática (0.1.13, v0.2 passo 5): fora dos presets; MCM e padrão final na release (passo 8).
-	bStaticCache.Initialize("iVSStaticCache", static_cast<uint32_t>(ReadUInt("Shadows", "bStaticCache", 1) != 0));
+	// Cache da camada estática (0.1.13, v0.2 passo 5): fora dos presets, desligado por padrão (37º teste, D50).
+	bStaticCache.Initialize("iVSStaticCache", static_cast<uint32_t>(ReadUInt("Shadows", "bStaticCache", 0) != 0));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
