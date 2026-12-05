@@ -54,9 +54,11 @@ struct TESForm {
 	uint8_t  ucFormType;
 	uint8_t  pad05[3];
 	uint32_t uiFlags;
+	uint32_t uiFormID;  // VS LayoutCheck.h:647-649
 };
 ASSERT_OFFSET(TESForm, ucFormType, 0x04);
 ASSERT_OFFSET(TESForm, uiFlags, 0x08);
+ASSERT_OFFSET(TESForm, uiFormID, 0x0C);
 
 struct TESObjectCELL;
 
@@ -67,7 +69,7 @@ struct RefRenderData {
 ASSERT_OFFSET(RefRenderData, pRoot, 0x14);
 
 struct TESObjectREFR : TESForm {
-	uint8_t        pad0C[0x20 - 0x0C];
+	uint8_t        pad10[0x20 - 0x10];
 	TESForm*       pBaseForm;
 	uint8_t        pad24[0x40 - 0x24];
 	TESObjectCELL* pParentCell;
@@ -88,7 +90,7 @@ struct TESObjectCELL : TESForm {
 	enum : uint8_t { kFlag0_Interior = 0x1 };
 	enum : uint32_t { kNode_Land = 2 };  // filho do nó raiz da célula
 
-	uint8_t              pad0C[0x24 - 0x0C];
+	uint8_t              pad10[0x24 - 0x10];
 	uint8_t              ucFlags0;
 	uint8_t              pad25[0xAC - 0x25];
 	TList<TESObjectREFR> kObjects;
@@ -239,6 +241,17 @@ struct BSFadeNodeView : NiNode {
 	float   fFadeAlpha;
 };
 ASSERT_OFFSET(BSFadeNodeView, fFadeAlpha, 0xB8);
+
+// NiTimeController (cabeça da lista em NiObjectNET::m_spControllers, 0x0C). pTarget e pNext são do layout do
+// Gamebryo 2.x de memória, SEM FONTE (nenhum header de referência tem a classe): só se segue a cadeia depois de
+// validar em runtime que pTarget aponta para o dono (CasterWalk, v0.2 passo 4).
+struct NiTimeControllerView : NiObject {
+	uint8_t      pad08[0x2C - 0x08];
+	NiObjectNET* pTarget;
+	NiObject*    pNext;
+};
+ASSERT_OFFSET(NiTimeControllerView, pTarget, 0x2C);
+ASSERT_OFFSET(NiTimeControllerView, pNext, 0x30);
 
 struct NiSwitchNodeView : NiNode {
 	uint16_t usFlags;

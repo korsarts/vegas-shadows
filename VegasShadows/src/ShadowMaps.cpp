@@ -8,6 +8,7 @@
 #include "FullscreenPass.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
+#include "StaticProbe.hpp"
 #include "Sun.hpp"
 #include "Game/World.hpp"
 
@@ -68,6 +69,7 @@ void ReleaseResources() {
 	if (pAtlas)        { pAtlas->Release();        pAtlas        = nullptr; }
 	if (pAtlasDepth)   { pAtlasDepth->Release();   pAtlasDepth   = nullptr; }
 	g_kShadowFrame.bValid = false;
+	StaticProbe::Invalidate();
 }
 
 bool CreateResources() {
@@ -369,14 +371,13 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			bool     bFull  = true;
 			FrameStats::AtlasInfo kInfo = {};
 			uint32_t uiMask = kNew.bValid ? ChooseUpdateMask(kNew, uiFrame, bFull, kInfo) : kAllCascades;
-			if (kNew.bValid) {
-				const CasterWalk::Options kOptions = {
-					{ Settings::fMinRadiusTexels.Float(), Settings::fMidMinRadiusTexels.Float(),
-					  Settings::fFarMinRadiusTexels.Float() },
-					Settings::fActorMinRadiusTexels.Float(), uiMask, Settings::uTerrainCascades.UInt(), Settings::uActorShadows.UInt(),
-					Settings::uTreeShadows.UInt(), Settings::uLodTerrain.UInt(), Settings::uLodObjects.UInt() };
+			const CasterWalk::Options kOptions = {
+				{ Settings::fMinRadiusTexels.Float(), Settings::fMidMinRadiusTexels.Float(),
+				  Settings::fFarMinRadiusTexels.Float() },
+				Settings::fActorMinRadiusTexels.Float(), uiMask, Settings::uTerrainCascades.UInt(), Settings::uActorShadows.UInt(),
+				Settings::uTreeShadows.UInt(), Settings::uLodTerrain.UInt(), Settings::uLodObjects.UInt() };
+			if (kNew.bValid)
 				CasterWalk::Collect(kNew, kOptions, kCasters, kStats);
-			}
 			ShadowCascade kKept[kCascadeCount];
 			for (uint32_t i = 0; i < kCascadeCount; i++)
 				kKept[i] = g_kShadowFrame.kCascades[i];
@@ -395,6 +396,8 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				GpuTimer::SetAtlasDraws(uiDrawn);
 			}
 			QueryPerformanceCounter(&kT2);
+			// Sonda da camada estática (v0.2, passo 4; só com iVSFrameStats), fora dos tempos de travessia e atlas.
+			StaticProbe::Run(kNew, kNew.bValid && bFull, kOptions);
 			if (Settings::DumpStage() == 1) {
 				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
 				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame

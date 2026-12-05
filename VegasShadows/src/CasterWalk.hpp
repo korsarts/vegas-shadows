@@ -8,6 +8,7 @@
 
 #include "ShadowFrame.hpp"
 
+#include <cstdint>
 #include <vector>
 
 class NiGeometry;
@@ -78,9 +79,39 @@ enum DynamicReason : uint32_t {
 	kDyn_Door = 0,     // DOOR
 	kDyn_Moveable,     // MSTT (Moveable Static: animado)
 	kDyn_OtherType,    // tipo fora da lista de parados do VS (itens, projéteis...)
-	kDyn_Controller,   // algum nó ou geometria com NiTimeController (só ele fica dinâmico, com os filhos)
+	kDyn_Controller,   // algum nó ou geometria com NiTimeController, de qualquer classe (critério da 0.1.10)
 	kDyn_Moved,        // transform da raiz mudou nos últimos kMovedFrames frames (Havok, porta, script)
 	kDyn_Count
+};
+
+// Classe de um NiTimeController pelo nome do RTTI (v0.2, passo 4), em ordem de força: a sub-árvore fica com a
+// mais forte entre o nó e os ancestrais. Visibilidade, desconhecido e "move" tornam a geometria dinâmica.
+enum ControllerClass : uint8_t {
+	kCtl_None = 0,    // sem controlador
+	kCtl_Static,      // textura, alpha, cor, emitância, refração, luz, extra data, partículas: não move a sombra
+	kCtl_Visibility,  // NiVisController: liga e desliga a geometria
+	kCtl_Unknown,     // nome fora das listas
+	kCtl_Moves,       // transform, keyframe, controller manager, morph, path, look-at...
+	kCtl_Count
+};
+constexpr uint8_t kCtl_FirstDynamic = kCtl_Visibility;
+
+// Por que uma geometria de ref de célula é dinâmica (v0.2, passo 4); contada por cascata.
+enum DynamicGeoReason : uint32_t {
+	kDynGeo_Type = 0,   // tipo da ref (porta, MSTT, outro)
+	kDynGeo_Moved,      // a raiz da ref moveu
+	kDynGeo_CtlMoves,   // sob controlador que move
+	kDynGeo_CtlVis,     // sob controlador de visibilidade
+	kDynGeo_CtlUnknown, // sob controlador desconhecido
+	kDynGeo_Count
+};
+
+// Histograma dos controladores por nome do RTTI (ponteiro estático do jogo).
+constexpr uint32_t kCtlNameSlots = 24;
+struct ControllerName {
+	const char* pName;
+	uint8_t     ucClass;
+	uint32_t    uiCount;
 };
 
 struct Stats {
@@ -101,6 +132,21 @@ struct Stats {
 	uint32_t uiDynamicRefs[kDyn_Count];               // refs de célula percorridas, por motivo de dinâmica
 	uint32_t uiRefTypes[256];                         // refs de célula percorridas, por tipo do form base
 	uint32_t uiActorSmall[2][kCascadeCount];          // peças de ator podadas por tamanho, por cascata: [0] rígidas, [1] skinned
+	// v0.2, passo 4 (só com iVSFrameStats; zero na sonda).
+	uint32_t uiDynGeo[kCascadeCount][kDynGeo_Count];  // geometrias dinâmicas de refs de célula por motivo
+	uint32_t uiStaticOld[kCascadeCount];              // estáticas pelo critério da 0.1.10 (qualquer controlador = dinâmica)
+	uint32_t uiCtlPerClass[kCtl_Count];               // controladores lidos nas refs, por classe
+	uint32_t uiRefCtl[kCtl_Count];                    // refs com controlador, pela classe mais forte
+	uint32_t uiCtlGeo[kCtl_Count];                    // geometrias aceitas sob controlador (refs de tipo parado), pela classe
+	uint32_t uiCtlGeoMoved[kCtl_Count];               // dessas, as que moveram nos últimos kMovedFrames frames
+	ControllerName kCtlNames[kCtlNameSlots];
+	uint32_t uiCtlNames;                              // slots usados
+	uint32_t uiCtlNameOverflow;                       // controladores com nome fora dos slots
+	uint32_t uiRefDisableToggles;                     // refs que trocaram kFlag_Disabled (Enable/Disable)
+	uint32_t uiRefCulledToggles;                      // refs cuja raiz trocou APP_CULLED
+	uint32_t uiRefFadeToggles;                        // refs cuja raiz (fade node) cruzou alpha 0,25
+	uint32_t uiRefMidFade;                            // refs com a raiz no meio do fade (0 < alpha < 1)
+	uint32_t uiRefDisabledVisible;                    // refs desabilitadas com a raiz não culled
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
 	LodStats  kLod;
@@ -154,5 +200,31 @@ struct Options {
 
 // Preenche arCasters (reaproveitadas entre frames).
 void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, Stats& arStats);
+
+// Geometria da camada estática vista pela sonda (v0.2, passo 4). Tudo copiado: os ponteiros só servem de chave
+// (e para ler o nome no mesmo frame em que a entrada foi colhida).
+struct StaticEntry {
+	const void* pGeometry;
+	const void* pRef;        // nulo no terreno e no LOD
+	const char* pRTTI;       // nome do RTTI da geometria (string estática do jogo)
+	const void* pAlpha;      // textura do alpha test (troca de flipbook muda a silhueta)
+	int32_t     iPos[3];     // translação do mundo em 0,1 u
+	int16_t     sDir[3];     // coluna 0 da rotação × 10 000
+	uint8_t     ucMorph;     // morph do LOD de terreno × 255
+	uint8_t     ucSource;    // CasterSource (estático, terreno, LOD de terreno, LOD de objetos)
+	uint8_t     ucRefType;   // tipo do form base da ref
+	uint32_t    uiFormID;    // formID da ref
+};
+
+// Travessia só da camada estática na cascata auiCascade de arFrame (que pode ser uma cascata congelada, com o
+// kCamPos dela): sem atores, refs e sub-árvores dinâmicas e folhas. Não emite casters nem mexe nos mapas de
+// estado. Preenche arEntries e devolve o hash (soma, não depende da ordem).
+uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Options& arOptions,
+                    std::vector<StaticEntry>& arEntries);
+// Nome da geometria de uma entrada colhida neste frame (ou "-").
+const char* GeometryName(const StaticEntry& arEntry);
+// Layout do NiTimeController: 0 validando, 1 cadeia seguida, -1 só a cabeça.
+int32_t ControllerLayout();
+const char* ControllerClassName(uint8_t aucClass);
 
 } // namespace CasterWalk

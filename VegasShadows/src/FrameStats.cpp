@@ -4,6 +4,7 @@
 #include "GpuTimer.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
+#include "StaticProbe.hpp"
 
 #include "Gamebryo/NiCamera.hpp"
 #include "Gamebryo/NiDX9Renderer.hpp"
@@ -78,6 +79,17 @@ struct Counters {
 	uint64_t ullActorSmall[2][kCascadeCount];  // peças de ator podadas por tamanho (rígidas, skinned; D45)
 	uint64_t ullDynamicRefs[CasterWalk::kDyn_Count];
 	uint64_t ullRefTypes[256];
+	// v0.2, passo 4: dinâmicas por motivo, estáticas da 0.1.10, controladores, Enable/Disable e fade.
+	uint64_t ullDynGeo[kCascadeCount][CasterWalk::kDynGeo_Count];
+	uint64_t ullStaticOld[kCascadeCount];
+	uint64_t ullCtlPerClass[CasterWalk::kCtl_Count];
+	uint64_t ullRefCtl[CasterWalk::kCtl_Count];
+	uint64_t ullCtlGeo[CasterWalk::kCtl_Count];
+	uint64_t ullCtlGeoMoved[CasterWalk::kCtl_Count];
+	struct CtlName { const char* pName; uint8_t ucClass; uint64_t ullCount; } kCtlNames[48];
+	uint32_t uiCtlNames;
+	uint64_t ullCtlNameOverflow;
+	uint64_t ullRefDisableToggles, ullRefCulledToggles, ullRefFadeToggles, ullRefMidFade, ullRefDisabledVisible;
 	// Stale por cascata e motivo: ficaria velha e forçou o redesenho; redesenhos completos por motivo.
 	uint32_t uiStale[kCascadeCount][kStale_Count];
 	uint32_t uiForced[kCascadeCount][kStale_Count];
@@ -210,6 +222,63 @@ void LogSources(const Counters& c, double an) {
 	         d[CasterWalk::kDyn_Moved] / an, cBuf);
 }
 
+static_assert(CasterWalk::kDynGeo_Count == 5 && CasterWalk::kCtl_Count == 5);
+
+// Dinâmicas por motivo e fração estática por cascata, controladores, Enable/Disable e fade (v0.2, passo 4).
+// an: frames válidos; afSeconds: duração do intervalo.
+void LogStatic(const Counters& c, double an, double afSeconds) {
+	char cBuf[1024];
+	int  iLen = 0;
+	for (uint32_t i = 0; i < kCascadeCount && iLen < int(sizeof(cBuf)); i++) {
+		const double    r = c.uiCascadeUpdates[i] ? double(c.uiCascadeUpdates[i]) : 1.0;
+		const uint64_t* d = c.ullDynGeo[i];
+		const uint64_t* p = c.ullPerSource[i];
+		uint64_t ullTotal = 0;
+		for (uint32_t k = 0; k < CasterWalk::kSrc_Count; k++)
+			ullTotal += p[k];
+		const uint64_t ullLayer = p[CasterWalk::kSrc_Land] + p[CasterWalk::kSrc_LodLand] + p[CasterWalk::kSrc_LodObject];
+		const double   fTotal   = ullTotal ? double(ullTotal) : 1.0;
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s%u: %.0f/%.0f/%.0f/%.0f/%.0f, estática %.0f %% (0.1.10: %.0f %%)",
+		                 i ? " | " : "", i, d[0] / r, d[1] / r, d[2] / r, d[3] / r, d[4] / r,
+		                 100.0 * double(p[CasterWalk::kSrc_Static] + ullLayer) / fTotal,
+		                 100.0 * double(c.ullStaticOld[i] + ullLayer) / fTotal);
+	}
+	_MESSAGE("[origem] dinâmicas por motivo, média por redesenho (tipo/moveu/controlador que move/visibilidade/"
+	         "desconhecido) e fração estática (estáticos + terreno + LOD sobre o total): %s", cBuf);
+
+	const int32_t iLayout = CasterWalk::ControllerLayout();
+	iLen = 0;
+	for (uint32_t k = 1; k < CasterWalk::kCtl_Count && iLen < int(sizeof(cBuf)); k++)
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s%s %.1f (refs %.1f, geometrias %.1f, moveram %.1f)",
+		                 k > 1 ? ", " : "", CasterWalk::ControllerClassName(uint8_t(k)), c.ullCtlPerClass[k] / an,
+		                 c.ullRefCtl[k] / an, c.ullCtlGeo[k] / an, c.ullCtlGeoMoved[k] / an);
+	char cNames[1024];
+	int  iNames = 0;
+	bool bUsed[48] = {};
+	for (uint32_t k = 0; k < 16 && iNames < int(sizeof(cNames)); k++) {
+		uint32_t uiBest = 48;
+		for (uint32_t t = 0; t < c.uiCtlNames; t++)
+			if (!bUsed[t] && (uiBest == 48 || c.kCtlNames[t].ullCount > c.kCtlNames[uiBest].ullCount))
+				uiBest = t;
+		if (uiBest == 48)
+			break;
+		bUsed[uiBest] = true;
+		const auto& n = c.kCtlNames[uiBest];
+		iNames += snprintf(cNames + iNames, sizeof(cNames) - iNames, "%s%s (%s) %.1f", k ? ", " : "",
+		                   n.pName ? n.pName : "?", CasterWalk::ControllerClassName(n.ucClass), n.ullCount / an);
+	}
+	if (!iNames)
+		snprintf(cNames, sizeof(cNames), "-");
+	_MESSAGE("[controlador] layout %s | por frame, por classe: %s | nomes: %s%s", iLayout > 0 ? "validado (cadeia)" :
+	         iLayout < 0 ? "não validado (só a cabeça)" : "validando (só a cabeça)", cBuf, cNames,
+	         c.ullCtlNameOverflow ? " (há nomes fora da tabela)" : "");
+
+	const double s = afSeconds > 0.0 ? afSeconds : 1.0;
+	_MESSAGE("[refs] Enable/Disable %.2f/s, raiz culled trocou %.2f/s, fade da raiz cruzou 0,25 %.2f/s | por frame: raiz no"
+	         " meio do fade %.1f, desabilitadas com a raiz não culled %.1f", c.ullRefDisableToggles / s,
+	         c.ullRefCulledToggles / s, c.ullRefFadeToggles / s, c.ullRefMidFade / an, c.ullRefDisabledVisible / an);
+}
+
 // CPU por pass do atlas e motivos do stale e dos redesenhos completos (v0.2, passo 1). an: frames válidos;
 // afSeconds: duração do intervalo.
 void LogAtlasDetail(const Counters& c, double an, double afSeconds) {
@@ -305,7 +374,9 @@ void FlushIfDue(uint32_t auiFrame) {
 		QueryPerformanceFrequency(&kFreq);
 		const double fSeconds = double(kNow.QuadPart - kIntervalStart.QuadPart) / double(kFreq.QuadPart);
 		LogSources(c, n);
+		LogStatic(c, n, fSeconds);
 		LogAtlasDetail(c, n, fSeconds);
+		StaticProbe::Flush(fSeconds);
 	}
 	if (Settings::bFrameStats.Bool())
 		LogGpu(kCounters);
@@ -388,6 +459,37 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 	}
 	for (uint32_t k = 0; k < CasterWalk::kDyn_Count; k++)
 		c.ullDynamicRefs[k] += arStats.uiDynamicRefs[k];
+	for (uint32_t i = 0; i < kCascadeCount; i++) {
+		for (uint32_t k = 0; k < CasterWalk::kDynGeo_Count; k++)
+			c.ullDynGeo[i][k] += arStats.uiDynGeo[i][k];
+		c.ullStaticOld[i] += arStats.uiStaticOld[i];
+	}
+	for (uint32_t k = 0; k < CasterWalk::kCtl_Count; k++) {
+		c.ullCtlPerClass[k] += arStats.uiCtlPerClass[k];
+		c.ullRefCtl[k]      += arStats.uiRefCtl[k];
+		c.ullCtlGeo[k]      += arStats.uiCtlGeo[k];
+		c.ullCtlGeoMoved[k] += arStats.uiCtlGeoMoved[k];
+	}
+	c.ullCtlNameOverflow += arStats.uiCtlNameOverflow;
+	for (uint32_t k = 0; k < arStats.uiCtlNames; k++) {
+		const CasterWalk::ControllerName& n = arStats.kCtlNames[k];
+		uint32_t t = 0;
+		while (t < c.uiCtlNames && c.kCtlNames[t].pName != n.pName)
+			t++;
+		if (t == c.uiCtlNames) {
+			if (t == _countof(c.kCtlNames)) {
+				c.ullCtlNameOverflow += n.uiCount;
+				continue;
+			}
+			c.kCtlNames[c.uiCtlNames++] = { n.pName, n.ucClass, 0 };
+		}
+		c.kCtlNames[t].ullCount += n.uiCount;
+	}
+	c.ullRefDisableToggles  += arStats.uiRefDisableToggles;
+	c.ullRefCulledToggles   += arStats.uiRefCulledToggles;
+	c.ullRefFadeToggles     += arStats.uiRefFadeToggles;
+	c.ullRefMidFade         += arStats.uiRefMidFade;
+	c.ullRefDisabledVisible += arStats.uiRefDisabledVisible;
 	for (uint32_t t = 0; t < 256; t++)
 		c.ullRefTypes[t] += arStats.uiRefTypes[t];
 	if (arAtlas.ucFull < kFull_Count)

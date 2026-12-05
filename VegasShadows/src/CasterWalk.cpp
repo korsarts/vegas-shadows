@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <unordered_map>
 
@@ -104,12 +105,15 @@ struct RefMotion {
 	uint32_t uiLastSeen;
 };
 std::unordered_map<const void*, RefMotion> g_kRefMotion;
+std::unordered_map<const void*, RefMotion> g_kGeoMotion;  // geometrias sob controlador (v0.2, passo 4)
 uint32_t                                   g_uiLastPrune = 0;
 
-bool RefMoved(const void* apRef, const NiTransform& arXf, uint32_t auiFrame) {
+// Atualiza a entrada de apKey no mapa e diz se o transform mudou nos últimos kMovedFrames frames.
+bool Moved(std::unordered_map<const void*, RefMotion>& arMap, const void* apKey, const NiTransform& arXf,
+           uint32_t auiFrame) {
 	const float fPos[3] = { arXf.m_Translate.x, arXf.m_Translate.y, arXf.m_Translate.z };
 	const float fDir[3] = { arXf.m_Rotate.m_pEntry[0][0], arXf.m_Rotate.m_pEntry[1][0], arXf.m_Rotate.m_pEntry[2][0] };
-	auto [it, bNew] = g_kRefMotion.try_emplace(apRef);
+	auto [it, bNew] = arMap.try_emplace(apKey);
 	RefMotion& m = it->second;
 	if (!bNew) {
 		bool bMoved = false;
@@ -129,17 +133,158 @@ bool RefMoved(const void* apRef, const NiTransform& arXf, uint32_t auiFrame) {
 	return m.uiLastMoved != UINT32_MAX && auiFrame - m.uiLastMoved < kMovedFrames;
 }
 
+bool RefMoved(const void* apRef, const NiTransform& arXf, uint32_t auiFrame) {
+	return Moved(g_kRefMotion, apRef, arXf, auiFrame);
+}
+
+// Só consulta (a sonda não atualiza o mapa): a ref moveu há menos de kMovedFrames frames?
+bool RefMovedRecently(const void* apRef, uint32_t auiFrame) {
+	auto it = g_kRefMotion.find(apRef);
+	return it != g_kRefMotion.end() && it->second.uiLastMoved != UINT32_MAX &&
+	       auiFrame - it->second.uiLastMoved < kMovedFrames;
+}
+
+// Estado da ref para Enable/Disable e fade (v0.2, passo 4): bits do último frame em que foi vista.
+enum : uint8_t { kRefState_Disabled = 1, kRefState_Culled = 2, kRefState_Faded = 4 };
+struct RefState {
+	uint8_t  ucState;
+	uint32_t uiLastSeen;
+};
+std::unordered_map<const void*, RefState> g_kRefState;
+
+template <class Map>
+void PruneMap(Map& arMap, uint32_t auiFrame) {
+	for (auto it = arMap.begin(); it != arMap.end();)
+		it = auiFrame - it->second.uiLastSeen > kForgetFrames ? arMap.erase(it) : std::next(it);
+}
+
 void PruneRefMotion(uint32_t auiFrame) {
 	if (!Settings::bFrameStats.Bool()) {
 		if (!g_kRefMotion.empty())
 			g_kRefMotion = {};
+		if (!g_kGeoMotion.empty())
+			g_kGeoMotion = {};
+		if (!g_kRefState.empty())
+			g_kRefState = {};
 		return;
 	}
 	if (auiFrame - g_uiLastPrune < kForgetFrames)
 		return;
 	g_uiLastPrune = auiFrame;
-	for (auto it = g_kRefMotion.begin(); it != g_kRefMotion.end();)
-		it = auiFrame - it->second.uiLastSeen > kForgetFrames ? g_kRefMotion.erase(it) : std::next(it);
+	PruneMap(g_kRefMotion, auiFrame);
+	PruneMap(g_kGeoMotion, auiFrame);
+	PruneMap(g_kRefState, auiFrame);
+}
+
+// --- Controladores (v0.2, passo 4) ------------------------------------------------------------------
+// Classe pelo nome do RTTI. Os fontes de referência não têm nomes nem layout do NiTimeController: as listas
+// são as classes conhecidas do Gamebryo 2.x, e o "moveram" do [controlador] confere na prática.
+uint8_t ClassifyControllerName(const char* apName) {
+	static const char* const kMoves[] = {
+		"NiTransformController", "NiKeyframeController", "NiMultiTargetTransformController", "NiControllerManager",
+		"NiGeomMorpherController", "NiPathController", "NiLookAtController", "NiRollController",
+		"NiBoneLODController", "NiBSBoneLODController", "bhkBlendController", "BSLagBoneController",
+		"BSKeyframeController", "BSProceduralLightningController",
+	};
+	static const char* const kStatic[] = {
+		"NiAlphaController", "NiMaterialColorController", "NiTextureTransformController", "NiFlipController",
+		"NiUVController", "BSMaterialEmittanceMultController", "NiLightColorController", "NiLightDimmerController",
+		"NiFloatExtraDataController", "NiFloatsExtraDataController", "NiColorExtraDataController",
+		"NiFloatInterpController", "BSFrustumFOVController",
+	};
+	if (!apName)
+		return kCtl_Unknown;
+	for (const char* p : kMoves)
+		if (!strcmp(apName, p))
+			return kCtl_Moves;
+	if (!strcmp(apName, "NiVisController"))
+		return kCtl_Visibility;
+	for (const char* p : kStatic)
+		if (!strcmp(apName, p))
+			return kCtl_Static;
+	if (!strncmp(apName, "NiPSys", 6) || !strncmp(apName, "BSPSys", 6) || !strncmp(apName, "BSRefraction", 12))
+		return kCtl_Static;  // partículas (não fazem sombra) e refração
+	return kCtl_Unknown;
+}
+
+// Cache nome → classe (o ponteiro do nome é estático no jogo).
+uint8_t ClassOfName(const char* apName) {
+	struct Slot { const char* pName; uint8_t ucClass; };
+	static Slot     kSlots[64];
+	static uint32_t uiSlots = 0;
+	for (uint32_t i = 0; i < uiSlots; i++)
+		if (kSlots[i].pName == apName)
+			return kSlots[i].ucClass;
+	const uint8_t ucClass = ClassifyControllerName(apName);
+	if (uiSlots < _countof(kSlots))
+		kSlots[uiSlots++] = { apName, ucClass };
+	return ucClass;
+}
+
+// Validação do layout (pTarget 0x2C, pNext 0x30): os primeiros kCtlValidate controladores têm que apontar
+// para o dono e ter próximo nulo ou objeto da engine. Até lá e se falhar, só a cabeça da lista é lida.
+constexpr uint32_t kCtlValidate = 32;
+constexpr uint32_t kCtlMaxChain = 8;
+int32_t  g_iCtlLayout   = 0;
+uint32_t g_uiCtlChecked = 0;
+
+__declspec(noinline) uint32_t ReadControllersImpl(NiObjectNET* apOwner, const char** appNames, uint8_t* apClasses) {
+	uint32_t n = 0;
+	NiObject* pObject = reinterpret_cast<NiObject*>(apOwner->m_spControllers.m_pObject);
+	while (pObject && n < kCtlMaxChain && World::IsGameObject(pObject)) {
+		auto* pCtl = static_cast<World::NiTimeControllerView*>(pObject);
+		const char* pName = pCtl->GetRTTIName();
+		appNames[n]  = pName;
+		apClasses[n] = ClassOfName(pName);
+		n++;
+		if (g_iCtlLayout == 0) {
+			NiObject* pNext = pCtl->pNext;
+			if (pCtl->pTarget != apOwner || (pNext && !World::IsGameObject(pNext))) {
+				g_iCtlLayout = -1;
+				_MESSAGE("[controlador] layout NÃO validado no %uº controlador (%s %p): alvo %p (dono %p), próximo %p."
+				         " Só a cabeça da lista será lida.", g_uiCtlChecked + 1, pName ? pName : "?", pCtl,
+				         pCtl->pTarget, apOwner, pNext);
+			}
+			else if (++g_uiCtlChecked >= kCtlValidate) {
+				g_iCtlLayout = 1;
+				_MESSAGE("[controlador] layout validado em %u controladores (alvo +0x2C = dono, próximo +0x30): a cadeia"
+				         " será seguida (até %u).", kCtlValidate, kCtlMaxChain);
+			}
+		}
+		if (g_iCtlLayout != 1)
+			break;
+		pObject = pCtl->pNext;
+	}
+	return n;
+}
+
+uint32_t ReadControllers(NiObjectNET* apOwner, const char** appNames, uint8_t* apClasses) {
+	__try {
+		return ReadControllersImpl(apOwner, appNames, apClasses);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		static bool bLogged = false;
+		if (!bLogged) {
+			bLogged = true;
+			_MESSAGE("ERRO: leitura de controlador falhou em %p (uma vez); tratado como desconhecido.", apOwner);
+		}
+		appNames[0]  = nullptr;
+		apClasses[0] = kCtl_Unknown;
+		return 1;
+	}
+}
+
+void AddControllerName(Stats& arStats, const char* apName, uint8_t aucClass) {
+	for (uint32_t i = 0; i < arStats.uiCtlNames; i++) {
+		if (arStats.kCtlNames[i].pName == apName) {
+			arStats.kCtlNames[i].uiCount++;
+			return;
+		}
+	}
+	if (arStats.uiCtlNames < kCtlNameSlots)
+		arStats.kCtlNames[arStats.uiCtlNames++] = { apName, aucClass, 1 };
+	else
+		arStats.uiCtlNameOverflow++;
 }
 
 bool HasFlag(const BSShaderProperty* apProp, uint32_t auiFlag) {
@@ -562,8 +707,10 @@ struct LoadedArea {
 
 class Walker {
 public:
-	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, Stats& arStats)
-		: rOut(arOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits) {
+	// apProbe: modo sonda (v0.2, passo 4): só a camada estática, em entradas de hash, sem casters nem mapas.
+	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, Stats& arStats,
+	       std::vector<StaticEntry>* apProbe = nullptr)
+		: rOut(arOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits), pProbe(apProbe) {
 		const uint32_t uiTerrain = arOptions.uiTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiTerrainCascades;
 		uiLandMask = kAllCascades & ~((1u << (kCascadeCount - uiTerrain)) - 1);
 		const uint32_t uiLod = arOptions.uiLodTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodTerrainCascades;
@@ -577,7 +724,7 @@ public:
 		uiLodObjMask &= uiActiveMask;
 		kBoxes.pFrame = &arFrame;
 		uiFrame       = arFrame.uiFrame;
-		bTrackMotion  = Settings::bFrameStats.Bool();
+		bTrackMotion  = Settings::bFrameStats.Bool() && !apProbe;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i < 2 ? i : 2], 0.0f) * arFrame.kCascades[i].fTexelWorld;
 		// Peças de ator (D45): a cascata 0 com o mínimo dela, as outras com o mínimo próprio dos atores. Com 0, as
@@ -638,9 +785,14 @@ public:
 					continue;  // o terreno vem do nó da célula (WalkLand)
 			}
 			NiNode* pRoot = pRef->GetNode();
+			if (bTrackMotion && pRoot)
+				TrackRefState(pRef, pRoot);
 			if (!pRoot || (pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
 				continue;
 			rStats.uiRefs++;
+			// Movimento antes do teste de caixa: o mapa fica em dia também para as refs fora das cascatas deste
+			// frame (a sonda o consulta com outra caixa).
+			const bool bMoved = bTrackMotion && RefMoved(pRef, pRoot->m_kWorld, uiFrame);
 			bool bSmall;
 			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, uiActiveMask, false, bSmall);
 			if (!uiMask) {
@@ -651,6 +803,7 @@ public:
 			const uint8_t ucType = pRef->pBaseForm ? pRef->pBaseForm->ucFormType : 0;
 			rStats.uiRefTypes[ucType]++;
 			bool bDynamic = true;
+			ucRefDynReason = kDynGeo_Type;
 			if (ucType == World::TESForm::kType_Door)
 				rStats.uiDynamicRefs[kDyn_Door]++;
 			else if (ucType == World::TESForm::kType_MoveableStatic)
@@ -659,15 +812,25 @@ public:
 				rStats.uiDynamicRefs[kDyn_OtherType]++;
 			else
 				bDynamic = false;
-			if (bTrackMotion && RefMoved(pRef, pRoot->m_kWorld, uiFrame)) {
+			if (pProbe) {
+				// Sonda: só consulta o mapa de movimento da travessia principal.
+				if (bDynamic || RefMovedRecently(pRef, uiFrame))
+					continue;
+			}
+			else if (bMoved) {
 				rStats.uiDynamicRefs[kDyn_Moved]++;
+				if (!bDynamic)
+					ucRefDynReason = kDynGeo_Moved;
 				bDynamic = true;
 			}
-			bRefController = false;
-			bInRef         = true;
+			ucRefCtl = kCtl_None;
+			pCurRef  = pRef;
+			bInRef   = true;
 			WalkTree(pRoot, uiMask, bDynamic ? kSrc_Dynamic : kSrc_Static);
-			bInRef         = false;
-			rStats.uiDynamicRefs[kDyn_Controller] += bRefController;
+			bInRef   = false;
+			pCurRef  = nullptr;
+			rStats.uiDynamicRefs[kDyn_Controller] += ucRefCtl != kCtl_None;
+			rStats.uiRefCtl[ucRefCtl] += ucRefCtl != kCtl_None;
 		}
 	}
 
@@ -675,7 +838,7 @@ private:
 	struct Entry {
 		NiAVObject* pObject;
 		uint32_t    uiMask;
-		bool        bAnimated;  // algum ancestral (ou ele) tem controlador: geometria dinâmica
+		uint8_t     ucCtl;  // classe de controlador mais forte entre ele e os ancestrais (ControllerClass)
 	};
 
 	CasterLists& rOut;
@@ -687,7 +850,10 @@ private:
 	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
 	bool         bInRef     = false;  // percorrendo uma ref de célula: controladores marcam dinâmico
-	bool         bRefController = false;  // a ref percorrida tem algum nó com controlador
+	uint8_t      ucRefCtl   = kCtl_None;  // classe de controlador mais forte na ref percorrida
+	uint8_t      ucRefDynReason = kDynGeo_Type;  // ref dinâmica: por tipo ou por movimento
+	TESObjectREFR* pCurRef  = nullptr;    // ref percorrida (entradas da sonda)
+	std::vector<StaticEntry>* pProbe = nullptr;  // modo sonda (v0.2, passo 4)
 	bool         bTrackMotion = false;    // iVSFrameStats: mapa de movimento das refs
 	uint32_t     uiFrame    = 0;
 	uint32_t     uiLodObjMask = 0;
@@ -696,6 +862,29 @@ private:
 	LodStats*    pLodStats  = nullptr;  // contadores do LOD percorrido (nullptr fora do LOD)
 	LodDumpState* pLodDump  = nullptr;
 	LoadedArea   kLoaded;
+
+	// Enable/Disable, culled e fade da raiz (v0.2, passo 4), antes do teste de APP_CULLED.
+	void TrackRefState(TESObjectREFR* apRef, NiNode* apRoot) {
+		uint8_t ucState = 0;
+		const bool bDisabled = (apRef->uiFlags & World::TESForm::kFlag_Disabled) != 0;
+		const bool bCulled   = (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) != 0;
+		ucState |= bDisabled ? kRefState_Disabled : 0;
+		ucState |= bCulled ? kRefState_Culled : 0;
+		if (!bCulled && apRoot->IsFadeNode()) {
+			const float fFade = static_cast<World::BSFadeNodeView*>(apRoot)->fFadeAlpha;
+			ucState |= fFade < 0.25f ? kRefState_Faded : 0;
+			rStats.uiRefMidFade += fFade > 0.0f && fFade < 1.0f;
+		}
+		rStats.uiRefDisabledVisible += bDisabled && !bCulled;
+		auto [it, bNew] = g_kRefState.try_emplace(apRef);
+		if (!bNew) {
+			const uint8_t ucDiff = it->second.ucState ^ ucState;
+			rStats.uiRefDisableToggles += (ucDiff & kRefState_Disabled) != 0;
+			rStats.uiRefCulledToggles  += (ucDiff & kRefState_Culled) != 0;
+			rStats.uiRefFadeToggles    += (ucDiff & kRefState_Faded) != 0;
+		}
+		it->second = { ucState, uiFrame };
+	}
 
 	void WalkLodRoot(NiNode* apRoot, uint32_t auiMask, LodStats& arLod, LodDumpState& arDump, bool abLand) {
 		if (!auiMask)
@@ -708,7 +897,8 @@ private:
 			arLod.uiBadRoot++;
 			return;
 		}
-		MaybeDumpLod(arDump, apRoot, kBoxes, auiMask);
+		if (!pProbe)  // a sonda usa a caixa congelada: o dump é da travessia principal
+			MaybeDumpLod(arDump, apRoot, kBoxes, auiMask);
 		if (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) {
 			arLod.uiRootCulled++;
 			return;
@@ -892,19 +1082,81 @@ private:
 		return uiMask;
 	}
 
+	// Estatística das geometrias de ref de célula (v0.2, passo 4): motivo da dinâmica, estáticas pelo critério
+	// da 0.1.10 e movimento real das geometrias sob controlador nas refs de tipo parado.
+	void CountRefGeometry(NiGeometry* apGeo, CasterSource aeRefSource, CasterSource aeSource, uint8_t aucCtl,
+	                      uint32_t auiMask) {
+		uint32_t uiReason = kDynGeo_Count;
+		if (aeRefSource == kSrc_Dynamic)
+			uiReason = ucRefDynReason;
+		else if (aeSource == kSrc_Dynamic)
+			uiReason = aucCtl == kCtl_Moves ? kDynGeo_CtlMoves : aucCtl == kCtl_Visibility ? kDynGeo_CtlVis : kDynGeo_CtlUnknown;
+		const bool bOldStatic = aeRefSource == kSrc_Static && aucCtl == kCtl_None;
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			if (!(auiMask & (1u << i)))
+				continue;
+			if (uiReason < kDynGeo_Count)
+				rStats.uiDynGeo[i][uiReason]++;
+			rStats.uiStaticOld[i] += bOldStatic;
+		}
+		if (bTrackMotion && aeRefSource == kSrc_Static && aucCtl != kCtl_None) {
+			rStats.uiCtlGeo[aucCtl]++;
+			rStats.uiCtlGeoMoved[aucCtl] += Moved(g_kGeoMotion, apGeo, apGeo->m_kWorld, uiFrame);
+		}
+	}
+
+	static int32_t Quantize(float afValue, float afScale, int32_t aiMax) {
+		const float f = afValue * afScale;
+		if (!(f > -float(aiMax)))
+			return -aiMax;
+		if (!(f < float(aiMax)))
+			return aiMax;
+		return int32_t(lrintf(f));
+	}
+
+	void AddProbeEntry(NiGeometry* apGeo, float afMorph, CasterSource aeSource, const void* apAlphaTexture) {
+		const NiTransform& x = apGeo->m_kWorld;
+		StaticEntry e;
+		e.pGeometry = apGeo;
+		e.pRef      = pCurRef;
+		e.pRTTI     = apGeo->GetRTTIName();
+		e.pAlpha    = apAlphaTexture;
+		e.iPos[0]   = Quantize(x.m_Translate.x, 10.0f, INT32_MAX / 2);
+		e.iPos[1]   = Quantize(x.m_Translate.y, 10.0f, INT32_MAX / 2);
+		e.iPos[2]   = Quantize(x.m_Translate.z, 10.0f, INT32_MAX / 2);
+		for (int k = 0; k < 3; k++)
+			e.sDir[k] = int16_t(Quantize(x.m_Rotate.m_pEntry[k][0], 10000.0f, 32000));
+		e.ucMorph   = uint8_t(Quantize(afMorph, 255.0f, 255) & 0xFF);
+		e.ucSource  = uint8_t(aeSource);
+		e.ucRefType = pCurRef && pCurRef->pBaseForm ? pCurRef->pBaseForm->ucFormType : 0;
+		e.uiFormID  = pCurRef ? pCurRef->uiFormID : 0;
+		pProbe->push_back(e);
+	}
+
 	// aeSource: origem das geometrias da árvore. Numa ref estática, a sub-árvore de um nó com controlador vira
 	// dinâmica; as folhas sempre têm origem própria.
 	void WalkTree(NiNode* apRoot, uint32_t auiMask, CasterSource aeSource) {
 		kStack.clear();
-		kStack.push_back({ apRoot, auiMask, false });
+		kStack.push_back({ apRoot, auiMask, kCtl_None });
 		while (!kStack.empty()) {
 			const Entry kEntry = kStack.back();
 			kStack.pop_back();
 			NiAVObject* pObject = kEntry.pObject;
-			bool bAnimated = kEntry.bAnimated;
+			uint8_t ucCtl = kEntry.ucCtl;
 			if (bInRef && pObject->m_spControllers.m_pObject) {
-				bAnimated      = true;
-				bRefController = true;
+				const char* pNames[kCtlMaxChain];
+				uint8_t     ucClasses[kCtlMaxChain];
+				const uint32_t n = ReadControllers(pObject, pNames, ucClasses);
+				for (uint32_t k = 0; k < n; k++) {
+					ucCtl = ucClasses[k] > ucCtl ? ucClasses[k] : ucCtl;
+					if (bTrackMotion) {
+						rStats.uiCtlPerClass[ucClasses[k]]++;
+						AddControllerName(rStats, pNames[k], ucClasses[k]);
+					}
+				}
+				if (!n)
+					ucCtl = ucCtl > kCtl_Unknown ? ucCtl : kCtl_Unknown;  // controlador podre: por cautela
+				ucRefCtl = ucCtl > ucRefCtl ? ucCtl : ucRefCtl;
 			}
 
 			if (NiGeometry* pGeo = pObject->IsGeometry()) {
@@ -947,7 +1199,7 @@ private:
 					if (bLodObject)
 						LogLodObjectOnce(pGeo, pAlphaTexture != nullptr);
 					if (pLodStats) {
-						pLodDump->bAccepted = true;
+						pLodDump->bAccepted = pLodDump->bAccepted || !pProbe;
 						pLodStats->uiAccepted++;
 					}
 					if (bBranch)
@@ -963,8 +1215,16 @@ private:
 					CasterSource    eSource  = aeSource;
 					if (eKind == kKind_Leaf)
 						eSource = kSrc_Leaf;  // também no LOD de objetos: vai no pass das folhas
-					else if (eSource == kSrc_Static && bAnimated)
+					else if (eSource == kSrc_Static && ucCtl >= kCtl_FirstDynamic)
 						eSource = kSrc_Dynamic;
+					if (pProbe) {
+						if (eSource == kSrc_Static || eSource == kSrc_Land || eSource == kSrc_LodLand ||
+						    eSource == kSrc_LodObject)
+							AddProbeEntry(pGeo, fMorph, eSource, pAlphaTexture);
+						continue;
+					}
+					if (bTrackMotion && bInRef && eKind != kKind_Leaf)
+						CountRefGeometry(pGeo, aeSource, eSource, ucCtl, kEntry.uiMask);
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (kEntry.uiMask & (1u << i)) {
 							rOut[i].push_back({ pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource });
@@ -990,7 +1250,7 @@ private:
 					NiAVObject* pChild = pNode->m_kChildren.m_pBase[iIndex];
 					if (pChild && !SkipLoaded(pChild))
 						if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
-							kStack.push_back({ pChild, uiMask, bAnimated });
+							kStack.push_back({ pChild, uiMask, ucCtl });
 				}
 				continue;
 			}
@@ -1008,7 +1268,7 @@ private:
 				if (SkipLoaded(pChild))
 					continue;
 				if (uint32_t uiMask = ChildMask(pChild, kEntry.uiMask))
-					kStack.push_back({ pChild, uiMask, bAnimated });
+					kStack.push_back({ pChild, uiMask, ucCtl });
 			}
 		}
 	}
@@ -1026,6 +1286,38 @@ void SortForDraw(CasterLists& arCasters) {
 			return std::less<const void*>()(a.pBuffer, b.pBuffer);
 		});
 	}
+}
+
+// Células e LOD (o que não é ator), na travessia principal e na sonda.
+void WalkWorld(Walker& arWalker, World::TES* apTes, World::TESObjectCELL* apPlayerCell) {
+	World::GridCellArray* pGrid = apTes->pGridCells;
+	if (apPlayerCell && !apPlayerCell->pWorldSpace) {
+		// Sem worldspace (exterior isolado): só a célula do jogador.
+		if (!apPlayerCell->IsInterior())
+			arWalker.WalkCell(apPlayerCell);
+		return;
+	}
+	// LOD só com a célula do jogador num worldspace: no exterior isolado, e na troca de worldspace ou no load
+	// (célula nula), a raiz estática do LOD pode ser velha.
+	if (apPlayerCell) {
+		arWalker.WalkLodLand();
+		arWalker.WalkLodObjects();
+	}
+	if (!pGrid || !pGrid->ppCells)
+		return;
+	const uint32_t uiCount = uint32_t(pGrid->ucSize) * pGrid->ucSize;
+	for (uint32_t i = 0; i < uiCount; i++) {
+		World::TESObjectCELL* pCell = pGrid->GetCell(i);
+		if (pCell && !pCell->IsInterior())
+			arWalker.WalkCell(pCell);
+	}
+}
+
+uint64_t Mix(uint64_t x) {  // splitmix64
+	x += 0x9E3779B97F4A7C15ull;
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+	return x ^ (x >> 31);
 }
 
 } // namespace
@@ -1048,7 +1340,6 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		~SortOnExit() { SortForDraw(r); }
 	} kSort{ arCasters };
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
-	World::GridCellArray* pGrid = pTes->pGridCells;
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;
 
 	// Atores: ProcessLists (os persistentes não estão nas listas das células) e o jogador à parte.
@@ -1068,27 +1359,50 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 			         (pNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não", uiSkinned);
 		}
 	}
+	WalkWorld(kWalker, pTes, pPlayerCell);
+}
 
-	if (pPlayerCell && !pPlayerCell->pWorldSpace) {
-		// Sem worldspace (exterior isolado): só a célula do jogador.
-		if (!pPlayerCell->IsInterior())
-			kWalker.WalkCell(pPlayerCell);
-		return;
+uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Options& arOptions,
+                    std::vector<StaticEntry>& arEntries) {
+	arEntries.clear();
+	World::TES* pTes = World::TES::Get();
+	if (!pTes || auiCascade >= kCascadeCount)
+		return 0;
+	Options kOptions       = arOptions;
+	kOptions.uiCascadeMask = 1u << auiCascade;
+	kOptions.uiActorBits   = 0;
+	static CasterLists kUnused;  // a sonda não emite casters
+	static Stats       kStats;   // contadores da sonda: descartados
+	kStats = {};
+	Walker kWalker(arFrame, kOptions, kUnused, kStats, &arEntries);
+	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
+	WalkWorld(kWalker, pTes, pPlayer ? pPlayer->pParentCell : nullptr);
+
+	uint64_t ullHash = 0;
+	for (const StaticEntry& e : arEntries) {
+		uint64_t h = Mix(uint64_t(uintptr_t(e.pGeometry)));
+		h = Mix(h ^ (uint64_t(uint32_t(e.iPos[0])) | (uint64_t(uint32_t(e.iPos[1])) << 32)));
+		h = Mix(h ^ (uint64_t(uint32_t(e.iPos[2])) | (uint64_t(uint16_t(e.sDir[0])) << 32) |
+		             (uint64_t(uint16_t(e.sDir[1])) << 48)));
+		h = Mix(h ^ (uint64_t(uint16_t(e.sDir[2])) | (uint64_t(e.ucMorph) << 16)));
+		h = Mix(h ^ uint64_t(uintptr_t(e.pAlpha)));
+		ullHash += h;
 	}
-	// LOD só com a célula do jogador num worldspace: no exterior isolado, e na troca de worldspace ou no load
-	// (célula nula), a raiz estática do LOD pode ser velha.
-	if (pPlayerCell) {
-		kWalker.WalkLodLand();
-		kWalker.WalkLodObjects();
-	}
-	if (!pGrid || !pGrid->ppCells)
-		return;
-	const uint32_t uiCount = uint32_t(pGrid->ucSize) * pGrid->ucSize;
-	for (uint32_t i = 0; i < uiCount; i++) {
-		World::TESObjectCELL* pCell = pGrid->GetCell(i);
-		if (pCell && !pCell->IsInterior())
-			kWalker.WalkCell(pCell);
-	}
+	return ullHash;
+}
+
+const char* GeometryName(const StaticEntry& arEntry) {
+	const char* pName = static_cast<const NiGeometry*>(arEntry.pGeometry)->GetName();
+	return pName && *pName ? pName : "-";
+}
+
+int32_t ControllerLayout() {
+	return g_iCtlLayout;
+}
+
+const char* ControllerClassName(uint8_t aucClass) {
+	static const char* const kNames[kCtl_Count] = { "nenhum", "não move", "visibilidade", "desconhecido", "move" };
+	return aucClass < kCtl_Count ? kNames[aucClass] : "?";
 }
 
 } // namespace CasterWalk
