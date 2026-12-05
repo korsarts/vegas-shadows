@@ -2,6 +2,7 @@
 
 #include "FrameStats.hpp"
 #include "FullscreenPass.hpp"
+#include "GpuTimer.hpp"
 #include "ImageSpaceShaderEx.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
@@ -258,7 +259,9 @@ public:
 		RenderManualPasses();
 
 		// ImageSpaceEffect::Render original: desenha o pass de aplicação.
+		GpuTimer::Begin(GpuTimer::kSeg_Apply);
 		ThisCall(0xBA3F20, this, apScreenShape, apRenderer, apParam, abEndFrame);
+		GpuTimer::End(GpuTimer::kSeg_Apply);
 	}
 
 	void RenderManualPasses() {
@@ -270,14 +273,17 @@ public:
 			return;
 		IDirect3DTexture9* pAtlasOrDepth = pAtlas ? pAtlas : pDepth;  // sem atlas, AtlasData.w = 0
 
+		GpuTimer::Begin(GpuTimer::kSeg_Mask);
 		FullscreenPass::Draw(kMaskShader, pMaskSurf, uiWidth, uiHeight, pDepth, pAtlasOrDepth, kConsts.fMask,
 		                     kMaskConsts);
+		GpuTimer::End(GpuTimer::kSeg_Mask);
 
 		// Acúmulo temporal: escreve o histórico [cur] e o blur lê dele.
 		IDirect3DTexture9* pBlurInput = pMaskTex;
 		const uint32_t     uiCur      = uiHistCur;
 		bool bTemporalDebug = false;
 		if (PrepareTemporal()) {
+			GpuTimer::Begin(GpuTimer::kSeg_Temporal);
 			FullscreenPass::Draw(kTemporalShader, pHistSurf[uiCur], uiWidth, uiHeight, pMaskTex, pHistTex[1 - uiCur],
 			                     kConsts.fTemporal, kTemporalConsts);
 			// Modo 11: a classificação vai num pass à parte, direto para a entrada do blur V (que repassa
@@ -287,6 +293,7 @@ public:
 				                     kConsts.fTemporalDebug, kTemporalConsts);
 				bTemporalDebug = true;
 			}
+			GpuTimer::End(GpuTimer::kSeg_Temporal);
 			pBlurInput = pHistTex[uiCur];
 			uiHistCur  = 1 - uiCur;
 			bHistValid = true;  // o próximo frame lê o que acabou de ser escrito
@@ -295,11 +302,13 @@ public:
 			bHistValid = false;
 		}
 
+		GpuTimer::Begin(GpuTimer::kSeg_Blur);
 		if (!bTemporalDebug)
 			FullscreenPass::Draw(kBlurShader, pBlurHSurf, uiWidth, uiHeight, pBlurInput, pAtlasOrDepth, kConsts.fBlurH,
 			                     kBlurConsts);
 		FullscreenPass::Draw(kBlurShader, pBlurSurf, uiWidth, uiHeight, pBlurHTex, pAtlasOrDepth, kConsts.fBlurV,
 		                     kBlurConsts);
+		GpuTimer::End(GpuTimer::kSeg_Blur);
 
 		if (Settings::DumpStage() == 2) {
 			FullscreenPass::DumpRenderTarget(pMaskSurf, "VegasShadows_mask.dds");

@@ -62,6 +62,7 @@ add_library(VegasShadows SHARED
   src/CasterDraw.cpp
   src/FullscreenPass.cpp
   src/FrameStats.cpp
+  src/GpuTimer.cpp
   ${GAME_SOURCES}
   "${EXT}/dr/shared/Utils/DebugLog.cpp"
   "${EXT}/dr/shared/SafeWrite/SafeWrite.cpp")

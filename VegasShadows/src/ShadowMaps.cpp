@@ -4,6 +4,7 @@
 #include "CasterDraw.hpp"
 #include "CasterWalk.hpp"
 #include "FrameStats.hpp"
+#include "GpuTimer.hpp"
 #include "FullscreenPass.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
@@ -249,7 +250,13 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			g_kShadowFrame.bValid  = PrepareFrame(g_kShadowFrame, kStats);
 			g_kShadowFrame.uiFrame = uiFrame;
 			QueryPerformanceCounter(&kT1);
+			// Sem sombra (noite, sol inválido) o DrawAtlas quase não desenha: fora da média do atlas.
+			const bool bTimeAtlas = g_kShadowFrame.bValid;
+			if (bTimeAtlas)
+				GpuTimer::Begin(GpuTimer::kSeg_Atlas);
 			uint32_t uiDrawn = DrawAtlas(g_kShadowFrame);
+			if (bTimeAtlas)
+				GpuTimer::End(GpuTimer::kSeg_Atlas);
 			QueryPerformanceCounter(&kT2);
 			if (Settings::DumpStage() == 1) {
 				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");

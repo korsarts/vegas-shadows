@@ -24,5 +24,9 @@ void OnEffectIsActive(bool abActive);
 // Resultado do hook: sol, cascatas, travessia, desenhos e tempo de CPU (travessia e atlas, em ms).
 void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
               float afDrawMs);
+// Tempo de GPU de um frame já lido (GpuTimer), em ms por segmento; < 0 = segmento não medido.
+void OnGpu(const float* afMs);
+// Frame (ou segmento) fora da média: GpuTimer::Drop.
+void OnGpuDrop(uint32_t auiReason);
 
 } // namespace FrameStats
