@@ -489,9 +489,14 @@ public:
 		uiLodMask = kAllCascades & ~((1u << (kCascadeCount - uiLod)) - 1);
 		const uint32_t uiLodObj = arOptions.uiLodObjectCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodObjectCascades;
 		uiLodObjMask = kAllCascades & ~((1u << (kCascadeCount - uiLodObj)) - 1);
+		// Só as cascatas redesenhadas neste frame entram nos testes (D39).
+		uiActiveMask  = arOptions.uiCascadeMask & kAllCascades;
+		uiLandMask   &= uiActiveMask;
+		uiLodMask    &= uiActiveMask;
+		uiLodObjMask &= uiActiveMask;
 		kBoxes.pFrame = &arFrame;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
-			kBoxes.fMinRadius[i] = arOptions.fMinRadiusTexels * arFrame.kCascades[i].fTexelWorld * (i >= 2 ? 10.0f : 1.0f);
+			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i < 2 ? i : 2], 0.0f) * arFrame.kCascades[i].fTexelWorld;
 	}
 
 	// Ator: culling só pela raiz (o bound da geometria skinned fica velho); os filhos herdam a máscara.
@@ -502,7 +507,7 @@ public:
 		if (apRoot->IsFadeNode() && static_cast<World::BSFadeNodeView*>(apRoot)->fFadeAlpha < 0.25f)
 			return 0;  // ator sumindo (fade) não faz sombra inteira
 		bool bSmall;
-		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, kAllCascades, false, bSmall);
+		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, uiActiveMask, false, bSmall);
 		if (!uiMask)
 			return 0;
 		rStats.uiActors++;
@@ -548,7 +553,7 @@ public:
 				continue;
 			rStats.uiRefs++;
 			bool bSmall;
-			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, kAllCascades, false, bSmall);
+			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, uiActiveMask, false, bSmall);
 			if (!uiMask) {
 				rStats.uiRefsCulled++;
 				continue;
@@ -567,6 +572,7 @@ private:
 	Stats&       rStats;
 	LightBoxes   kBoxes;
 	uint32_t     uiTreeBits;
+	uint32_t     uiActiveMask = kAllCascades;
 	uint32_t     uiLandMask = 0;
 	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo

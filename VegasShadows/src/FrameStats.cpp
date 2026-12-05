@@ -45,6 +45,9 @@ struct Counters {
 	uint64_t ullLodObjPath[CasterWalk::kLodPathCount];
 	uint64_t ullLodObjRejected[CasterWalk::kReject_Count];
 	uint32_t uiMaxDrawn;
+	uint32_t uiCascadesDrawn;  // soma das cascatas redesenhadas (D39)
+	uint32_t uiFullRedraws;    // redesenhos completos forçados
+	uint32_t uiCascadeUpdates[kCascadeCount];
 	double   dWalkMs, dDrawMs;
 	float    fMaxWalkMs, fMaxDrawMs;
 	ShadowFrame kLast;
@@ -68,6 +71,11 @@ bool     bLoggedView     = false;
 
 float FovDeg(float afProjScale) {
 	return afProjScale > 0.0f ? 2.0f * atanf(1.0f / afProjScale) * 57.2957795f : 0.0f;
+}
+
+// Casters da cascata i por redesenho: as de longe não são redesenhadas em todo frame (D39).
+double PerRedraw(const Counters& c, uint32_t i) {
+	return c.uiCascadeUpdates[i] ? double(c.ullPerCascade[i]) / c.uiCascadeUpdates[i] : 0.0;
 }
 
 void LogGpu(const Counters& c) {
@@ -128,8 +136,11 @@ void FlushIfDue(uint32_t auiFrame) {
 		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
 		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
 		         c.ullRejected[4] / n, c.ullRejected[5] / n, c.ullRejected[6] / n);
-		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, LOD objetos %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata: %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
-		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullLodObjPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, c.ullPerCascade[0] / n, c.ullPerCascade[1] / n, c.ullPerCascade[2] / n, c.ullPerCascade[3] / n,
+		_MESSAGE("[sombra] cascatas redesenhadas %.2f por frame (0: %u, 1: %u, 2: %u, 3: %u), redesenhos completos %u",
+		         double(c.uiCascadesDrawn) / n, c.uiCascadeUpdates[0], c.uiCascadeUpdates[1], c.uiCascadeUpdates[2],
+		         c.uiCascadeUpdates[3], c.uiFullRedraws);
+		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, LOD objetos %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata (média por redesenho): %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
+		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullLodObjPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, PerRedraw(c, 0), PerRedraw(c, 1), PerRedraw(c, 2), PerRedraw(c, 3),
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
 		const uint64_t* l = c.ullLandPath;
 		const uint64_t* r = c.ullLandRejected;
@@ -213,13 +224,19 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
 }
 
 void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
-              float afDrawMs) {
+              float afDrawMs, uint32_t auiUpdateMask, bool abFull) {
 	Counters& c = kCounters;
 	c.uiShadowFrames++;
 	c.kLast = arFrame;
 	if (!arFrame.bValid)
 		return;
 	c.uiShadowValid++;
+	c.uiFullRedraws += abFull;
+	for (uint32_t i = 0; i < kCascadeCount; i++) {
+		const bool bDrawn = (auiUpdateMask >> i) & 1u;
+		c.uiCascadesDrawn     += bDrawn;
+		c.uiCascadeUpdates[i] += bDrawn;
+	}
 	c.ullCells      += arStats.uiCells;
 	c.ullRefs       += arStats.uiRefs;
 	c.ullRefsCulled += arStats.uiRefsCulled;

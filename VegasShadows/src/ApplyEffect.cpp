@@ -445,16 +445,6 @@ public:
 		const ShadowFrame& kFrame = g_kShadowFrame;
 		const bool bShadow = kFrame.bValid && ShadowMaps::GetAtlasD3D();
 
-		// O atlas foi feito com a câmera do hook; o efeito reconstrói relativo à câmera atual.
-		// pos_hook = pos_efeito + (câmera_efeito - câmera_hook).
-		float fDelta[3] = { 0.0f, 0.0f, 0.0f };
-		if (bShadow) {
-			fDelta[0] = fViewCamPos[0] - kFrame.kCamPos.x;
-			fDelta[1] = fViewCamPos[1] - kFrame.kCamPos.y;
-			fDelta[2] = fViewCamPos[2] - kFrame.kCamPos.z;
-		}
-		D3DXMATRIX kShift;
-		D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
 
 		const uint32_t uiAtlas    = ShadowMaps::GetAtlasSize();
 		const float    fQuadScale = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
@@ -468,6 +458,17 @@ public:
 		float fOffsets[kCascadeCount];
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			const ShadowCascade& c = kFrame.kCascades[i];
+			// Cada cascata foi feita com a câmera do hook do frame em que foi desenhada (as de longe podem ser
+			// de frames anteriores, D39); o efeito reconstrói relativo à câmera atual.
+			// pos_cascata = pos_efeito + (câmera_efeito - câmera_cascata).
+			float fDelta[3] = { 0.0f, 0.0f, 0.0f };
+			if (bShadow) {
+				fDelta[0] = fViewCamPos[0] - c.kCamPos.x;
+				fDelta[1] = fViewCamPos[1] - c.kCamPos.y;
+				fDelta[2] = fViewCamPos[2] - c.kCamPos.z;
+			}
+			D3DXMATRIX kShift;
+			D3DXMatrixTranslation(&kShift, fDelta[0], fDelta[1], fDelta[2]);
 			const D3DXMATRIX kShadowViewProj = kShift * c.kViewProj;
 			SetMatrix(m, 7 + 4 * i, kShadowViewProj);  // c7-c22
 			// Sem sombra, raio 0: nenhum pixel cai numa cascata.

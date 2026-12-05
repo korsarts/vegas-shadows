@@ -43,17 +43,18 @@ Every option can be changed while playing, in three ways:
 - **Console:** `SetGS <name> <value>`, for example `SetGS fVSDistance 12000`. The game setting name of each option
   is written next to it in the INI.
 
-Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High matches the defaults.
+Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size (texels) | Tree shadows |
-|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 0 | 2 | 4 | trunks |
-| Medium | 2048 | 8000 | 2 | 4 | 3 | trunks and leaves |
-| High | 2048 | 10000 | 4 | 4 | 2 | trunks and leaves |
-| Ultra | 4096 | 14000 | 4 | 4 | 1.5 | trunks and leaves |
+| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Far cascade interval | Tree shadows |
+|---|---|---|---|---|---|---|---|
+| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 4 | trunks |
+| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 3 | trunks and leaves |
+| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 2 | trunks and leaves |
+| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 2 | trunks and leaves |
 
-Changing one of these options afterwards switches the preset back to Custom. Very long distances cost a lot of
-CPU time, because more objects have to be drawn into the shadow map.
+Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
+objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
+The two far cascades are redrawn every few frames, taking turns (Far Cascade Interval).
 
 ## Compatibility
 

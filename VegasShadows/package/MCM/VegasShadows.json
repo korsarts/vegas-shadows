@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 103
+			"version": 105
 		}
 	],
 	"submenus": {
@@ -47,7 +47,7 @@
 						{
 							"gameSetting": "iVSPreset",
 							"configINI": "General:uPreset",
-							"default": 0
+							"default": 3
 						}
 					],
 					"strings": [
@@ -94,6 +94,25 @@
 						"valueIncrement": 500,
 						"valueMin": 3000,
 						"valueMax": 30000
+					}
+				},
+				"11": {
+					"title": "$FarInterval",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$FarIntervalMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSFarCascadeInterval",
+							"configINI": "Shadows:uFarCascadeInterval",
+							"default": 2
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 1,
+						"valueMax": 4
 					}
 				},
 				"2": {
@@ -225,6 +244,44 @@
 						"valueIncrement": 0.5,
 						"valueMin": 0.5,
 						"valueMax": 10
+					}
+				},
+				"9": {
+					"title": "$MidMinRadius",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$MidMinRadiusMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSMidMinRadiusTexels",
+							"configINI": "Shadows:fMidMinRadiusTexels",
+							"default": 4
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 1,
+						"valueMax": 20
+					}
+				},
+				"11": {
+					"title": "$FarMinRadius",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$FarMinRadiusMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSFarMinRadiusTexels",
+							"configINI": "Shadows:fFarMinRadiusTexels",
+							"default": 30
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 5,
+						"valueMin": 5,
+						"valueMax": 100
 					}
 				},
 				"2": {

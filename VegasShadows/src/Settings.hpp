@@ -37,7 +37,10 @@ extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = unif
 extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (unidades), fixo; 0 = só pelo λ (D36)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
-extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado
+extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado na cascata 0
+extern CustomGameSetting fMidMinRadiusTexels; // fVSMidMinRadiusTexels: idem, cascata 1 (D40)
+extern CustomGameSetting fFarMinRadiusTexels; // fVSFarMinRadiusTexels: idem, cascatas 2 e 3 (antes 10× a da 0, D40)
+extern CustomGameSetting uFarCascadeInterval; // iVSFarCascadeInterval: cascatas 2 e 3 redesenhadas a cada N frames, alternadas (1-4, D39)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
@@ -61,7 +64,7 @@ enum Preset : uint32_t {
 	kPreset_Custom = 0,
 	kPreset_Low    = 1,
 	kPreset_Medium = 2,
-	kPreset_High   = 3,  // = padrões do Load()
+	kPreset_High   = 3,  // = padrões do Load() e do INI distribuído
 	kPreset_Ultra  = 4,
 	kPreset_Count
 };
@@ -72,6 +75,11 @@ void ApplyPresetIfChanged();
 // Grava a resolução por cascata na opção e no INI (fallback quando o atlas não pôde ser criado).
 void WriteCascadeRes(uint32_t auiRes);
 
+// Intervalo das cascatas de longe, limitado a 1-4.
+inline uint32_t FarCascadeInterval() {
+	uint32_t u = uFarCascadeInterval.UInt();
+	return u < 1 ? 1 : (u > 4 ? 4 : u);
+}
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 // Lado de cada cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
 inline uint32_t CascadeRes() {

@@ -13,6 +13,9 @@ CustomGameSetting fCascadeLambda;
 CustomGameSetting fHandoverBlend;
 CustomGameSetting fDarkness;
 CustomGameSetting fMinRadiusTexels;
+CustomGameSetting fMidMinRadiusTexels;
+CustomGameSetting fFarMinRadiusTexels;
+CustomGameSetting uFarCascadeInterval;
 CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
 CustomGameSetting uCascadeRes;
@@ -69,14 +72,17 @@ struct PresetValues {
 	uint32_t uiLodTerrain;
 	float    fMinRadiusTexels;
 	uint32_t uiTreeShadows;
+	float    fMidMinRadius;   // cascata 1 (D40)
+	float    fFarMinRadius;   // cascatas 2 e 3 (D40)
+	uint32_t uiFarInterval;   // D39
 };
 constexpr const char*  kPresetNames[kPreset_Count] = { "personalizado", "Low", "Medium", "High", "Ultra" };
 constexpr PresetValues kPresets[kPreset_Count] = {
 	{},                                 // personalizado: não usado
-	{ 1024,  6000.0f, 0, 2, 4.0f, 1 },  // Low
-	{ 2048,  8000.0f, 2, 4, 3.0f, 3 },  // Medium
-	{ 2048, 10000.0f, 4, 4, 2.0f, 3 },  // High
-	{ 4096, 14000.0f, 4, 4, 1.5f, 3 },  // Ultra
+	{ 1024,  6000.0f, 0, 2, 4.0f, 1, 8.0f, 60.0f, 4 },  // Low
+	{ 2048,  8000.0f, 2, 4, 3.0f, 3, 6.0f, 45.0f, 3 },  // Medium
+	{ 2048, 10000.0f, 4, 4, 2.0f, 3, 4.0f, 30.0f, 2 },  // High
+	{ 4096, 14000.0f, 4, 4, 1.5f, 3, 3.0f, 20.0f, 2 },  // Ultra
 };
 
 uint32_t uiLastPreset     = 0;
@@ -87,7 +93,8 @@ bool     bLoggedBadPreset = false;
 bool MatchesPreset(const PresetValues& k) {
 	return CascadeRes() == k.uiCascadeRes && fDistance.Float() == k.fDistance && uLodObjects.UInt() == k.uiLodObjects &&
 	       uLodTerrain.UInt() == k.uiLodTerrain && fMinRadiusTexels.Float() == k.fMinRadiusTexels &&
-	       uTreeShadows.UInt() == k.uiTreeShadows;
+	       uTreeShadows.UInt() == k.uiTreeShadows && fMidMinRadiusTexels.Float() == k.fMidMinRadius &&
+	       fFarMinRadiusTexels.Float() == k.fFarMinRadius && uFarCascadeInterval.UInt() == k.uiFarInterval;
 }
 } // namespace
 
@@ -129,6 +136,9 @@ void ApplyPresetIfChanged() {
 	uLodTerrain.uValue.u      = k.uiLodTerrain;
 	fMinRadiusTexels.uValue.f = k.fMinRadiusTexels;
 	uTreeShadows.uValue.u     = k.uiTreeShadows;
+	fMidMinRadiusTexels.uValue.f = k.fMidMinRadius;
+	fFarMinRadiusTexels.uValue.f = k.fFarMinRadius;
+	uFarCascadeInterval.uValue.u = k.uiFarInterval;
 
 	WriteUInt("Shadows", "uCascadeResolution", k.uiCascadeRes);
 	WriteFloat("Shadows", "fDistance", k.fDistance);
@@ -136,11 +146,14 @@ void ApplyPresetIfChanged() {
 	WriteUInt("Shadows", "uLodTerrainCascades", k.uiLodTerrain);
 	WriteFloat("Shadows", "fMinRadiusTexels", k.fMinRadiusTexels);
 	WriteUInt("Shadows", "uTreeShadows", k.uiTreeShadows);
+	WriteFloat("Shadows", "fMidMinRadiusTexels", k.fMidMinRadius);
+	WriteFloat("Shadows", "fFarMinRadiusTexels", k.fFarMinRadius);
+	WriteUInt("Shadows", "uFarCascadeInterval", k.uiFarInterval);
 
 	_MESSAGE("Preset %u (%s) aplicado e gravado no INI: iVSCascadeRes=%u fVSDistance=%.0f iVSLodObjects=%u"
-	         " iVSLodTerrain=%u fVSMinRadiusTexels=%.1f iVSTreeShadows=%u",
+	         " iVSLodTerrain=%u fVSMinRadiusTexels=%.1f/%.1f/%.1f iVSTreeShadows=%u iVSFarCascadeInterval=%u",
 	         uiPreset, kPresetNames[uiPreset], k.uiCascadeRes, k.fDistance, k.uiLodObjects, k.uiLodTerrain,
-	         k.fMinRadiusTexels, k.uiTreeShadows);
+	         k.fMinRadiusTexels, k.fMidMinRadius, k.fFarMinRadius, k.uiTreeShadows, k.uiFarInterval);
 }
 
 // Lê o INI (GetPrivateProfile, D6) e cria as opções. Seções: General, Shadows, Bias e Debug.
@@ -149,7 +162,7 @@ void Load() {
 	_MESSAGE("Configuração: %s", bIni ? kIniPath : "INI não encontrado, usando os padrões");
 
 	bEnabled.Initialize("iVSEnabled", static_cast<uint32_t>(ReadUInt("General", "bEnabled", 1) != 0));
-	uPreset.Initialize("iVSPreset", ReadUInt("General", "uPreset", kPreset_Custom));
+	uPreset.Initialize("iVSPreset", ReadUInt("General", "uPreset", kPreset_High));
 	uiLastPreset = uPreset.UInt();  // na carga os valores já vêm do INI: não reaplica
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
 	uDump.Initialize("iVSDump", 0u);
@@ -162,6 +175,17 @@ void Load() {
 	fNearCascade.Initialize("fVSNearCascade", ReadFloat("Shadows", "fNearCascade", 1000.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	fMinRadiusTexels.Initialize("fVSMinRadiusTexels", ReadFloat("Shadows", "fMinRadiusTexels", 2.0f));
+	// Opções da 0.1.5 (D39, D40): num INI antigo sem elas, o padrão é o do preset gravado, para ele continuar
+	// valendo (senão o primeiro frame o trocaria para personalizado).
+	// No personalizado, o tamanho mínimo segue o de antes: a cascata 1 igual à 0 e as de longe 10×.
+	const uint32_t uiSaved  = uPreset.UInt();
+	const bool     bPreset  = uiSaved > kPreset_Custom && uiSaved < kPreset_Count;
+	const PresetValues& kDef = kPresets[bPreset ? uiSaved : kPreset_High];
+	const float    fMidDef  = bPreset ? kDef.fMidMinRadius : fMinRadiusTexels.Float();
+	const float    fFarDef  = bPreset ? kDef.fFarMinRadius : 10.0f * fMinRadiusTexels.Float();
+	fMidMinRadiusTexels.Initialize("fVSMidMinRadiusTexels", ReadFloat("Shadows", "fMidMinRadiusTexels", fMidDef));
+	fFarMinRadiusTexels.Initialize("fVSFarMinRadiusTexels", ReadFloat("Shadows", "fFarMinRadiusTexels", fFarDef));
+	uFarCascadeInterval.Initialize("iVSFarCascadeInterval", ReadUInt("Shadows", "uFarCascadeInterval", kDef.uiFarInterval));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	uCascadeRes.Initialize("iVSCascadeRes", ReadUInt("Shadows", "uCascadeResolution", 2048));
@@ -188,6 +212,8 @@ void Load() {
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
 	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
+	_MESSAGE("  fVSMidMinRadiusTexels=%.1f fVSFarMinRadiusTexels=%.1f iVSFarCascadeInterval=%u",
+	         fMidMinRadiusTexels.Float(), fFarMinRadiusTexels.Float(), FarCascadeInterval());
 	_MESSAGE("  iVSTerrainCascades=%u iVSLodTerrain=%u iVSLodObjects=%u iVSActorShadows=%u iVSTreeShadows=%u",
 	         uTerrainCascades.UInt(), uLodTerrain.UInt(), uLodObjects.UInt(), uActorShadows.UInt(), uTreeShadows.UInt());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),

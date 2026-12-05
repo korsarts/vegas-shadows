@@ -22,8 +22,9 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
                     NiCamera* apCamera, bool abRenderPerspective);
 void OnEffectIsActive(bool abActive);
 // Resultado do hook: sol, cascatas, travessia, desenhos e tempo de CPU (travessia e atlas, em ms).
+// auiUpdateMask: cascatas redesenhadas neste frame (0 = sem sombra); abFull: redesenho completo forçado (D39).
 void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
-              float afDrawMs);
+              float afDrawMs, uint32_t auiUpdateMask, bool abFull);
 // Tempo de GPU de um frame já lido (GpuTimer), em ms por segmento; < 0 = segmento não medido.
 void OnGpu(const float* afMs);
 // Frame (ou segmento) fora da média: GpuTimer::Drop.
