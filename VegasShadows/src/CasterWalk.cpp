@@ -855,8 +855,8 @@ private:
 	}
 };
 
-// Ordem de desenho dentro de cada pass (D42): tipo, textura do alpha test e buffer. Draws seguidos do mesmo
-// buffer (cópias do mesmo objeto) e da mesma textura pulam os binds repetidos no CasterDraw.
+// Ordem de desenho dentro de cada pass (D42): tipo, textura do alpha test e buffer, para o driver ver menos
+// trocas de textura e de buffer seguidas. O cache de binds da 0.1.6 saiu na 0.1.7 (0–1 % pulados).
 void SortForDraw(CasterLists& arCasters) {
 	for (std::vector<Caster>& rList : arCasters) {
 		std::sort(rList.begin(), rList.end(), [](const Caster& a, const Caster& b) {

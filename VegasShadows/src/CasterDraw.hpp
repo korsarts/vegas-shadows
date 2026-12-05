@@ -30,8 +30,6 @@ struct Batch {
 // no do último lote e o chamador o restaura). Do frame: kCamPos, kSunDir (eixos de billboard das
 // folhas), área carregada e drop do LOD de terreno. Retorna o número de desenhos feitos.
 uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame);
-// Buffers ligados no último Draw e quantos deles pularam os binds por serem iguais ao anterior (D42).
-void GetBindStats(uint32_t& aruiBinds, uint32_t& aruiSkipped);
 
 // Log dos elementos de uma declaração de vértices (sondas da travessia). ahDecl pode ser nulo.
 void LogDeclaration(const char* apTag, void* ahDecl);

@@ -48,7 +48,6 @@ struct Counters {
 	uint32_t uiCascadesDrawn;  // soma das cascatas redesenhadas (D39)
 	uint32_t uiFullRedraws;    // redesenhos completos forçados
 	uint32_t uiCascadeUpdates[kCascadeCount];
-	uint64_t ullBinds, ullSkippedBinds;  // buffers ligados e binds pulados (D42)
 	double   dWalkMs, dDrawMs;
 	float    fMaxWalkMs, fMaxDrawMs;
 	ShadowFrame kLast;
@@ -137,11 +136,9 @@ void FlushIfDue(uint32_t auiFrame) {
 		         c.ullSmall / n, c.ullGeometry / n, c.ullDrawn / n, c.uiMaxDrawn,
 		         c.ullRejected[0] / n, c.ullRejected[1] / n, c.ullRejected[2] / n, c.ullRejected[3] / n,
 		         c.ullRejected[4] / n, c.ullRejected[5] / n, c.ullRejected[6] / n);
-		_MESSAGE("[sombra] cascatas redesenhadas %.2f por frame (0: %u, 1: %u, 2: %u, 3: %u), redesenhos completos %u"
-		         " | buffers ligados %.0f por frame, binds pulados %.0f (%.0f %%)",
+		_MESSAGE("[sombra] cascatas redesenhadas %.2f por frame (0: %u, 1: %u, 2: %u, 3: %u), redesenhos completos %u",
 		         double(c.uiCascadesDrawn) / n, c.uiCascadeUpdates[0], c.uiCascadeUpdates[1], c.uiCascadeUpdates[2],
-		         c.uiCascadeUpdates[3], c.uiFullRedraws, double(c.ullBinds) / n, double(c.ullSkippedBinds) / n,
-		         c.ullBinds ? 100.0 * double(c.ullSkippedBinds) / double(c.ullBinds) : 0.0);
+		         c.uiCascadeUpdates[3], c.uiFullRedraws);
 		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, LOD objetos %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata (média por redesenho): %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
 		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullLodObjPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, PerRedraw(c, 0), PerRedraw(c, 1), PerRedraw(c, 2), PerRedraw(c, 3),
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
@@ -227,16 +224,14 @@ void OnEffectRender(const _D3DMATRIX& arProj, const _D3DMATRIX& arView, const Ni
 }
 
 void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint32_t auiDrawn, float afWalkMs,
-              float afDrawMs, uint32_t auiUpdateMask, bool abFull, uint32_t auiBinds, uint32_t auiSkippedBinds) {
+              float afDrawMs, uint32_t auiUpdateMask, bool abFull) {
 	Counters& c = kCounters;
 	c.uiShadowFrames++;
 	c.kLast = arFrame;
 	if (!arFrame.bValid)
 		return;
 	c.uiShadowValid++;
-	c.uiFullRedraws   += abFull;
-	c.ullBinds        += auiBinds;
-	c.ullSkippedBinds += auiSkippedBinds;
+	c.uiFullRedraws += abFull;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		const bool bDrawn = (auiUpdateMask >> i) & 1u;
 		c.uiCascadesDrawn     += bDrawn;

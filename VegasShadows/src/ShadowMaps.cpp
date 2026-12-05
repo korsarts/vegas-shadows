@@ -357,11 +357,8 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				FullscreenPass::DumpRenderTarget(pAtlasSurface, "VegasShadows_atlas.dds");
 				Settings::SetDumpStage(2);  // o efeito salva a máscara e o blur neste frame
 			}
-			uint32_t uiBinds = 0, uiSkippedBinds = 0;
-			if (uiDrawn)
-				CasterDraw::GetBindStats(uiBinds, uiSkippedBinds);
 			FrameStats::OnShadow(g_kShadowFrame, kStats, uiDrawn, ElapsedMs(kT0, kT1), ElapsedMs(kT1, kT2),
-			                     kNew.bValid ? uiMask : 0, kNew.bValid && bFull, uiBinds, uiSkippedBinds);
+			                     kNew.bValid ? uiMask : 0, kNew.bValid && bFull);
 			if (kNew.bValid)
 				uiAtlasTick++;
 			uiLastAtlasFrame = uiFrame;

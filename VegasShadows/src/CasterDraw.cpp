@@ -298,11 +298,6 @@ bool HasShaders() {
 	return spVertexShader && spPixelShader && spVertexShader->m_hShader && spPixelShader->m_hShader;
 }
 
-namespace {
-uint32_t uiLastBinds   = 0;  // buffers ligados no último Draw
-uint32_t uiLastSkipped = 0;  // dos quais iguais ao anterior (sem SetStreamSource/SetIndices, D42)
-} // namespace
-
 uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFrame) {
 	const NiPoint3& arCamPos = arFrame.kCamPos;
 	const NiPoint3& arSunDir = arFrame.kSunDir;
@@ -353,32 +348,6 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	static bool bProbed = false;  // sonda única: a função do jogo troca shader, declaração ou RT?
 	static bool bProbedSkin = false;
 
-	// Último VB/stride por stream e último IB ligados por nós (D42): com a lista ordenada por buffer, draws
-	// seguidos do mesmo objeto não religam. Compara os ponteiros D3D, não o NiGeometryBufferData, então um
-	// buffer reempacotado é religado. Zerado no início de cada lote e depois de cada desenho do jogo que não
-	// foi sondado (as sondas mostraram que a função do jogo não troca VB nem declaração).
-	IDirect3DVertexBuffer9* pLastVB[kMaxStreams] = {};
-	UINT                    uiLastStride[kMaxStreams] = {};
-	IDirect3DIndexBuffer9*  pLastIB  = nullptr;
-	LPDIRECT3DBASETEXTURE9  pLastTex = nullptr;
-	bool                    bLastTex = false;
-	uint32_t                uiBinds = 0, uiSkipped = 0;
-	auto ResetBindCache = [&]() {
-		for (DWORD i = 0; i < kMaxStreams; i++) {
-			pLastVB[i]      = nullptr;
-			uiLastStride[i] = 0;
-		}
-		pLastIB  = nullptr;
-		bLastTex = false;
-	};
-	auto BindTexture = [&](LPDIRECT3DBASETEXTURE9 pTex) {
-		if (bLastTex && pTex == pLastTex)
-			return;
-		pState->SetTexture(0, pTex);
-		pLastTex = pTex;
-		bLastTex = true;
-	};
-
 	// Liga streams, IB e declaração/FVF de um buffer; false se ele não serve.
 	auto BindBuffer = [&](NiGeometryBufferData* pBuff) -> bool {
 		if (!pBuff || !pBuff->m_uiVertCount || !pBuff->m_ppkVBChip || pBuff->m_uiStreamCount > kMaxStreams)
@@ -388,25 +357,12 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			if (!pChip || !pChip->m_pkVB)
 				return false;
 		}
-		bool bSame = !pBuff->m_pkIB || pBuff->m_pkIB == pLastIB;
-		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++) {
-			IDirect3DVertexBuffer9* pVB = pBuff->m_ppkVBChip[s]->m_pkVB;
-			const UINT uiStride = pBuff->m_puiVertexStride[s];
-			if (pVB == pLastVB[s] && uiStride == uiLastStride[s])
-				continue;
-			bSame = false;
-			pDevice->SetStreamSource(s, pVB, 0, uiStride);
-			pLastVB[s]      = pVB;
-			uiLastStride[s] = uiStride;
-		}
-		uiBinds++;
-		uiSkipped += bSame;
+		for (uint32_t s = 0; s < pBuff->m_uiStreamCount; s++)
+			pDevice->SetStreamSource(s, pBuff->m_ppkVBChip[s]->m_pkVB, 0, pBuff->m_puiVertexStride[s]);
 		if (pBuff->m_uiStreamCount > dwStreamsUsed)
 			dwStreamsUsed = pBuff->m_uiStreamCount;
-		if (pBuff->m_pkIB && pBuff->m_pkIB != pLastIB) {
+		if (pBuff->m_pkIB)
 			pDevice->SetIndices(pBuff->m_pkIB);
-			pLastIB = pBuff->m_pkIB;
-		}
 		if (pBuff->m_uiFVF)
 			pState->SetFVF(pBuff->m_uiFVF, false);
 		else
@@ -429,15 +385,10 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 		if (!bProbed) {
 			bProbed = true;
 			ProbeDraw(pDevice, pRenderer, pGeo, pBuff);
-			ResetBindCache();
 		}
 		else {
 			ThisCall(pGeo->IsTriStrips() ? kDrawStrips : kDrawShape, pRenderer, pGeo);
 		}
-		// Geometria suja: a função do jogo pode reempacotar o buffer e ligar outro VB/IB (a sonda não
-		// cobre esse caso). Religa tudo no próximo draw.
-		if (usDirty)
-			ResetBindCache();
 		pData->m_usDirtyFlags = usDirty;
 		uiDrawn++;
 	};
@@ -479,7 +430,6 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			else {
 				ThisCall(kDrawPartition, pRenderer, kPart.m_pkBuffData, &kPart, nullptr);
 			}
-			ResetBindCache();  // a partição skinned não foi sondada quanto ao IB: religa tudo depois dela
 			uiDrawn++;
 		}
 	};
@@ -502,7 +452,6 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 		const Batch& kBatch = apBatches[b];
 		if (kBatch.pCasters->empty())
 			continue;
-		ResetBindCache();
 		pDevice->SetViewport(&kBatch.kViewport);
 		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(kBatch.pViewProj), 4);
 		// Slope-scaled bias (PS c0, todos os PS do atlas). Ortho de 2R em xy e z: 1 texel numa rampa de 45°
@@ -530,7 +479,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 					pState->SetPixelShader(spAlphaPixelShader->m_hShader, false);
 					BindAlphaSampler();
 				}
-				BindTexture(kCaster.pAlphaTexture);
+				pState->SetTexture(0, kCaster.pAlphaTexture);
 				DrawCaster(kCaster.pGeometry);
 			}
 		}
@@ -549,7 +498,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				pState->SetPixelShader(bCut ? spAlphaPixelShader->m_hShader : spPixelShader->m_hShader, false);
 				if (bCut) {
 					BindAlphaSampler();
-					BindTexture(kCaster.pAlphaTexture);
+					pState->SetTexture(0, kCaster.pAlphaTexture);
 				}
 				DrawSkinned(kCaster.pGeometry);
 			}
@@ -577,7 +526,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				ToModel(kXf, kBillboardUp, &fAxes[4]);
 				pDevice->SetVertexShaderConstantF(kLeafConstBase, fAxes, 2);
 				pDevice->SetVertexShaderConstantF(kLeafBaseReg, kCaster.pLeafBase, World::kLeafBaseCount);
-				BindTexture(kCaster.pAlphaTexture);
+				pState->SetTexture(0, kCaster.pAlphaTexture);
 				DrawCaster(kCaster.pGeometry);
 			}
 		}
@@ -626,14 +575,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	pState->SetPixelShader(hOldPS, false);
 	for (uint32_t i = 0; i < _countof(kStates); i++)
 		pDevice->SetRenderState(kStates[i], dwOld[i]);
-	uiLastBinds   = uiBinds;
-	uiLastSkipped = uiSkipped;
 	return uiDrawn;
-}
-
-void GetBindStats(uint32_t& aruiBinds, uint32_t& aruiSkipped) {
-	aruiBinds   = uiLastBinds;
-	aruiSkipped = uiLastSkipped;
 }
 
 } // namespace CasterDraw
