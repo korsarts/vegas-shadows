@@ -203,7 +203,8 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, FrameStats::Atl
 				arInfo.uiPassDraws[p] = kDrawStats.uiDraws[p];
 				arInfo.fPassCpuMs[p]  = kDrawStats.fCpuMs[p];
 			}
-			arInfo.uiPalettes = kDrawStats.uiPalettes;
+			arInfo.uiPalettes    = kDrawStats.uiPalettes;
+			arInfo.fPaletteCpuMs = kDrawStats.fPaletteCpuMs;
 		}
 	}
 
@@ -269,7 +270,7 @@ bool PrepareFrame(ShadowFrame& arFrame) {
 	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
 	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
 	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(),
-	                       Settings::fNearCascade.Float(), uiCascadeRes, arFrame))
+	                       Settings::fNearCascade.Float(), Settings::uCascadeCenter.UInt() != 0, uiCascadeRes, arFrame))
 		return false;
 
 	ReadLodLand(arFrame);
@@ -277,8 +278,9 @@ bool PrepareFrame(ShadowFrame& arFrame) {
 }
 
 // A cascata guardada (arOld, desenhada num frame anterior) ainda serve no lugar da nova? kStale_None = serve;
-// senão, o motivo (v0.2, passo 1). Centro andou: deslocamento se a câmera sozinha andou mais que o limite
-// (o que sobraria com cascatas centradas na posição), giro se não.
+// senão, o motivo (v0.2, passo 1). Centro andou: deslocamento se a câmera sozinha andou mais que o limite,
+// giro se não. Com a esfera centrada na câmera (iVSCascadeCenter 1, passo 3) o centro anda só com a câmera,
+// e o giro deixa de existir como motivo; trocar a opção ao vivo também cai aqui (o centro salta).
 FrameStats::StaleReason IsStale(const ShadowCascade& arOld, const ShadowCascade& arNew) {
 	if (!(arOld.fRadius > 0.0f) || fabsf(arNew.fRadius - arOld.fRadius) > kStaleRadius * arNew.fRadius)
 		return FrameStats::kStale_Radius;

@@ -33,9 +33,9 @@ float FovFactor(float afFovDeg) {
 	return fminf(fmaxf(fFactor, 1.0f), 8.0f);
 }
 
-// Uma fatia [afNear, afFar] -> esfera -> LookAt/Ortho -> texel snap.
+// Uma fatia [afNear, afFar] -> esfera -> LookAt/Ortho -> texel snap. abCenterOnCamera: esfera centrada na câmera.
 bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DXVECTOR3& arSun, float afNear,
-                  float afFar, float afFovFactor, uint32_t auiResolution, ShadowCascade& arOut) {
+                  float afFar, float afFovFactor, bool abCenterOnCamera, uint32_t auiResolution, ShadowCascade& arOut) {
 	D3DXVECTOR3 kCenter(0.0f, 0.0f, 0.0f);
 	float       fRadius = 0.0f;
 
@@ -48,7 +48,20 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 	const float fTx = fmaxf(fabsf(arCam.fX[0]), fabsf(arCam.fX[1]));
 	const float fTy = fmaxf(fabsf(arCam.fY[0]), fabsf(arCam.fY[1]));
 	const bool  bSymmetric = fabsf(arCam.fX[0] + arCam.fX[1]) <= 1e-3f * fTx && fabsf(arCam.fY[0] + arCam.fY[1]) <= 1e-3f * fTy;
-	if (bSymmetric) {
+	if (abCenterOnCamera) {
+		// Centro na câmera (v0.2, passo 3): o raio vai até o canto mais longe do plano de longe da fatia,
+		// f·√(1 + x² + y²) (~1,62·f em 96° × 64°). Girar não move a esfera; só andar, o raio e o sol a deixam
+		// velha (IsStale). Vale para o frustum simétrico e o assimétrico. Custo: texel ~26 % maior que o da
+		// esfera mínima. O fator da mira entra nas tangentes (as do FOV padrão), e não no raio: o 1 da raiz não
+		// encolhe com o zoom, e o × no fim faria o raio crescer na mira (~4,2·f com 4×) e mudar a cada frame
+		// da animação do FOV.
+		float fK2 = 0.0f;
+		for (float fX : arCam.fX)
+			for (float fY : arCam.fY)
+				fK2 = fmaxf(fK2, fX * fX + fY * fY);
+		fRadius = afFar * sqrtf(1.0f + fK2 * afFovFactor * afFovFactor);
+	}
+	else if (bSymmetric) {
 		const float fK2 = fTx * fTx + fTy * fTy;
 		float fZ = 0.5f * (afNear + afFar) * (1.0f + fK2);
 		if (fZ >= afFar) {
@@ -76,7 +89,7 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 			fRadius = fmaxf(fRadius, D3DXVec3Length(&d));
 		}
 	}
-	fRadius = ceilf(fRadius * 16.0f) / 16.0f * afFovFactor;  // raio estável entre frames
+	fRadius = ceilf(fRadius * 16.0f) / 16.0f * (abCenterOnCamera ? 1.0f : afFovFactor);  // raio estável entre frames
 	if (!(fRadius > 0.0f) || !std::isfinite(fRadius))
 		return false;
 
@@ -112,13 +125,14 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 	arOut.fTexelWorld = 2.0f * fRadius / float(auiResolution);
 	arOut.fSliceNear  = afNear;
 	arOut.fSliceFar   = afFar;
+	arOut.bCameraCentered = abCenterOnCamera;
 	return true;
 }
 
 } // namespace
 
 bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, float afNearCascade,
-             uint32_t auiResolution, ShadowFrame& arFrame) {
+             bool abCenterOnCamera, uint32_t auiResolution, ShadowFrame& arFrame) {
 	if (!apCamera || apCamera->m_kViewFrustum.m_bOrtho || auiResolution == 0)
 		return false;
 
@@ -178,7 +192,9 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 
 	float fStart = fMin;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
-		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, auiResolution, arFrame.kCascades[i]))
+		const bool bOnCamera = abCenterOnCamera && i > 0;  // a cascata 0 continua com a esfera mínima (D36)
+		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, bOnCamera, auiResolution,
+		                  arFrame.kCascades[i]))
 			return false;
 		fStart = fEnds[i];
 	}

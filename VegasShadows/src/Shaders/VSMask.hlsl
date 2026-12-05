@@ -23,6 +23,8 @@ float4 SunData : register(c27);                   // xyz = direção do sol
 float4 AtlasData : register(c28);                 // x = 1/lado do atlas, y = escala do quadrante, z = bias, w = 1 se válido
 float4 NormalOffset : register(c29);              // normal offset por cascata (unidades), x..w = cascatas 0..3
 float4 CascadeParams : register(c30);             // x = largura da transição (HandoverBlend), y = alcance (fim da última fatia)
+float4 CascadeFarSide : register(c31);            // x..w = 1 se a esfera da cascata está à frente da câmera (transição só do lado
+                                                  // de longe, D36), 0 se centrada na câmera (transição em toda a volta, v0.2 passo 3)
 
 float3 ReconstructPosition(float2 uv, float depth) {
     float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f);
@@ -142,11 +144,15 @@ float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float
     float blend = smoothstep(radius - band, radius, dist);
     // Só do lado de longe da esfera (D36): com a esfera mínima, o centro fica perto do fim da fatia e o
     // lado de perto da esfera passa rente ao near; ali a cascata seguinte não serve. Rampa de uma banda
-    // antes do plano do centro, para não marcar os cantos da tela.
+    // antes do plano do centro, para não marcar os cantos da tela. Esfera centrada na câmera (v0.2, passo 3):
+    // a seguinte é concêntrica e cobre toda a volta, então a restrição sai. Numa cascata guardada o centro é
+    // câmera antiga − câmera atual, e o eixo seria a direção do deslocamento: cortaria a faixa do lado oposto.
     float3 center = cascade < 0.5f ? CascadeSphere[0].xyz
                   : (cascade < 1.5f ? CascadeSphere[1].xyz : (cascade < 2.5f ? CascadeSphere[2].xyz : CascadeSphere[3].xyz));
+    float farSide = cascade < 0.5f ? CascadeFarSide.x
+                  : (cascade < 1.5f ? CascadeFarSide.y : (cascade < 2.5f ? CascadeFarSide.z : CascadeFarSide.w));
     float3 axis = center / max(length(center), 1e-3f);
-    blend *= saturate(dot(pos - center, axis) / band + 1.0f);
+    blend *= lerp(1.0f, saturate(dot(pos - center, axis) / band + 1.0f), farSide);
     blendOut = cascade > 2.5f ? 0.0f : blend;
 
     float4 pick = float4(cascade == 0.0f, cascade == 1.0f, cascade == 2.0f, cascade == 3.0f);

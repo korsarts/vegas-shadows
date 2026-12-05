@@ -31,6 +31,7 @@ CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
 CustomGameSetting fTemporal;
 CustomGameSetting fNearCascade;
+CustomGameSetting uCascadeCenter;
 CustomGameSetting fSunGlide;
 CustomGameSetting fDepthBias;
 CustomGameSetting fNormalOffset;
@@ -182,6 +183,8 @@ void Load() {
 	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.5f));
 	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
 	fNearCascade.Initialize("fVSNearCascade", ReadFloat("Shadows", "fNearCascade", 1000.0f));
+	// Cascatas 1-3 centradas na câmera (0.1.10, v0.2 passo 3): fora dos presets; o padrão final sai do teste A/B.
+	uCascadeCenter.Initialize("iVSCascadeCenter", ReadUInt("Shadows", "uCascadeCenter", 1));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	fMinRadiusTexels.Initialize("fVSMinRadiusTexels", ReadFloat("Shadows", "fMinRadiusTexels", 2.0f));
 	// Opções da 0.1.5 (D39, D40): num INI antigo sem elas, o padrão é o do preset gravado, para ele continuar
@@ -224,8 +227,8 @@ void Load() {
 
 	_MESSAGE("  iVSEnabled=%u iVSPreset=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
 	         bEnabled.Bool(), uPreset.UInt(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
-	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSNearCascade=%.0f fVSHandoverBlend=%.0f", fDistance.Float(),
-	         fCascadeLambda.Float(), fNearCascade.Float(), fHandoverBlend.Float());
+	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSNearCascade=%.0f fVSHandoverBlend=%.0f iVSCascadeCenter=%u",
+	         fDistance.Float(), fCascadeLambda.Float(), fNearCascade.Float(), fHandoverBlend.Float(), uCascadeCenter.UInt());
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
 	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());

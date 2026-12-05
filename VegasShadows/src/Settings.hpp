@@ -35,6 +35,7 @@ extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não 
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
 extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos (cascatas 1-3 com fVSNearCascade > 0)
 extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (unidades), fixo; 0 = só pelo λ (D36)
+extern CustomGameSetting uCascadeCenter;   // iVSCascadeCenter: centro das esferas das cascatas 1-3, 0 = à frente da câmera (D36), 1 = na câmera (v0.2, passo 3)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado na cascata 0

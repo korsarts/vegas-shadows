@@ -40,6 +40,7 @@ struct AtlasInfo {
 	uint32_t uiPassDraws[kAtlasPasses];   // por pass do CasterDraw
 	float    fPassCpuMs[kAtlasPasses];
 	uint32_t uiPalettes;                  // paletas de ossos calculadas no pass dos atores (v0.2, passo 2)
+	float    fPaletteCpuMs;               // CPU dessas paletas, dentro de fPassCpuMs[atores] (v0.2, passo 3)
 	float    fClearCpuMs;
 	uint8_t  ucStale[4];                  // StaleReason por cascata (avaliado para 1-3 em todo frame)
 	uint32_t uiForcedMask;                // cascatas redesenhadas fora da vez por estarem velhas

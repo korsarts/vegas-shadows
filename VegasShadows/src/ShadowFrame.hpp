@@ -17,6 +17,7 @@ struct ShadowCascade {
 	float      fTexelWorld = 0.0f;    // tamanho de um texel em unidades do jogo
 	float      fSliceNear  = 0.0f;    // fatia do frustum coberta (distância à câmera)
 	float      fSliceFar   = 0.0f;
+	bool       bCameraCentered = false;  // esfera centrada na câmera (v0.2, passo 3): a transição da máscara vale em toda a volta
 	NiPoint3   kCamPos     = { 0.0f, 0.0f, 0.0f };  // câmera do hook quando a cascata foi desenhada (D39)
 	NiPoint3   kSunDir     = { 0.0f, 0.0f, 1.0f };  // sol com que ela foi desenhada (D39)
 };

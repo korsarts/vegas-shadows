@@ -401,6 +401,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	// partição é desenhada em cada lote de auiBatchMask (o world já está nos ossos; a paleta é relativa a
 	// arCamPos, igual em todos os lotes). afnSetBatch liga o lote b (viewport, c4, PS c0) quando ele muda.
 	float fPalette[kMaxBones * 12];
+	LONGLONG llPaletteTicks = 0;  // QPC acumulado nas ComputePalette (v0.2, passo 3: separa a paleta do draw)
 	auto DrawSkinned = [&](NiGeometry* pGeo, uint32_t auiBatchMask, auto&& afnSetBatch) {
 		NiSkinInstance*  pSkin = pGeo->GetSkinInstance();
 		NiSkinPartition* pPart = pSkin ? pSkin->m_spSkinPartition.m_pObject : nullptr;
@@ -425,7 +426,12 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			    !pDismember->pPartitions[p].ucEnabled)
 				continue;
 			arStats.uiPalettes++;
-			if (!ComputePalette(pSkin, &kPart, &arCamPos, fPalette))
+			LARGE_INTEGER kP0, kP1;
+			QueryPerformanceCounter(&kP0);
+			const bool bPalette = ComputePalette(pSkin, &kPart, &arCamPos, fPalette);
+			QueryPerformanceCounter(&kP1);
+			llPaletteTicks += kP1.QuadPart - kP0.QuadPart;
+			if (!bPalette)
 				return;  // osso podre ou não finito: a geometria inteira fica de fora neste frame, em todos os lotes
 			if (!BindBuffer(kPart.m_pkBuffData))
 				continue;
@@ -607,6 +613,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 		}
 	}
 	EndPass(kPass_Actors, uiBefore);
+	arStats.fPaletteCpuMs = float(double(llPaletteTicks) * 1000.0 / double(kFreq.QuadPart));
 
 	// 3) Folhas SpeedTree: cartões montados no VS, recorte pela textura das folhas. Vento uma vez por pass (o
 	// skinned acima usa os mesmos registradores para os ossos); eixos e leafBase por geometria.

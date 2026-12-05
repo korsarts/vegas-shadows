@@ -41,6 +41,7 @@ struct DrawStats {
 	uint32_t uiDraws[kPass_Count];
 	float    fCpuMs[kPass_Count];
 	uint32_t uiPalettes;  // paletas de ossos calculadas (uma por partição skinned, em todos os lotes: v0.2, passo 2)
+	float    fPaletteCpuMs;  // CPU (ms) dentro das ComputePalette, parte do pass de atores (v0.2, passo 3)
 };
 
 // Desenha os lotes (render target e depth já ligados pelo chamador; o viewport fica no de um lote e o

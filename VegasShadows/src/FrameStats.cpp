@@ -72,6 +72,7 @@ struct Counters {
 	double   dPassCpuMs[kAtlasPasses];
 	uint64_t ullPassDraws[kAtlasPasses];
 	uint64_t ullPalettes;
+	double   dPaletteCpuMs;
 	// Origem dos casters por cascata, refs dinâmicas por motivo, tipos das refs.
 	uint64_t ullPerSource[kCascadeCount][CasterWalk::kSrc_Count];
 	uint64_t ullActorSmall[2][kCascadeCount];  // peças de ator podadas por tamanho (rígidas, skinned; D45)
@@ -212,10 +213,10 @@ void LogSources(const Counters& c, double an) {
 // CPU por pass do atlas e motivos do stale e dos redesenhos completos (v0.2, passo 1). an: frames válidos;
 // afSeconds: duração do intervalo.
 void LogAtlasDetail(const Counters& c, double an, double afSeconds) {
-	_MESSAGE("[atlas cpu] ms médios: limpeza %.3f, estáticos %.3f (%.0f draws), atores %.3f (%.0f, %.0f paletas),"
+	_MESSAGE("[atlas cpu] ms médios: limpeza %.3f, estáticos %.3f (%.0f draws), atores %.3f (%.0f, %.0f paletas em %.3f),"
 	         " folhas %.3f (%.0f), LOD %.3f (%.0f)", c.dClearCpuMs / an, c.dPassCpuMs[0] / an, c.ullPassDraws[0] / an,
-	         c.dPassCpuMs[1] / an, c.ullPassDraws[1] / an, c.ullPalettes / an, c.dPassCpuMs[2] / an, c.ullPassDraws[2] / an, c.dPassCpuMs[3] / an,
-	         c.ullPassDraws[3] / an);
+	         c.dPassCpuMs[1] / an, c.ullPassDraws[1] / an, c.ullPalettes / an, c.dPaletteCpuMs / an, c.dPassCpuMs[2] / an,
+	         c.ullPassDraws[2] / an, c.dPassCpuMs[3] / an, c.ullPassDraws[3] / an);
 	const double s = afSeconds > 0.0 ? afSeconds : 1.0;
 	char cBuf[768];
 	int  iLen = 0;
@@ -292,10 +293,11 @@ void FlushIfDue(uint32_t auiFrame) {
 		         ob[0] / n, ob[1] / n, ob[2] / n, ob[3] / n, ob[4] / n, ob[5] / n, ob[6] / n, ob[7] / n, ob[11] / n, ob[8] / n,
 		         ob[9] / n, ob[10] / n, rb[0] / n, rb[1] / n, rb[2] / n, rb[3] / n, rb[4] / n, rb[5] / n);
 		_MESSAGE("[sol] %s real (%.3f, %.3f, %.3f) -> usada (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
-		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
+		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | centro 1-3 %s | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
 		         f.bMoon ? "lua" : "sol", f.kRawSunDir.x, f.kRawSunDir.y, f.kRawSunDir.z,
 		         f.kSunDir.x, f.kSunDir.y, f.kSunDir.z, f.fDayLight, f.fFade, f.fHorizonFade, f.fStrength,
-		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fFogStart, f.fFogEnd, f.fFogPower, f.fFovFactor, f.kCascades[0].fRadius,
+		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fFogStart, f.fFogEnd, f.fFogPower, f.fFovFactor,
+		         f.kCascades[1].bCameraCentered ? "câmera" : "direção", f.kCascades[0].fRadius,
 		         f.kCascades[1].fRadius, f.kCascades[2].fRadius, f.kCascades[3].fRadius, f.kCascades[0].fTexelWorld,
 		         f.kCascades[1].fTexelWorld, f.kCascades[2].fTexelWorld, f.kCascades[3].fTexelWorld);
 		LARGE_INTEGER kNow, kFreq;
@@ -370,7 +372,8 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.dPassCpuMs[p]   += arAtlas.fPassCpuMs[p];
 		c.ullPassDraws[p] += arAtlas.uiPassDraws[p];
 	}
-	c.ullPalettes += arAtlas.uiPalettes;
+	c.ullPalettes   += arAtlas.uiPalettes;
+	c.dPaletteCpuMs += arAtlas.fPaletteCpuMs;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		for (uint32_t k = 0; k < CasterWalk::kSrc_Count; k++)
 			c.ullPerSource[i][k] += arStats.uiPerSource[i][k];
