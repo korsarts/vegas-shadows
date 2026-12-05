@@ -25,6 +25,7 @@ CustomGameSetting uBackFace;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
 CustomGameSetting fTemporal;
+CustomGameSetting fNearCascade;
 CustomGameSetting fSunGlide;
 CustomGameSetting fDepthBias;
 CustomGameSetting fNormalOffset;
@@ -158,6 +159,7 @@ void Load() {
 	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 10000.0f));
 	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.5f));
 	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
+	fNearCascade.Initialize("fVSNearCascade", ReadFloat("Shadows", "fNearCascade", 1000.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	fMinRadiusTexels.Initialize("fVSMinRadiusTexels", ReadFloat("Shadows", "fMinRadiusTexels", 2.0f));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
@@ -181,8 +183,8 @@ void Load() {
 
 	_MESSAGE("  iVSEnabled=%u iVSPreset=%u iVSDebugMode=%u iVSFrameStats=%u iVSDebugSkip=%u",
 	         bEnabled.Bool(), uPreset.UInt(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
-	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSHandoverBlend=%.0f", fDistance.Float(), fCascadeLambda.Float(),
-	         fHandoverBlend.Float());
+	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSNearCascade=%.0f fVSHandoverBlend=%.0f", fDistance.Float(),
+	         fCascadeLambda.Float(), fNearCascade.Float(), fHandoverBlend.Float());
 	_MESSAGE("  fVSDarkness=%.2f fVSMinRadiusTexels=%.1f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSCascadeRes=%u",
 	         fDarkness.Float(), fMinRadiusTexels.Float(), fSkyTint.Float(),
 	         fBlurSharpness.Float(), CascadeRes());
