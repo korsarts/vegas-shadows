@@ -44,6 +44,10 @@ Every option can be changed while playing, in three ways:
 - **Console:** `SetGS <name> <value>`, for example `SetGS fVSDistance 12000`. The game setting name of each option
   is written next to it in the INI.
 
+Upgrading from 0.2: version 0.3 renamed or split several options (per-cascade resolution, minimum size and interval;
+per-object-type shadows instead of the actor, tree, terrain and LOD options). If you keep your old INI, the plugin
+converts the old keys the first time it loads; the new INI from the archive starts from the High preset.
+
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
 | Preset | Resolution, all 4 cascades | Distance | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | Interval, cascades 1 / 2 / 3 | LOD objects | LOD terrain | Tree leaves | Actor parts minimum size |

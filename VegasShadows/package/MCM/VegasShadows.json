@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 204
+			"version": 300
 		}
 	],
 	"submenus": {
@@ -31,7 +31,7 @@
 					"enable": 1
 				},
 				"3": {
-					"title": "Version 0.2.4",
+					"title": "Version 0.3.0",
 					"type": 0,
 					"enable": 1
 				},
