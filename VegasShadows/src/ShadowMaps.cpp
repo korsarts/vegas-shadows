@@ -470,10 +470,15 @@ uint32_t ChooseCacheMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arbF
 	static uint64_t ullOptions = 0;
 	uint64_t h = 1469598103934665603ull;
 	auto Add = [&h](uint32_t v) { h = (h ^ v) * 1099511628211ull; };
-	Add(Settings::uTerrainCascades.UInt());
-	Add(Settings::uLodTerrain.UInt());
-	Add(Settings::uLodObjects.UInt());
-	Add(Settings::uTreeShadows.UInt());
+	// Tipos que vão para a camada (D56): estáticos, troncos, terreno, LOD de terreno e LOD de objetos, e o
+	// tamanho mínimo dos que passam pelo teste. Também os dinâmicos e as folhas: o skip da ref parada depende de
+	// ucDynSub, que só vê as cascatas em que eles foram emitidos (folhas desligadas = árvore pulada).
+	for (uint32_t t : { Settings::kObj_Static, Settings::kObj_Dynamic, Settings::kObj_Trunk, Settings::kObj_Leaf,
+	                    Settings::kObj_Land, Settings::kObj_LodLand, Settings::kObj_LodObject })
+		Add(Settings::TypeCascades(t));
+	for (uint32_t t : { Settings::kObj_Static, Settings::kObj_Dynamic, Settings::kObj_Trunk, Settings::kObj_Leaf,
+	                    Settings::kObj_LodObject })
+		Add(Settings::fTypeScale[t].uValue.u);
 	for (uint32_t i = 1; i < kCascadeCount; i++)
 		Add(Settings::fMinRadius[i].uValue.u);
 	if (h != ullOptions) {
@@ -531,12 +536,16 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				for (uint32_t i = 1; i < kCascadeCount; i++)
 					if (!(uiLayers & (1u << i)))
 						kNew.kCascades[i] = StaticCache::Frozen(i);
-			const CasterWalk::Options kOptions = {
-				{ Settings::fMinRadius[0].Float(), Settings::fMinRadius[1].Float(), Settings::fMinRadius[2].Float(),
-				  Settings::fMinRadius[3].Float() },
-				Settings::fActorMinRadiusTexels.Float(), uiMask, Settings::uTerrainCascades.UInt(), Settings::uActorShadows.UInt(),
-				Settings::uTreeShadows.UInt(), Settings::uLodTerrain.UInt(), Settings::uLodObjects.UInt(),
-				bCache ? StaticCache::kLayerMask : 0u, uiLayers };
+			CasterWalk::Options kOptions = {};
+			for (uint32_t i = 0; i < kCascadeCount; i++)
+				kOptions.fMinRadiusTexels[i] = Settings::fMinRadius[i].Float();
+			kOptions.uiCascadeMask = uiMask;
+			for (uint32_t t = 0; t < Settings::kObj_Count; t++) {
+				kOptions.uiTypeMask[t] = Settings::TypeCascades(t);
+				kOptions.fTypeScale[t] = Settings::TypeScale(t);
+			}
+			kOptions.uiLayerMask     = bCache ? StaticCache::kLayerMask : 0u;
+			kOptions.uiLayerDrawMask = uiLayers;
 			if (kNew.bValid)
 				CasterWalk::Collect(kNew, kOptions, kCasters, kLayerCasters, kStats);
 			if (bCache)

@@ -95,16 +95,29 @@ cascades = page("PageCascades", [
 ] + [opt(f"MinRadius{i}", 2.5, f"fVSMinRadius{i}", f"Shadows:fMinRadiusTexels{i}", d, scale=sc)
      for i, (d, sc) in enumerate(min_radius)])
 
+# Por tipo de objeto (v0.3 passo 3, D56): máscara de cascatas (lista de 16, índice = máscara) e multiplicador do
+# tamanho mínimo (terreno e LOD de terreno sem ele).
+masks = ["MaskOff"] + [f"Mask{i}" for i in range(1, 16)]
+def cascades_opt(t, default=15):
+    return opt(f"{t}Cascades", 1, f"iVS{t}Cascades", f"Objects:u{t}Cascades", default, strings=masks)
+def scale_opt(t, default=1):
+    return opt(f"{t}MinRadiusScale", 2.5, f"fVS{t}MinRadiusScale", f"Objects:f{t}MinRadiusScale", default,
+               scale=(2, 0.05, 0, 5))
 objects = page("PageObjects", [
     hdr("HeaderObjects"),
-    opt("Actors", 1, "iVSActorShadows", "Shadows:uActorShadows", 3, strings=["None", "ActorsNPCs", "ActorsPlayer", "Both"]),
-    opt("Trees", 1, "iVSTreeShadows", "Shadows:uTreeShadows", 3, strings=["None", "TreesTrunks", "TreesLeaves", "Both"]),
-    opt("ActorMinRadius", 2.5, "fVSActorMinRadiusTexels", "Shadows:fActorMinRadiusTexels", 3, scale=(1, 0.5, 0, 20)),
+    cascades_opt("Static", 15), scale_opt("Static"),
+    cascades_opt("Dynamic", 15), scale_opt("Dynamic"),
+    hdr("HeaderTrees"),
+    cascades_opt("Trunk", 15), scale_opt("Trunk"),
+    cascades_opt("Leaf", 15), scale_opt("Leaf"),
+    hdr("HeaderActors"),
+    cascades_opt("Npc", 15), scale_opt("Npc", 0.1),
+    cascades_opt("Player", 15), scale_opt("Player", 0.1),
 ], [
     hdr("HeaderTerrain"),
-    opt("TerrainCascades", 2, "iVSTerrainCascades", "Shadows:uTerrainCascades", 4, scale=(0, 1, 0, 4)),
-    opt("LodTerrain", 2, "iVSLodTerrain", "Shadows:uLodTerrainCascades", 4, scale=(0, 1, 0, 4)),
-    opt("LodObjects", 2, "iVSLodObjects", "Shadows:uLodObjectCascades", 4, scale=(0, 1, 0, 4)),
+    cascades_opt("Land", 15),
+    cascades_opt("LodLand", 15),
+    cascades_opt("LodObject", 15), scale_opt("LodObject"),
 ])
 
 appearance = page("PageAppearance", [

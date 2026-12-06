@@ -6,6 +6,7 @@
 // de terreno (raiz do BGSTerrainManager) e de objetos. Cada caster leva a origem (estático, dinâmico,
 // terreno, ator, folha, LOD), para medir quanto uma camada estática cacheada cobriria (v0.2, passo 1).
 
+#include "Settings.hpp"
 #include "ShadowFrame.hpp"
 
 #include <cstdint>
@@ -190,27 +191,15 @@ struct Caster {
 	CasterSource           eSource;
 };
 
-enum ActorBits : uint32_t {
-	kActors_Npcs   = 1,  // NPCs e criaturas das ProcessLists (high e middle-high)
-	kActors_Player = 2,  // o jogador (em 1ª pessoa só com o corpo visível, p. ex. Enhanced Camera)
-};
-
-enum TreeBits : uint32_t {
-	kTrees_Branches = 1,  // troncos e galhos (PROP_SpeedTreeBranch), sem vento
-	kTrees_Leaves   = 2,  // folhas (PROP_SpeedTreeLeaf), com vento
-};
-
 using CasterLists = std::vector<Caster>[kCascadeCount];
 
 struct Options {
 	float    fMinRadiusTexels[4];  // raio mínimo em texels de cada cascata (D40; um por cascata desde a 0.2.2, D55)
-	float    fActorMinRadiusTexels; // peças de ator, cascatas 1 a 3 (D45); na cascata 0 vale fMinRadiusTexels[0]
 	uint32_t uiCascadeMask;        // cascatas redesenhadas neste frame (D39); as outras ficam de fora da travessia
-	uint32_t uiTerrainCascades;  // em quantas cascatas, contando da última, o terreno entra (0 = nenhuma, 4 = todas)
-	uint32_t uiActorBits;        // ActorBits
-	uint32_t uiTreeBits;         // TreeBits
-	uint32_t uiLodTerrainCascades;  // em quantas cascatas, contando da última, o LOD de terreno entra (0 = nenhuma)
-	uint32_t uiLodObjectCascades;   // idem, LOD de objetos (fora das células carregadas)
+	// Por tipo de objeto (v0.3 passo 3, D56), índice = Settings::ObjectType: cascatas em que o tipo entra (4 bits) e
+	// multiplicador de fMinRadiusTexels (0 = sem teste de tamanho; ignorado no terreno e no LOD de terreno).
+	uint32_t uiTypeMask[Settings::kObj_Count];
+	float    fTypeScale[Settings::kObj_Count];
 	// Cache da camada estática (v0.2, passo 5). Nas cascatas de uiLayerMask as origens estáticas (estático, terreno,
 	// LOD) não vão para o atlas: vão para a lista da camada se a cascata está em uiLayerDrawMask, senão ficam de
 	// fora (a camada congelada já as tem). 0 = sem cache, como antes.

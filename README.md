@@ -46,12 +46,15 @@ Every option can be changed while playing, in three ways:
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution, all 4 cascades | Distance | LOD object cascades | LOD terrain cascades | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | Actor parts minimum (texels) | Interval, cascades 1 / 2 / 3 | Tree shadows |
+| Preset | Resolution, all 4 cascades | Distance | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | Interval, cascades 1 / 2 / 3 | LOD objects | LOD terrain | Tree leaves | Actor parts minimum size |
 |---|---|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 / 60 | 6 | 2 / 4 / 4 | trunks |
-| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 / 45 | 4 | 2 / 4 / 4 | trunks and leaves |
-| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 / 30 | 3 | 2 / 4 / 4 | trunks and leaves |
-| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 / 20 | 2 | 1 / 2 / 2 | trunks and leaves |
+| Low | 1024 | 6000 | 4 / 8 / 60 / 60 | 2 / 4 / 4 | off | cascades 2-3 | off | 0.1 |
+| Medium | 2048 | 8000 | 3 / 6 / 45 / 45 | 2 / 4 / 4 | cascades 2-3 | all | all | 0.1 |
+| High | 2048 | 10000 | 2 / 4 / 30 / 30 | 2 / 4 / 4 | all | all | all | 0.1 |
+| Ultra | 4096 | 14000 | 1.5 / 3 / 20 / 20 | 1 / 2 / 2 | all | all | all | 0.1 |
+
+Tree trunks are on in every preset. The actor parts minimum size multiplies the minimum size of each cascade, for
+NPCs and for the player.
 
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
 objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
@@ -63,6 +66,15 @@ size, the redraw interval and the shadow strength, plus where cascades 1 and 2 e
 resolutions can differ: the atlas keeps the 2x2 grid (cascades 0 and 1 on top, 2 and 3 below), each row as tall
 and each column as wide as its largest cascade. Lowering one cascade saves GPU time; it saves VRAM only when the
 whole row or column gets smaller (for example cascades 2 and 3 together).
+
+The Objects page has two options for each type of object: static objects, moving objects (doors, items, animated
+parts), NPCs and creatures, the player, tree trunks, tree leaves, terrain, LOD terrain and LOD objects.
+
+- **Cascades:** the cascades where that type casts shadows, from Off to All (for example `2-3` for only the far
+  ones, or `0-1` for only the near ones). In the INI and the console it is a number from 0 to 15, adding 1 for
+  cascade 0, 2 for cascade 1, 4 for cascade 2 and 8 for cascade 3.
+- **Minimum size:** multiplies the minimum size of each cascade for that type (1 = the same, 0 = no size test).
+  Terrain and LOD terrain have no size test.
 
 The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
 

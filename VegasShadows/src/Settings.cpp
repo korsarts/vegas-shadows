@@ -18,15 +18,11 @@ CustomGameSetting uCascadeRes[kCascades];
 CustomGameSetting fMinRadius[kCascades];
 CustomGameSetting uInterval[kCascades];
 CustomGameSetting fCascadeDarkness[kCascades];
-CustomGameSetting fActorMinRadiusTexels;
 CustomGameSetting bStaticCache;
 CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
-CustomGameSetting uTerrainCascades;
-CustomGameSetting uLodTerrain;
-CustomGameSetting uLodObjects;
-CustomGameSetting uActorShadows;
-CustomGameSetting uTreeShadows;
+CustomGameSetting uTypeCascades[kObj_Count];
+CustomGameSetting fTypeScale[kObj_Count];
 CustomGameSetting uBackFace;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
@@ -82,25 +78,47 @@ constexpr const char* kDarknessNames[kCascades]   = { "fVSCascadeDarkness0", "fV
 constexpr const char* kDarknessKeys[kCascades]    = { "fCascadeDarkness0", "fCascadeDarkness1", "fCascadeDarkness2",
                                                       "fCascadeDarkness3" };
 
+// Nomes das opções por tipo de objeto (v0.3 passo 3, D56), na ordem de ObjectType. Terreno e LOD de terreno sem
+// multiplicador (não passam pelo teste de tamanho).
+constexpr const char* kTypeMaskNames[kObj_Count]  = { "iVSStaticCascades", "iVSDynamicCascades", "iVSNpcCascades",
+                                                      "iVSPlayerCascades", "iVSTrunkCascades", "iVSLeafCascades",
+                                                      "iVSLandCascades", "iVSLodLandCascades", "iVSLodObjectCascades" };
+constexpr const char* kTypeMaskKeys[kObj_Count]   = { "uStaticCascades", "uDynamicCascades", "uNpcCascades",
+                                                      "uPlayerCascades", "uTrunkCascades", "uLeafCascades",
+                                                      "uLandCascades", "uLodLandCascades", "uLodObjectCascades" };
+constexpr const char* kTypeScaleNames[kObj_Count] = { "fVSStaticMinRadiusScale", "fVSDynamicMinRadiusScale",
+                                                      "fVSNpcMinRadiusScale", "fVSPlayerMinRadiusScale",
+                                                      "fVSTrunkMinRadiusScale", "fVSLeafMinRadiusScale", nullptr, nullptr,
+                                                      "fVSLodObjectMinRadiusScale" };
+constexpr const char* kTypeScaleKeys[kObj_Count]  = { "fStaticMinRadiusScale", "fDynamicMinRadiusScale",
+                                                      "fNpcMinRadiusScale", "fPlayerMinRadiusScale",
+                                                      "fTrunkMinRadiusScale", "fLeafMinRadiusScale", nullptr, nullptr,
+                                                      "fLodObjectMinRadiusScale" };
+constexpr const char* kObjects = "Objects";
+
 // Valores de cada preset. As chaves do INI são as mesmas que o Load() lê. O High repete os padrões.
 // Por cascata desde a 0.2.2 (D55), com os mesmos valores de antes (resolução igual nas 4, cascatas 2 e 3 iguais).
+// Por tipo desde a 0.2.3 (D56): máscaras do LOD de objetos, do LOD de terreno, dos troncos e das folhas e o
+// multiplicador dos atores (NPCs e jogador), no lugar de iVSLodObjects/iVSLodTerrain (contagem), iVSTreeShadows (bits)
+// e fVSActorMinRadiusTexels (texels nas cascatas 1-3; ≈ 0,1 × o mínimo da cascata 3 em todos os presets).
 struct PresetValues {
 	uint32_t uiCascadeRes[kCascades];
 	float    fDistance;
-	uint32_t uiLodObjects;
-	uint32_t uiLodTerrain;
+	uint32_t uiLodObjectMask;
+	uint32_t uiLodLandMask;
 	float    fMinRadius[kCascades];  // D40
-	uint32_t uiTreeShadows;
+	uint32_t uiTrunkMask;
+	uint32_t uiLeafMask;
 	uint32_t uiInterval[kCascades];  // [0] sem uso; D39, D41
-	float    fActorMinRadius;        // peças de ator, cascatas 1-3 (D45)
+	float    fActorScale;            // NPCs e jogador (D45, D56)
 };
 constexpr const char*  kPresetNames[kPreset_Count] = { "personalizado", "Low", "Medium", "High", "Ultra" };
 constexpr PresetValues kPresets[kPreset_Count] = {
 	{},  // personalizado: não usado
-	{ { 1024, 1024, 1024, 1024 },  6000.0f, 0, 2, { 4.0f, 8.0f, 60.0f, 60.0f }, 1, { 1, 2, 4, 4 }, 6.0f },  // Low
-	{ { 2048, 2048, 2048, 2048 },  8000.0f, 2, 4, { 3.0f, 6.0f, 45.0f, 45.0f }, 3, { 1, 2, 4, 4 }, 4.0f },  // Medium
-	{ { 2048, 2048, 2048, 2048 }, 10000.0f, 4, 4, { 2.0f, 4.0f, 30.0f, 30.0f }, 3, { 1, 2, 4, 4 }, 3.0f },  // High
-	{ { 4096, 4096, 4096, 4096 }, 14000.0f, 4, 4, { 1.5f, 3.0f, 20.0f, 20.0f }, 3, { 1, 1, 2, 2 }, 2.0f },  // Ultra
+	{ { 1024, 1024, 1024, 1024 },  6000.0f,  0, 12, { 4.0f, 8.0f, 60.0f, 60.0f }, 15,  0, { 1, 2, 4, 4 }, 0.1f },  // Low
+	{ { 2048, 2048, 2048, 2048 },  8000.0f, 12, 15, { 3.0f, 6.0f, 45.0f, 45.0f }, 15, 15, { 1, 2, 4, 4 }, 0.1f },  // Medium
+	{ { 2048, 2048, 2048, 2048 }, 10000.0f, 15, 15, { 2.0f, 4.0f, 30.0f, 30.0f }, 15, 15, { 1, 2, 4, 4 }, 0.1f },  // High
+	{ { 4096, 4096, 4096, 4096 }, 14000.0f, 15, 15, { 1.5f, 3.0f, 20.0f, 20.0f }, 15, 15, { 1, 1, 2, 2 }, 0.1f },  // Ultra
 };
 
 uint32_t uiLastPreset     = 0;
@@ -109,9 +127,10 @@ bool     bLoggedBadPreset = false;
 // As opções que o preset controla ainda batem com os valores dele? (os valores vêm de constantes ou do INI
 // escrito com %g, então a comparação exata basta)
 bool MatchesPreset(const PresetValues& k) {
-	bool bMatch = fDistance.Float() == k.fDistance && uLodObjects.UInt() == k.uiLodObjects &&
-	              uLodTerrain.UInt() == k.uiLodTerrain && uTreeShadows.UInt() == k.uiTreeShadows &&
-	              fActorMinRadiusTexels.Float() == k.fActorMinRadius;
+	bool bMatch = fDistance.Float() == k.fDistance && uTypeCascades[kObj_LodObject].UInt() == k.uiLodObjectMask &&
+	              uTypeCascades[kObj_LodLand].UInt() == k.uiLodLandMask &&
+	              uTypeCascades[kObj_Trunk].UInt() == k.uiTrunkMask && uTypeCascades[kObj_Leaf].UInt() == k.uiLeafMask &&
+	              fTypeScale[kObj_Npc].Float() == k.fActorScale && fTypeScale[kObj_Player].Float() == k.fActorScale;
 	for (uint32_t i = 0; i < kCascades; i++) {
 		bMatch = bMatch && CascadeRes(i) == k.uiCascadeRes[i] && fMinRadius[i].Float() == k.fMinRadius[i];
 		if (i > 0)
@@ -156,16 +175,18 @@ void ApplyPresetIfChanged() {
 
 	const PresetValues& k = kPresets[uiPreset];
 	WriteCascadeRes(k.uiCascadeRes);
-	fDistance.uValue.f        = k.fDistance;
-	uLodObjects.uValue.u      = k.uiLodObjects;
-	uLodTerrain.uValue.u      = k.uiLodTerrain;
-	uTreeShadows.uValue.u     = k.uiTreeShadows;
-	fActorMinRadiusTexels.uValue.f = k.fActorMinRadius;
+	fDistance.uValue.f = k.fDistance;
 	WriteFloat("Shadows", "fDistance", k.fDistance);
-	WriteUInt("Shadows", "uLodObjectCascades", k.uiLodObjects);
-	WriteUInt("Shadows", "uLodTerrainCascades", k.uiLodTerrain);
-	WriteUInt("Shadows", "uTreeShadows", k.uiTreeShadows);
-	WriteFloat("Shadows", "fActorMinRadiusTexels", k.fActorMinRadius);
+	const uint32_t kMaskTypes[] = { kObj_LodObject, kObj_LodLand, kObj_Trunk, kObj_Leaf };
+	const uint32_t kMasks[]     = { k.uiLodObjectMask, k.uiLodLandMask, k.uiTrunkMask, k.uiLeafMask };
+	for (uint32_t i = 0; i < _countof(kMaskTypes); i++) {
+		uTypeCascades[kMaskTypes[i]].uValue.u = kMasks[i];
+		WriteUInt(kObjects, kTypeMaskKeys[kMaskTypes[i]], kMasks[i]);
+	}
+	for (uint32_t t : { kObj_Npc, kObj_Player }) {
+		fTypeScale[t].uValue.f = k.fActorScale;
+		WriteFloat(kObjects, kTypeScaleKeys[t], k.fActorScale);
+	}
 	for (uint32_t i = 0; i < kCascades; i++) {
 		fMinRadius[i].uValue.f = k.fMinRadius[i];
 		WriteFloat("Shadows", kMinRadiusKeys[i], k.fMinRadius[i]);
@@ -175,12 +196,13 @@ void ApplyPresetIfChanged() {
 		}
 	}
 
-	_MESSAGE("Preset %u (%s) aplicado e gravado no INI: iVSCascadeRes0-3=%u/%u/%u/%u fVSDistance=%.0f iVSLodObjects=%u"
-	         " iVSLodTerrain=%u fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f iVSTreeShadows=%u iVSInterval1-3=%u/%u/%u"
-	         " fVSActorMinRadiusTexels=%.1f",
+	_MESSAGE("Preset %u (%s) aplicado e gravado no INI: iVSCascadeRes0-3=%u/%u/%u/%u fVSDistance=%.0f"
+	         " fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f iVSInterval1-3=%u/%u/%u iVSLodObjectCascades=%u iVSLodLandCascades=%u"
+	         " iVSTrunkCascades=%u iVSLeafCascades=%u fVSNpc/PlayerMinRadiusScale=%.2f",
 	         uiPreset, kPresetNames[uiPreset], k.uiCascadeRes[0], k.uiCascadeRes[1], k.uiCascadeRes[2], k.uiCascadeRes[3],
-	         k.fDistance, k.uiLodObjects, k.uiLodTerrain, k.fMinRadius[0], k.fMinRadius[1], k.fMinRadius[2], k.fMinRadius[3],
-	         k.uiTreeShadows, k.uiInterval[1], k.uiInterval[2], k.uiInterval[3], k.fActorMinRadius);
+	         k.fDistance, k.fMinRadius[0], k.fMinRadius[1], k.fMinRadius[2], k.fMinRadius[3], k.uiInterval[1],
+	         k.uiInterval[2], k.uiInterval[3], k.uiLodObjectMask, k.uiLodLandMask, k.uiTrunkMask, k.uiLeafMask,
+	         k.fActorScale);
 }
 
 // Lê o INI (GetPrivateProfile, D6) e cria as opções. Seções: General, Shadows, Bias e Debug.
@@ -231,18 +253,68 @@ void Load() {
 	// Fim das cascatas 1 e 2 (0.2.2, D55), fora dos presets: 0 = pelo λ, como antes.
 	fCascade1End.Initialize("fVSCascade1End", ReadFloat("Shadows", "fCascade1End", 0.0f));
 	fCascade2End.Initialize("fVSCascade2End", ReadFloat("Shadows", "fCascade2End", 0.0f));
-	// Peças de ator (0.1.9, D45): no personalizado, 0, como antes (peças sem teste).
-	fActorMinRadiusTexels.Initialize("fVSActorMinRadiusTexels",
-	                                 ReadFloat("Shadows", "fActorMinRadiusTexels", bPreset ? kDef.fActorMinRadius : 0.0f));
 	// Cache da camada estática (0.1.13, v0.2 passo 5): fora dos presets, desligado por padrão (37º teste, D50).
 	bStaticCache.Initialize("iVSStaticCache", static_cast<uint32_t>(ReadUInt("Shadows", "bStaticCache", 0) != 0));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
-	uTerrainCascades.Initialize("iVSTerrainCascades", ReadUInt("Shadows", "uTerrainCascades", 4));
-	uLodTerrain.Initialize("iVSLodTerrain", ReadUInt("Shadows", "uLodTerrainCascades", 4));
-	uLodObjects.Initialize("iVSLodObjects", ReadUInt("Shadows", "uLodObjectCascades", 4));
-	uActorShadows.Initialize("iVSActorShadows", ReadUInt("Shadows", "uActorShadows", 3));
-	uTreeShadows.Initialize("iVSTreeShadows", ReadUInt("Shadows", "uTreeShadows", 3));
+	// Por tipo de objeto (0.2.3, D56), na seção [Objects]. Sem as chaves novas: com preset gravado, os valores dele;
+	// no personalizado, as chaves antigas de [Shadows], convertidas: contagem "N da última" (uTerrainCascades,
+	// uLodTerrainCascades, uLodObjectCascades) → máscara das N últimas; bits de uActorShadows (1 = NPCs, 2 = jogador)
+	// e de uTreeShadows (1 = troncos, 2 = folhas) → 15 ou 0; fActorMinRadiusTexels (texels nas cascatas 1-3, D45) →
+	// multiplicador = texels / mínimo da cascata 3. As chaves antigas continuam lidas só aqui.
+	auto LastN = [](uint32_t n) { return n >= kCascades ? 0xFu : (((1u << n) - 1) << (kCascades - n)); };
+	const uint32_t uiOldActors = ReadUInt("Shadows", "uActorShadows", 3);
+	const uint32_t uiOldTrees  = ReadUInt("Shadows", "uTreeShadows", 3);
+	const float    fOldActor   = ReadFloat("Shadows", "fActorMinRadiusTexels", 0.0f);
+	const float    fMin3       = fMinRadius[3].Float();
+	const float    fOldRatio   = fOldActor > 0.0f && fMin3 > 0.0f ? fOldActor / fMin3 : 0.0f;
+	const float    fOldActorScale = std::isfinite(fOldRatio) ? fOldRatio : 0.0f;
+	uint32_t uiDefMask[kObj_Count];
+	float    fDefScale[kObj_Count];
+	for (uint32_t t = 0; t < kObj_Count; t++) {
+		uiDefMask[t] = 0xF;
+		fDefScale[t] = 1.0f;
+	}
+	uiDefMask[kObj_Npc]    = (uiOldActors & 1) ? 0xF : 0;
+	uiDefMask[kObj_Player] = (uiOldActors & 2) ? 0xF : 0;
+	uiDefMask[kObj_Land]   = LastN(ReadUInt("Shadows", "uTerrainCascades", 4));
+	if (bPreset) {
+		uiDefMask[kObj_LodObject] = kDef.uiLodObjectMask;
+		uiDefMask[kObj_LodLand]   = kDef.uiLodLandMask;
+		uiDefMask[kObj_Trunk]     = kDef.uiTrunkMask;
+		uiDefMask[kObj_Leaf]      = kDef.uiLeafMask;
+		fDefScale[kObj_Npc] = fDefScale[kObj_Player] = kDef.fActorScale;
+	}
+	else {
+		uiDefMask[kObj_LodObject] = LastN(ReadUInt("Shadows", "uLodObjectCascades", 4));
+		uiDefMask[kObj_LodLand]   = LastN(ReadUInt("Shadows", "uLodTerrainCascades", 4));
+		uiDefMask[kObj_Trunk]     = (uiOldTrees & 1) ? 0xF : 0;
+		uiDefMask[kObj_Leaf]      = (uiOldTrees & 2) ? 0xF : 0;
+		fDefScale[kObj_Npc] = fDefScale[kObj_Player] = fOldActorScale;
+	}
+	// Chave nova ausente num INI existente: o valor migrado é gravado, para não ser recalculado a cada sessão
+	// (o multiplicador dos atores depende de fMinRadiusTexels3, que pode mudar depois).
+	auto Missing = [bIni](const char* apKey) {
+		char cValue[4];
+		return bIni && !GetPrivateProfileStringA(kObjects, apKey, "", cValue, sizeof(cValue), kIniPath);
+	};
+	uint32_t uiMigrated = 0;
+	for (uint32_t t = 0; t < kObj_Count; t++) {
+		if (Missing(kTypeMaskKeys[t])) {
+			WriteUInt(kObjects, kTypeMaskKeys[t], uiDefMask[t]);
+			uiMigrated++;
+		}
+		uTypeCascades[t].Initialize(kTypeMaskNames[t], ReadUInt(kObjects, kTypeMaskKeys[t], uiDefMask[t]));
+		if (!kTypeScaleNames[t])
+			continue;
+		if (Missing(kTypeScaleKeys[t])) {
+			WriteFloat(kObjects, kTypeScaleKeys[t], fDefScale[t]);
+			uiMigrated++;
+		}
+		fTypeScale[t].Initialize(kTypeScaleNames[t], ReadFloat(kObjects, kTypeScaleKeys[t], fDefScale[t]));
+	}
+	if (uiMigrated)
+		_MESSAGE("INI: %u chaves de [Objects] criadas a partir das antigas ou dos padrões (0.2.3, D56).", uiMigrated);
 	uBackFace.Initialize("iVSBackFace", ReadUInt("Shadows", "uBackFace", 2));
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 0) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
@@ -258,15 +330,21 @@ void Load() {
 	         bEnabled.Bool(), uPreset.UInt(), uDebugMode.UInt(), bFrameStats.Bool(), uDebugSkip.UInt());
 	_MESSAGE("  fVSDistance=%.0f fVSCascadeLambda=%.2f fVSNearCascade=%.0f fVSHandoverBlend=%.0f iVSCascadeCenter=%u",
 	         fDistance.Float(), fCascadeLambda.Float(), fNearCascade.Float(), fHandoverBlend.Float(), uCascadeCenter.UInt());
-	_MESSAGE("  fVSDarkness=%.2f fVSSkyTint=%.2f fVSBlurSharpness=%.0f fVSActorMinRadiusTexels=%.1f iVSStaticCache=%u",
-	         fDarkness.Float(), fSkyTint.Float(), fBlurSharpness.Float(), fActorMinRadiusTexels.Float(), bStaticCache.Bool());
+	_MESSAGE("  fVSDarkness=%.2f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSStaticCache=%u", fDarkness.Float(),
+	         fSkyTint.Float(), fBlurSharpness.Float(), bStaticCache.Bool());
 	_MESSAGE("  fVSCascade1End=%.0f fVSCascade2End=%.0f iVSCascadeRes0-3=%u/%u/%u/%u fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f",
 	         fCascade1End.Float(), fCascade2End.Float(), CascadeRes(0), CascadeRes(1), CascadeRes(2), CascadeRes(3),
 	         fMinRadius[0].Float(), fMinRadius[1].Float(), fMinRadius[2].Float(), fMinRadius[3].Float());
 	_MESSAGE("  iVSInterval1-3=%u/%u/%u fVSCascadeDarkness0-3=%.2f/%.2f/%.2f/%.2f", Interval(1), Interval(2), Interval(3),
 	         CascadeDarkness(0), CascadeDarkness(1), CascadeDarkness(2), CascadeDarkness(3));
-	_MESSAGE("  iVSTerrainCascades=%u iVSLodTerrain=%u iVSLodObjects=%u iVSActorShadows=%u iVSTreeShadows=%u",
-	         uTerrainCascades.UInt(), uLodTerrain.UInt(), uLodObjects.UInt(), uActorShadows.UInt(), uTreeShadows.UInt());
+	_MESSAGE("  cascatas por tipo (estático/dinâmico/NPC/jogador/tronco/folha/terreno/LOD terreno/LOD objetos)="
+	         "%u/%u/%u/%u/%u/%u/%u/%u/%u", uTypeCascades[0].UInt(), uTypeCascades[1].UInt(), uTypeCascades[2].UInt(),
+	         uTypeCascades[3].UInt(), uTypeCascades[4].UInt(), uTypeCascades[5].UInt(), uTypeCascades[6].UInt(),
+	         uTypeCascades[7].UInt(), uTypeCascades[8].UInt());
+	_MESSAGE("  multiplicador do tamanho mínimo (estático/dinâmico/NPC/jogador/tronco/folha/LOD objetos)="
+	         "%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f", fTypeScale[kObj_Static].Float(), fTypeScale[kObj_Dynamic].Float(),
+	         fTypeScale[kObj_Npc].Float(), fTypeScale[kObj_Player].Float(), fTypeScale[kObj_Trunk].Float(),
+	         fTypeScale[kObj_Leaf].Float(), fTypeScale[kObj_LodObject].Float());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),
 	         fSunStep.Float(), fSunGlide.Float(), fTemporal.Float(), uBackFace.UInt());
 	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f fVSSlopeMin=%.2f",

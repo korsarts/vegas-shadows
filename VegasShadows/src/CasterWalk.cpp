@@ -30,16 +30,28 @@ namespace {
 using World::TESObjectCELL;
 using World::TESObjectREFR;
 
+using Settings::kObj_Count;
+
+// Linhas extras da tabela de raio mínimo, depois dos tipos (v0.3 passo 3, D56).
+enum MinRadiusRow : uint32_t {
+	kRow_Tree  = kObj_Count,      // nós de uma ref de árvore: o menor entre troncos e folhas
+	kRow_Layer = kObj_Count + 1,  // eventos da camada estática: o menor entre estáticos, troncos e folhas
+	kRow_Count
+};
+
 // Caixas das 4 cascatas em espaço relativo à câmera.
 struct LightBoxes {
 	const ShadowFrame* pFrame;
-	float              fMinRadius[kCascadeCount];
+	// Raio mínimo (unidades) por linha (tipo de objeto ou kRow_*) e cascata: multiplicador do tipo × mínimo da
+	// cascata (D40, D56).
+	float fMinRadius[kRow_Count][kCascadeCount];
 
 	// Máscara das cascatas (dentro de auiMask) cuja caixa contém a esfera e em que ela não é
 	// pequena demais. Em z só corta o lado longe: o que fica entre o sol e o olho ainda faz
 	// sombra (o VS do mapa achata em z = 0). Sem bound, passa em todas. Cada cascata com o kCamPos
 	// dela: com o cache (v0.2, passo 5) as cascatas congeladas foram calculadas noutra posição.
-	uint32_t Test(const NiBound* apBound, uint32_t auiMask, bool abCheckSize, bool& arbSmall) const {
+	// apMinRadius: linha de fMinRadius com o tamanho mínimo; nullptr = sem teste de tamanho.
+	uint32_t Test(const NiBound* apBound, uint32_t auiMask, const float* apMinRadius, bool& arbSmall) const {
 		arbSmall = false;
 		if (!apBound)
 			return auiMask;
@@ -58,7 +70,7 @@ struct LightBoxes {
 			if (fabsf(v.x) > c.fRadius + fR || fabsf(v.y) > c.fRadius + fR || -v.z - fR > 2.0f * c.fRadius)
 				continue;  // olhando para -z (RH)
 			bAnyInside = true;
-			if (abCheckSize && fR < fMinRadius[i])
+			if (apMinRadius && fR < apMinRadius[i])
 				continue;
 			uiOut |= 1u << i;
 		}
@@ -66,15 +78,14 @@ struct LightBoxes {
 		return uiOut;
 	}
 
-	// Peças de ator (D45): cascatas de auiMask em que o raio afR alcança o mínimo das peças. Raio não finito
-	// passa (quem decide é o teste da geometria).
-	float fActorMinRadius[kCascadeCount];
-	uint32_t SizeMask(float afR, uint32_t auiMask) const {
+	// Peças de ator (D45): cascatas de auiMask em que o raio afR alcança o mínimo da linha apMinRadius. Raio não
+	// finito passa (quem decide é o teste da geometria).
+	uint32_t SizeMask(float afR, uint32_t auiMask, const float* apMinRadius) const {
 		if (!std::isfinite(afR))
 			return auiMask;
 		uint32_t uiOut = 0;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
-			if ((auiMask & (1u << i)) && afR >= fActorMinRadius[i])
+			if ((auiMask & (1u << i)) && afR >= apMinRadius[i])
 				uiOut |= 1u << i;
 		return uiOut;
 	}
@@ -631,7 +642,7 @@ void DumpLodObject(const LodDumpState& arState, NiAVObject* apObject, const Ligh
 		return;
 	aruiLines++;
 	bool bSmall;
-	const uint32_t uiMask = arBoxes.Test(apObject->m_pWorldBound, kAllCascades, false, bSmall);
+	const uint32_t uiMask = arBoxes.Test(apObject->m_pWorldBound, kAllCascades, nullptr, bSmall);
 	const bool bCulled = (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) != 0;
 	const NiBound* pBound = apObject->m_pWorldBound;
 	const float fCx = pBound ? pBound->m_kCenter.x : 0.0f, fCy = pBound ? pBound->m_kCenter.y : 0.0f;
@@ -742,13 +753,13 @@ public:
 	// apProbe: modo sonda (v0.2, passo 4): só a camada estática, em entradas de hash, sem casters nem mapas.
 	Walker(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arOut, CasterLists* apLayerOut,
 	       Stats& arStats, std::vector<StaticEntry>* apProbe = nullptr)
-		: rOut(arOut), pLayerOut(apLayerOut), rStats(arStats), uiTreeBits(arOptions.uiTreeBits), pProbe(apProbe) {
-		const uint32_t uiTerrain = arOptions.uiTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiTerrainCascades;
-		uiLandMask = kAllCascades & ~((1u << (kCascadeCount - uiTerrain)) - 1);
-		const uint32_t uiLod = arOptions.uiLodTerrainCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodTerrainCascades;
-		uiLodMask = kAllCascades & ~((1u << (kCascadeCount - uiLod)) - 1);
-		const uint32_t uiLodObj = arOptions.uiLodObjectCascades > kCascadeCount ? kCascadeCount : arOptions.uiLodObjectCascades;
-		uiLodObjMask = kAllCascades & ~((1u << (kCascadeCount - uiLodObj)) - 1);
+		: rOut(arOut), pLayerOut(apLayerOut), rStats(arStats), pProbe(apProbe) {
+		// Por tipo de objeto (v0.3 passo 3, D56).
+		for (uint32_t t = 0; t < kObj_Count; t++)
+			uiTypeMask[t] = arOptions.uiTypeMask[t] & kAllCascades;
+		uiLandMask   = uiTypeMask[Settings::kObj_Land];
+		uiLodMask    = uiTypeMask[Settings::kObj_LodLand];
+		uiLodObjMask = uiTypeMask[Settings::kObj_LodObject];
 		// Só as cascatas redesenhadas neste frame entram nos testes (D39).
 		uiActiveMask  = arOptions.uiCascadeMask & kAllCascades;
 		// Cache (v0.2, passo 5): nas cascatas com camada, as origens estáticas só entram quando a camada é
@@ -763,29 +774,40 @@ public:
 		kBoxes.pFrame = &arFrame;
 		uiFrame       = arFrame.uiFrame;
 		bTrackMotion  = Settings::bFrameStats.Bool() && !apProbe;
-		for (uint32_t i = 0; i < kCascadeCount; i++)
-			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i], 0.0f) * arFrame.kCascades[i].fTexelWorld;
-		// Peças de ator (D45): a cascata 0 com o mínimo dela, as outras com o mínimo próprio dos atores. Com 0, as
-		// peças não passam por teste nenhum, como na 0.1.8 (A/B do teste).
-		bActorParts = arOptions.fActorMinRadiusTexels > 0.0f;
-		kBoxes.fActorMinRadius[0] = kBoxes.fMinRadius[0];
-		for (uint32_t i = 1; i < kCascadeCount; i++)
-			kBoxes.fActorMinRadius[i] = fmaxf(arOptions.fActorMinRadiusTexels, 0.0f) * arFrame.kCascades[i].fTexelWorld;
+		// Tamanho mínimo: multiplicador do tipo × mínimo da cascata, nas 4 cascatas (D56; os atores também, sem o
+		// caso da cascata 0 do D45). Multiplicador 0 (ou NaN) = sem teste. Nas peças de ator, 0 desliga o teste
+		// inteiro, como na 0.1.8.
+		for (uint32_t t = 0; t < kObj_Count; t++) {
+			const float fScale = arOptions.fTypeScale[t] > 0.0f ? arOptions.fTypeScale[t] : 0.0f;
+			fTypeScale[t] = fScale;
+			for (uint32_t i = 0; i < kCascadeCount; i++)
+				kBoxes.fMinRadius[t][i] = fScale * fmaxf(arOptions.fMinRadiusTexels[i], 0.0f) *
+				                          arFrame.kCascades[i].fTexelWorld;
+		}
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			kBoxes.fMinRadius[kRow_Tree][i]  = fminf(kBoxes.fMinRadius[Settings::kObj_Trunk][i],
+			                                         kBoxes.fMinRadius[Settings::kObj_Leaf][i]);
+			// Folhas também: numa ref de árvore, a geometria comum vai para a camada podada pela linha kRow_Tree.
+			kBoxes.fMinRadius[kRow_Layer][i] = fminf(kBoxes.fMinRadius[kRow_Tree][i],
+			                                         kBoxes.fMinRadius[Settings::kObj_Static][i]);
+		}
 	}
 
 	// Ator: caixa pela raiz (o bound da geometria skinned fica velho); as peças passam pelo ActorChildMask (D45).
-	// Retorna o número de geometrias skinned aceitas.
-	uint32_t WalkActor(NiNode* apRoot) {
+	// auiType: kObj_Npc ou kObj_Player (máscara e tamanho mínimo, D56). Retorna o número de geometrias skinned aceitas.
+	uint32_t WalkActor(NiNode* apRoot, uint32_t auiType) {
 		if (!apRoot || (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
 			return 0;
 		if (apRoot->IsFadeNode() && static_cast<World::BSFadeNodeView*>(apRoot)->fFadeAlpha < 0.25f)
 			return 0;  // ator sumindo (fade) não faz sombra inteira
 		bool bSmall;
-		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, uiActiveMask, false, bSmall);
+		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, uiActiveMask & uiTypeMask[auiType], nullptr, bSmall);
 		if (!uiMask)
 			return 0;
 		rStats.uiActors++;
 		const uint32_t uiBefore = rStats.uiSkinned;
+		uiActorType = auiType;
+		bActorParts = fTypeScale[auiType] > 0.0f;
 		bActor = true;
 		WalkTree(apRoot, uiMask, kSrc_Actor);
 		bActor = false;
@@ -840,7 +862,7 @@ public:
 			if (pLayer)
 				bMoved = bLayerMoved;
 			bool bSmall;
-			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, uiActiveMask, false, bSmall);
+			uint32_t uiMask = kBoxes.Test(pRoot->m_pWorldBound, uiActiveMask, nullptr, bSmall);
 			if (!uiMask) {
 				rStats.uiRefsCulled++;
 				continue;
@@ -868,6 +890,25 @@ public:
 					ucRefDynReason = kDynGeo_Moved;
 				bDynamic = true;
 			}
+			// Por tipo (v0.3 passo 3, D56): a ref só segue nas cascatas dos tipos que ela pode emitir. Árvore:
+			// troncos e folhas; outra ref parada: estáticos e dinâmicos (sub-árvore com controlador); ref dinâmica:
+			// dinâmicos. Os nós da ref são podados pelo tamanho mínimo do tipo dela (árvore: o menor entre troncos
+			// e folhas); a sub-árvore com controlador de uma ref parada, pelo dos estáticos (aproximação, D56).
+			const bool bTree = ucType == World::TESForm::kType_Tree;
+			if (bTree) {
+				uiMask &= uiTypeMask[Settings::kObj_Trunk] | uiTypeMask[Settings::kObj_Leaf];
+				pNodeMinRadius = kBoxes.fMinRadius[kRow_Tree];
+			}
+			else if (bDynamic) {
+				uiMask &= uiTypeMask[Settings::kObj_Dynamic];
+				pNodeMinRadius = kBoxes.fMinRadius[Settings::kObj_Dynamic];
+			}
+			else {
+				uiMask &= uiTypeMask[Settings::kObj_Static] | uiTypeMask[Settings::kObj_Dynamic];
+				pNodeMinRadius = kBoxes.fMinRadius[Settings::kObj_Static];
+			}
+			if (!uiMask)
+				continue;
 			// Cache: ref parada sem nada a emitir neste frame (as estáticas dela estão na camada congelada e ela não
 			// tem sub-árvore dinâmica nessas cascatas): a árvore não é percorrida.
 			if (pLayer && !bDynamic && !(uiMask & uiStaticMask) && !(uiMask & pLayer->ucDynSub)) {
@@ -881,6 +922,7 @@ public:
 			WalkTree(pRoot, uiMask, bDynamic ? kSrc_Dynamic : kSrc_Static);
 			bInRef   = false;
 			pCurRef  = nullptr;
+			pNodeMinRadius = kBoxes.fMinRadius[Settings::kObj_Static];
 			if (pLayer && !bDynamic) {
 				// Controlador dinâmico visto na ref: todas as cascatas percorridas, mesmo com a geometria podada
 				// (culled, pequena) neste frame. Na entrada nova, os bits de "desconhecido" saem.
@@ -904,7 +946,10 @@ private:
 	CasterLists* pLayerOut;               // estáticos das camadas redesenhadas (v0.2, passo 5); nulo na sonda
 	Stats&       rStats;
 	LightBoxes   kBoxes;
-	uint32_t     uiTreeBits;
+	uint32_t     uiTypeMask[kObj_Count];  // cascatas de cada tipo de objeto (D56)
+	float        fTypeScale[kObj_Count];  // multiplicador do tamanho mínimo de cada tipo (>= 0)
+	const float* pNodeMinRadius = nullptr; // tamanho mínimo dos nós da ref percorrida (linha de kBoxes.fMinRadius)
+	uint32_t     uiActorType = Settings::kObj_Npc;  // tipo do ator percorrido
 	uint32_t     uiActiveMask = kAllCascades;
 	uint32_t     uiLayerMask     = 0;     // cascatas com camada estática (cache ligado)
 	uint32_t     uiLayerDrawMask = 0;     // camadas redesenhadas neste frame
@@ -991,9 +1036,10 @@ private:
 		ucState |= (apRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? kLayer_Culled : 0;
 		if (bNew || ucState != e.ucState) {
 			bool bSmall;
-			const uint32_t uiNow  = kBoxes.Test(apRoot->m_pWorldBound, uiLayerMask, true, bSmall);
+			const uint32_t uiNow  = kBoxes.Test(apRoot->m_pWorldBound, uiLayerMask, kBoxes.fMinRadius[kRow_Layer], bSmall);
 			// Posição antiga: o bound do frame anterior (teleporte por script) e as cascatas do evento anterior.
-			const uint32_t uiOld  = bHadBound ? kBoxes.Test(&kOldBound, uiLayerMask, true, bSmall) : 0u;
+			const uint32_t uiOld  = bHadBound ? kBoxes.Test(&kOldBound, uiLayerMask, kBoxes.fMinRadius[kRow_Layer], bSmall)
+			                                  : 0u;
 			const uint32_t uiHit  = (uiNow | uiOld | e.ucMask) & uiEventMask;
 			const uint8_t  ucDiff = bNew ? 0 : uint8_t(ucState ^ e.ucState);
 			e.ucMask  = uint8_t(uiNow);
@@ -1021,7 +1067,8 @@ public:
 			if (e.uiLastSeen != uiFrame - 1 || (e.ucState & kLayer_Gone))
 				continue;
 			bool bSmall;
-			const uint32_t uiOld = e.kBound.m_fRadius > 0.0f ? kBoxes.Test(&e.kBound, uiLayerMask, true, bSmall) : 0u;
+			const uint32_t uiOld = e.kBound.m_fRadius > 0.0f
+			                           ? kBoxes.Test(&e.kBound, uiLayerMask, kBoxes.fMinRadius[kRow_Layer], bSmall) : 0u;
 			const uint32_t uiHit = (uiOld | e.ucMask) & uiEventMask;
 			e.ucState = kLayer_Gone;
 			if (uiHit) {
@@ -1069,7 +1116,7 @@ private:
 		return true;
 	}
 	bool         bActor     = false;  // percorrendo um ator: nós herdam a máscara da raiz, peças passam pelo ActorChildMask
-	bool         bActorParts = false; // fVSActorMinRadiusTexels > 0: peças de ator testadas (D45)
+	bool         bActorParts = false; // multiplicador do tipo do ator > 0: peças de ator testadas (D45, D56)
 
 	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120), que também
 	// passa a máscara direto para os filhos.
@@ -1186,20 +1233,57 @@ private:
 				return auiParentMask;  // sem dados o TestSkinned descarta; sem bound, passa
 			uiKind = 1;
 			uiIn   = auiParentMask;
-			uiOut  = kBoxes.SizeMask(pData->m_kBound.m_fRadius * pGeo->m_kWorld.m_fScale, uiIn);
+			uiOut  = kBoxes.SizeMask(pData->m_kBound.m_fRadius * pGeo->m_kWorld.m_fScale, uiIn,
+			                         kBoxes.fMinRadius[uiActorType]);
 		}
 		else {
 			if (IsDegenerate(apObject->m_pWorldBound))
 				return auiParentMask;
 			uiKind = 0;
 			bool bSmall;
-			uiIn = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, false, bSmall);
-			uiOut = apObject->m_pWorldBound ? kBoxes.SizeMask(apObject->m_pWorldBound->m_fRadius, uiIn) : uiIn;
+			uiIn = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, nullptr, bSmall);
+			uiOut = apObject->m_pWorldBound
+			            ? kBoxes.SizeMask(apObject->m_pWorldBound->m_fRadius, uiIn, kBoxes.fMinRadius[uiActorType]) : uiIn;
 		}
 		const uint32_t uiPruned = uiIn & ~uiOut;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
 			rStats.uiActorSmall[uiKind][i] += (uiPruned >> i) & 1u;
 		return uiOut;
+	}
+
+	// Tipo de objeto de uma geometria aceita (D56): o contexto da travessia (LOD, terreno, ator) vem antes; numa
+	// ref, folha e tronco pelo shader e o resto pela origem (estático ou dinâmico).
+	uint32_t GeometryType(CasterKind aeKind, CasterSource aeSource, bool abBranch) const {
+		if (bLodLand)
+			return Settings::kObj_LodLand;
+		if (bLodObject)
+			return Settings::kObj_LodObject;
+		if (bLand)
+			return Settings::kObj_Land;
+		if (bActor)
+			return uiActorType;
+		if (aeKind == kKind_Leaf)
+			return Settings::kObj_Leaf;
+		if (abBranch)
+			return Settings::kObj_Trunk;
+		return aeSource == kSrc_Dynamic ? Settings::kObj_Dynamic : Settings::kObj_Static;
+	}
+
+	// Tamanho mínimo do filho (D56): terreno e LOD de terreno sem teste; LOD de objetos pelo dele; numa ref, folha e
+	// tronco pelo próprio tipo e o resto pelo tipo da ref (pNodeMinRadius).
+	const float* ChildMinRadius(NiAVObject* apObject) const {
+		if (bLand || bLodLand)
+			return nullptr;
+		if (bLodObject)
+			return kBoxes.fMinRadius[Settings::kObj_LodObject];
+		if (NiGeometry* pGeo = apObject->IsGeometry()) {
+			auto* pShade = pGeo->GetShadeProperty<BSShaderProperty>();
+			if (pShade && pShade->m_eShaderType == NiShadeProperty::PROP_SpeedTreeLeaf)
+				return kBoxes.fMinRadius[Settings::kObj_Leaf];
+			if (pShade && pShade->m_eShaderType == NiShadeProperty::PROP_SpeedTreeBranch)
+				return kBoxes.fMinRadius[Settings::kObj_Trunk];
+		}
+		return pNodeMinRadius ? pNodeMinRadius : kBoxes.fMinRadius[Settings::kObj_Static];
 	}
 
 	// Máscara do filho dentro da do pai; 0 = desligado, pequeno demais ou fora de todas as caixas.
@@ -1217,7 +1301,7 @@ private:
 			return auiParentMask;
 		}
 		bool bSmall;
-		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, !bLand && !bLodLand, bSmall);
+		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, ChildMinRadius(apObject), bSmall);
 		if (bSmall && !pLodStats)
 			rStats.uiSmall++;  // o LOD conta em pLodStats->uiPrunedOutside
 		if (!uiMask) {
@@ -1322,10 +1406,13 @@ private:
 				}
 				else if (!bLand && IsLeaf(pGeo)) {
 					eKind   = kKind_Leaf;
-					iReject = (uiTreeBits & kTrees_Leaves) ? TestLeaf(pGeo, pAlphaTexture, pLeafBase) : kReject_ShaderType;
+					// Folha do LOD de objetos: segue a opção do LOD de objetos (D56).
+					iReject = uiTypeMask[bLodObject ? Settings::kObj_LodObject : Settings::kObj_Leaf]
+					              ? TestLeaf(pGeo, pAlphaTexture, pLeafBase) : kReject_ShaderType;
 				}
 				else {
-					iReject = TestGeometry(pGeo, bLand, (uiTreeBits & kTrees_Branches) != 0, pAlphaTexture, bBranch);
+					iReject = TestGeometry(pGeo, bLand, bLodObject || uiTypeMask[Settings::kObj_Trunk] != 0, pAlphaTexture,
+					                       bBranch);
 				}
 				rStats.kLand.uiGeometry += bLand;
 				if (pLodStats)
@@ -1338,6 +1425,21 @@ private:
 						pLodStats->uiRejected[iReject]++;
 				}
 				else {
+					CasterSource eSource = aeSource;
+					if (eKind == kKind_Leaf)
+						eSource = kSrc_Leaf;  // também no LOD de objetos: vai no pass das folhas
+					else if (eSource == kSrc_Static && ucCtl >= kCtl_FirstDynamic)
+						eSource = kSrc_Dynamic;
+					const bool bStaticSrc = eSource == kSrc_Static || eSource == kSrc_Land || eSource == kSrc_LodLand ||
+					                        eSource == kSrc_LodObject;
+					// Cache: a ref tem sub-árvore não estática nessas cascatas (antes do filtro por tipo, para a
+					// travessia da ref não depender da máscara do tipo).
+					if (bInRef && !bStaticSrc && !pProbe)
+						uiRefDynFound |= kEntry.uiMask;
+					// Por tipo (v0.3 passo 3, D56): só nas cascatas do tipo da geometria.
+					const uint32_t uiEmit = kEntry.uiMask & uiTypeMask[GeometryType(eKind, eSource, bBranch)];
+					if (!uiEmit)
+						continue;
 					if (bLand)
 						LogLandOnce(pGeo);
 					if (bLodLand)
@@ -1358,11 +1460,6 @@ private:
 					rStats.uiLeaves      += eKind == kKind_Leaf;
 					NiGeometryData* pGeoData = eKind == kKind_Skinned ? nullptr : pGeo->GetModelData();
 					const void*     pBuffer  = pGeoData ? pGeoData->m_pkBuffData : nullptr;
-					CasterSource    eSource  = aeSource;
-					if (eKind == kKind_Leaf)
-						eSource = kSrc_Leaf;  // também no LOD de objetos: vai no pass das folhas
-					else if (eSource == kSrc_Static && ucCtl >= kCtl_FirstDynamic)
-						eSource = kSrc_Dynamic;
 					if (pProbe) {
 						if (eSource == kSrc_Static || eSource == kSrc_Land || eSource == kSrc_LodLand ||
 						    eSource == kSrc_LodObject)
@@ -1370,13 +1467,9 @@ private:
 						continue;
 					}
 					if (bTrackMotion && bInRef && eKind != kKind_Leaf)
-						CountRefGeometry(pGeo, aeSource, eSource, ucCtl, kEntry.uiMask);
-					const bool bStaticSrc = eSource == kSrc_Static || eSource == kSrc_Land || eSource == kSrc_LodLand ||
-					                        eSource == kSrc_LodObject;
-					if (bInRef && !bStaticSrc)
-						uiRefDynFound |= kEntry.uiMask;
+						CountRefGeometry(pGeo, aeSource, eSource, ucCtl, uiEmit);
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
-						if (!(kEntry.uiMask & (1u << i)))
+						if (!(uiEmit & (1u << i)))
 							continue;
 						const Caster kCaster = { pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource };
 						if (bStaticSrc && (uiLayerMask & (1u << i))) {
@@ -1483,7 +1576,6 @@ uint64_t Mix(uint64_t x) {  // splitmix64
 
 void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& arCasters, CasterLists& arLayerCasters,
              Stats& arStats) {
-	const uint32_t uiActorBits = arOptions.uiActorBits;
 	for (std::vector<Caster>& rList : arCasters)
 		rList.clear();
 	for (std::vector<Caster>& rList : arLayerCasters)
@@ -1512,15 +1604,15 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 	World::TESObjectCELL* pPlayerCell = pPlayer ? pPlayer->pParentCell : nullptr;
 
 	// Atores: ProcessLists (os persistentes não estão nas listas das células) e o jogador à parte.
-	if (uiActorBits & kActors_Npcs) {
+	if (arOptions.uiTypeMask[Settings::kObj_Npc] & kAllCascades) {
 		static NiNode* apNodes[512];
 		const uint32_t uiNodes = CollectActorNodes(apNodes, _countof(apNodes), pPlayer);
 		for (uint32_t i = 0; i < uiNodes; i++)
-			kWalker.WalkActor(apNodes[i]);
+			kWalker.WalkActor(apNodes[i], Settings::kObj_Npc);
 	}
-	if ((uiActorBits & kActors_Player) && pPlayer) {
+	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer) {
 		NiNode* pNode = pPlayer->GetNode();
-		const uint32_t uiSkinned = kWalker.WalkActor(pNode);
+		const uint32_t uiSkinned = kWalker.WalkActor(pNode, Settings::kObj_Player);
 		static bool bLogged = false;
 		if (!bLogged && pNode) {
 			bLogged = true;
@@ -1540,7 +1632,8 @@ uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Optio
 		return 0;
 	Options kOptions       = arOptions;
 	kOptions.uiCascadeMask = 1u << auiCascade;
-	kOptions.uiActorBits   = 0;
+	kOptions.uiTypeMask[Settings::kObj_Npc]    = 0;
+	kOptions.uiTypeMask[Settings::kObj_Player] = 0;
 	static CasterLists kUnused;  // a sonda não emite casters
 	static Stats       kStats;   // contadores da sonda: descartados
 	kStats = {};

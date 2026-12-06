@@ -46,15 +46,24 @@ extern CustomGameSetting uCascadeRes[kCascades];      // iVSCascadeRes0..3: lado
 extern CustomGameSetting fMinRadius[kCascades];       // fVSMinRadius0..3: caster menor que isso (em texels) fica de fora da cascata
 extern CustomGameSetting uInterval[kCascades];        // iVSInterval1..3: cascata redesenhada a cada N frames (1-4); [0] sem uso nem Initialize (Interval(0) = 1)
 extern CustomGameSetting fCascadeDarkness[kCascades]; // fVSCascadeDarkness0..3: multiplicador de fVSDarkness na cascata (0-1)
-extern CustomGameSetting fActorMinRadiusTexels; // fVSActorMinRadiusTexels: peças de ator, em texels, nas cascatas 1-3 (a 0 usa fVSMinRadius0); 0 = sem teste nas peças, como na 0.1.8 (D45)
 extern CustomGameSetting bStaticCache;     // iVSStaticCache: camada estática cacheada nas cascatas 1-3 (v0.2, passo 5; D48, D49)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
-extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
-extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando da última) em que o LOD de terreno faz sombra
-extern CustomGameSetting uLodObjects;      // iVSLodObjects: cascatas (contando da última) em que o LOD de objetos faz sombra
-extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
-extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
+// Por tipo de objeto (v0.3 passo 3, D56): índice = ObjectType. Seção [Objects] do INI.
+enum ObjectType : uint32_t {
+	kObj_Static    = 0,  // refs de tipo parado (sem controlador nem movimento recente)
+	kObj_Dynamic   = 1,  // refs que se movem: portas, itens, MSTT, controlador, movidas por script
+	kObj_Npc       = 2,  // NPCs e criaturas
+	kObj_Player    = 3,  // o jogador
+	kObj_Trunk     = 4,  // troncos e galhos SpeedTree
+	kObj_Leaf      = 5,  // folhas SpeedTree
+	kObj_Land      = 6,  // terreno das células carregadas (sem teste de tamanho, D25)
+	kObj_LodLand   = 7,  // LOD de terreno (sem teste de tamanho, D30)
+	kObj_LodObject = 8,  // LOD de objetos
+	kObj_Count
+};
+extern CustomGameSetting uTypeCascades[kObj_Count]; // iVS<Tipo>Cascades: máscara de 4 bits das cascatas em que o tipo faz sombra (0 = desligado)
+extern CustomGameSetting fTypeScale[kObj_Count];    // fVS<Tipo>MinRadiusScale: multiplicador de fVSMinRadius0..3 (0 = sem teste); sem Initialize no terreno e no LOD de terreno
 extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
@@ -92,6 +101,16 @@ inline uint32_t Interval(uint32_t auiCascade) {
 inline float CascadeDarkness(uint32_t auiCascade) {
 	const float f = fCascadeDarkness[auiCascade].Float();
 	return f >= 0.0f ? (f <= 1.0f ? f : 1.0f) : (f < 0.0f ? 0.0f : 1.0f);
+}
+// Máscara de cascatas do tipo (4 bits).
+inline uint32_t TypeCascades(uint32_t auiType) { return uTypeCascades[auiType].UInt() & 0xFu; }
+// Multiplicador do tamanho mínimo do tipo, 0-100 (NaN e negativo viram 0, inf vira 100); 0 no terreno e no LOD
+// de terreno (sem teste).
+inline float TypeScale(uint32_t auiType) {
+	if (auiType == kObj_Land || auiType == kObj_LodLand)
+		return 0.0f;
+	const float f = fTypeScale[auiType].Float();
+	return f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
 }
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 // Lado da cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
