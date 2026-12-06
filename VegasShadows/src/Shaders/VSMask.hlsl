@@ -22,7 +22,7 @@ float4 CascadeSphere[4] : register(c23);          // c23-c26: xyz = centro (rela
 float4 SunData : register(c27);                   // xyz = direção do sol
 float4 AtlasData : register(c28);                 // x = 1/lado do atlas, y = escala do quadrante, z = bias, w = 1 se válido
 float4 NormalOffset : register(c29);              // normal offset por cascata (unidades), x..w = cascatas 0..3
-float4 CascadeParams : register(c30);             // x = largura da transição (HandoverBlend), y = alcance (fim da última fatia)
+float4 CascadeParams : register(c30);             // x = largura da transição (HandoverBlend), y = alcance (fim da última fatia; o fade é radial, D51)
 float4 CascadeFarSide : register(c31);            // x..w = 1 se a esfera da cascata está à frente da câmera (transição só do lado
                                                   // de longe, D36), 0 se centrada na câmera (transição em toda a volta, v0.2 passo 3)
 
@@ -98,14 +98,13 @@ float SampleCascade(float3 pos, float3 normal, float offset, float i) {
 }
 
 // cascade, nDotL e blend saem para os modos debug 9 e 10.
-float SunLight(float2 uv, float depth, float viewZ, out float cascade, out float nDotLOut, out float blendOut) {
+// pos: posição relativa à câmera, reconstruída uma vez em Main (também serve ao fade do alcance).
+float SunLight(float2 uv, float3 pos, float viewZ, out float cascade, out float nDotLOut, out float blendOut) {
     cascade = -1.0f;
     nDotLOut = 1.0f;
     blendOut = 0.0f;
     if (AtlasData.w < 0.5f)
         return 1.0f;
-
-    float3 pos = ReconstructPosition(uv, depth);
 
     // Primeira cascata (da Near para a Lod) cuja esfera contém o ponto.
     float dist = 0.0f;
@@ -186,10 +185,13 @@ PixelOutput Main(PixelInput input) {
     float nDotL = 1.0f;
     float blend = 0.0f;
     if (depth > SkyDepth) {
-        light = SunLight(input.uv, depth, viewZ, cascade, nDotL, blend);
+        float3 pos = ReconstructPosition(input.uv, depth);
+        light = SunLight(input.uv, pos, viewZ, cascade, nDotL, blend);
         // Fim do alcance: a sombra some nos últimos 20 % pela distância à câmera, e não pela borda
-        // da esfera (que anda com a câmera e dava pop-in nas encostas distantes).
-        light = lerp(light, 1.0f, smoothstep(0.8f * CascadeParams.y, CascadeParams.y, viewZ));
+        // da esfera (que anda com a câmera e dava pop-in nas encostas distantes). Distância euclidiana,
+        // e não viewZ (D51, 0.1.15): viewZ = r·cos θ, e nos cantos da tela a sombra ia até ~1,62× o
+        // alcance; girar parado levava a encosta do canto ao centro e a sombra apagava.
+        light = lerp(light, 1.0f, smoothstep(0.8f * CascadeParams.y, CascadeParams.y, length(pos)));
     }
 
     if (Mode.x == 3.0f && depth > SkyDepth) {
