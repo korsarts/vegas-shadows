@@ -62,7 +62,8 @@ enum ObjectType : uint32_t {
 	kObj_LodObject = 8,  // LOD de objetos
 	kObj_Count
 };
-extern CustomGameSetting uTypeCascades[kObj_Count]; // iVS<Tipo>Cascades: máscara de 4 bits das cascatas em que o tipo faz sombra (0 = desligado)
+extern CustomGameSetting bTypeShadows[kObj_Count];     // iVS<Tipo>Shadows: 1 = o tipo faz sombra (D57)
+extern CustomGameSetting uTypeLastCascade[kObj_Count]; // iVS<Tipo>LastCascade: última cascata (0-3) em que o tipo faz sombra, sempre a partir da 0 (D57)
 extern CustomGameSetting fTypeScale[kObj_Count];    // fVS<Tipo>MinRadiusScale: multiplicador de fVSMinRadius0..3 (0 = sem teste); sem Initialize no terreno e no LOD de terreno
 extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
@@ -102,8 +103,13 @@ inline float CascadeDarkness(uint32_t auiCascade) {
 	const float f = fCascadeDarkness[auiCascade].Float();
 	return f >= 0.0f ? (f <= 1.0f ? f : 1.0f) : (f < 0.0f ? 0.0f : 1.0f);
 }
-// Máscara de cascatas do tipo (4 bits).
-inline uint32_t TypeCascades(uint32_t auiType) { return uTypeCascades[auiType].UInt() & 0xFu; }
+// Máscara de cascatas do tipo (4 bits): da 0 até a última, ou 0 com o tipo desligado.
+inline uint32_t TypeCascades(uint32_t auiType) {
+	if (!bTypeShadows[auiType].Bool())
+		return 0;
+	const uint32_t uiLast = uTypeLastCascade[auiType].UInt();
+	return (2u << (uiLast < kCascades ? uiLast : kCascades - 1)) - 1;
+}
 // Multiplicador do tamanho mínimo do tipo, 0-100 (NaN e negativo viram 0, inf vira 100); 0 no terreno e no LOD
 // de terreno (sem teste).
 inline float TypeScale(uint32_t auiType) {

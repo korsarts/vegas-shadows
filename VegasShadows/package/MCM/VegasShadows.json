@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 203
+			"version": 204
 		}
 	],
 	"submenus": {
@@ -31,7 +31,7 @@
 					"enable": 1
 				},
 				"3": {
-					"title": "Version 0.2.3",
+					"title": "Version 0.2.4",
 					"type": 0,
 					"enable": 1
 				},
@@ -643,37 +643,38 @@
 					"enable": 1
 				},
 				"3": {
-					"title": "$StaticCascades",
-					"type": 1,
+					"title": "$StaticShadows",
+					"type": 5,
 					"enable": 1,
-					"mouse": "$StaticCascadesMouse",
+					"mouse": "$StaticShadowsMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSStaticCascades",
-							"configINI": "Objects:uStaticCascades",
-							"default": 15
+							"gameSetting": "iVSStaticShadows",
+							"configINI": "Objects:bStaticShadows",
+							"default": 1
 						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
 					]
 				},
 				"5": {
+					"title": "$StaticLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$StaticLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSStaticLastCascade",
+							"configINI": "Objects:uStaticLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"7": {
 					"title": "$StaticMinRadiusScale",
 					"type": 2.5,
 					"enable": 1,
@@ -692,38 +693,39 @@
 						"valueMax": 5
 					}
 				},
-				"7": {
-					"title": "$DynamicCascades",
-					"type": 1,
+				"9": {
+					"title": "$DynamicShadows",
+					"type": 5,
 					"enable": 1,
-					"mouse": "$DynamicCascadesMouse",
+					"mouse": "$DynamicShadowsMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSDynamicCascades",
-							"configINI": "Objects:uDynamicCascades",
-							"default": 15
+							"gameSetting": "iVSDynamicShadows",
+							"configINI": "Objects:bDynamicShadows",
+							"default": 1
 						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
 					]
 				},
-				"9": {
+				"11": {
+					"title": "$DynamicLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$DynamicLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSDynamicLastCascade",
+							"configINI": "Objects:uDynamicLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"13": {
 					"title": "$DynamicMinRadiusScale",
 					"type": 2.5,
 					"enable": 1,
@@ -742,148 +744,44 @@
 						"valueMax": 5
 					}
 				},
-				"11": {
-					"title": "$HeaderTrees",
-					"type": 0,
-					"enable": 1
-				},
-				"13": {
-					"title": "$TrunkCascades",
-					"type": 1,
-					"enable": 1,
-					"mouse": "$TrunkCascadesMouse",
-					"vars": [
-						{
-							"gameSetting": "iVSTrunkCascades",
-							"configINI": "Objects:uTrunkCascades",
-							"default": 15
-						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
-					]
-				},
 				"15": {
-					"title": "$TrunkMinRadiusScale",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$TrunkMinRadiusScaleMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSTrunkMinRadiusScale",
-							"configINI": "Objects:fTrunkMinRadiusScale",
-							"default": 1
-						}
-					],
-					"scale": {
-						"valueDecimal": 2,
-						"valueIncrement": 0.05,
-						"valueMin": 0,
-						"valueMax": 5
-					}
-				},
-				"17": {
-					"title": "$LeafCascades",
-					"type": 1,
-					"enable": 1,
-					"mouse": "$LeafCascadesMouse",
-					"vars": [
-						{
-							"gameSetting": "iVSLeafCascades",
-							"configINI": "Objects:uLeafCascades",
-							"default": 15
-						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
-					]
-				},
-				"19": {
-					"title": "$LeafMinRadiusScale",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$LeafMinRadiusScaleMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSLeafMinRadiusScale",
-							"configINI": "Objects:fLeafMinRadiusScale",
-							"default": 1
-						}
-					],
-					"scale": {
-						"valueDecimal": 2,
-						"valueIncrement": 0.05,
-						"valueMin": 0,
-						"valueMax": 5
-					}
-				},
-				"21": {
 					"title": "$HeaderActors",
 					"type": 0,
 					"enable": 1
 				},
-				"23": {
-					"title": "$NpcCascades",
-					"type": 1,
+				"17": {
+					"title": "$NpcShadows",
+					"type": 5,
 					"enable": 1,
-					"mouse": "$NpcCascadesMouse",
+					"mouse": "$NpcShadowsMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSNpcCascades",
-							"configINI": "Objects:uNpcCascades",
-							"default": 15
+							"gameSetting": "iVSNpcShadows",
+							"configINI": "Objects:bNpcShadows",
+							"default": 1
 						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
 					]
 				},
-				"25": {
+				"19": {
+					"title": "$NpcLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$NpcLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSNpcLastCascade",
+							"configINI": "Objects:uNpcLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"21": {
 					"title": "$NpcMinRadiusScale",
 					"type": 2.5,
 					"enable": 1,
@@ -902,38 +800,39 @@
 						"valueMax": 5
 					}
 				},
-				"27": {
-					"title": "$PlayerCascades",
-					"type": 1,
+				"23": {
+					"title": "$PlayerShadows",
+					"type": 5,
 					"enable": 1,
-					"mouse": "$PlayerCascadesMouse",
+					"mouse": "$PlayerShadowsMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSPlayerCascades",
-							"configINI": "Objects:uPlayerCascades",
-							"default": 15
+							"gameSetting": "iVSPlayerShadows",
+							"configINI": "Objects:bPlayerShadows",
+							"default": 1
 						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
 					]
 				},
-				"29": {
+				"25": {
+					"title": "$PlayerLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$PlayerLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSPlayerLastCascade",
+							"configINI": "Objects:uPlayerLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"27": {
 					"title": "$PlayerMinRadiusScale",
 					"type": 2.5,
 					"enable": 1,
@@ -953,104 +852,214 @@
 					}
 				},
 				"2": {
-					"title": "$HeaderTerrain",
+					"title": "$HeaderTrees",
 					"type": 0,
 					"enable": 1
 				},
 				"4": {
-					"title": "$LandCascades",
-					"type": 1,
+					"title": "$TrunkShadows",
+					"type": 5,
 					"enable": 1,
-					"mouse": "$LandCascadesMouse",
+					"mouse": "$TrunkShadowsMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSLandCascades",
-							"configINI": "Objects:uLandCascades",
-							"default": 15
+							"gameSetting": "iVSTrunkShadows",
+							"configINI": "Objects:bTrunkShadows",
+							"default": 1
 						}
-					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
 					]
 				},
 				"6": {
-					"title": "$LodLandCascades",
-					"type": 1,
+					"title": "$TrunkLastCascade",
+					"type": 2,
 					"enable": 1,
-					"mouse": "$LodLandCascadesMouse",
+					"mouse": "$TrunkLastCascadeMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSLodLandCascades",
-							"configINI": "Objects:uLodLandCascades",
-							"default": 15
+							"gameSetting": "iVSTrunkLastCascade",
+							"configINI": "Objects:uTrunkLastCascade",
+							"default": 3
 						}
 					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
-					]
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
 				},
 				"8": {
-					"title": "$LodObjectCascades",
-					"type": 1,
+					"title": "$TrunkMinRadiusScale",
+					"type": 2.5,
 					"enable": 1,
-					"mouse": "$LodObjectCascadesMouse",
+					"mouse": "$TrunkMinRadiusScaleMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSLodObjectCascades",
-							"configINI": "Objects:uLodObjectCascades",
-							"default": 15
+							"gameSetting": "fVSTrunkMinRadiusScale",
+							"configINI": "Objects:fTrunkMinRadiusScale",
+							"default": 1
 						}
 					],
-					"strings": [
-						"$MaskOff",
-						"$Mask1",
-						"$Mask2",
-						"$Mask3",
-						"$Mask4",
-						"$Mask5",
-						"$Mask6",
-						"$Mask7",
-						"$Mask8",
-						"$Mask9",
-						"$Mask10",
-						"$Mask11",
-						"$Mask12",
-						"$Mask13",
-						"$Mask14",
-						"$Mask15"
-					]
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 5
+					}
 				},
 				"10": {
+					"title": "$LeafShadows",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$LeafShadowsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLeafShadows",
+							"configINI": "Objects:bLeafShadows",
+							"default": 1
+						}
+					]
+				},
+				"12": {
+					"title": "$LeafLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$LeafLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLeafLastCascade",
+							"configINI": "Objects:uLeafLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"14": {
+					"title": "$LeafMinRadiusScale",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$LeafMinRadiusScaleMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSLeafMinRadiusScale",
+							"configINI": "Objects:fLeafMinRadiusScale",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 5
+					}
+				},
+				"16": {
+					"title": "$HeaderTerrain",
+					"type": 0,
+					"enable": 1
+				},
+				"18": {
+					"title": "$LandShadows",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$LandShadowsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLandShadows",
+							"configINI": "Objects:bLandShadows",
+							"default": 1
+						}
+					]
+				},
+				"20": {
+					"title": "$LandLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$LandLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLandLastCascade",
+							"configINI": "Objects:uLandLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"22": {
+					"title": "$LodLandShadows",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$LodLandShadowsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLodLandShadows",
+							"configINI": "Objects:bLodLandShadows",
+							"default": 1
+						}
+					]
+				},
+				"24": {
+					"title": "$LodLandLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$LodLandLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLodLandLastCascade",
+							"configINI": "Objects:uLodLandLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"26": {
+					"title": "$LodObjectShadows",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$LodObjectShadowsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLodObjectShadows",
+							"configINI": "Objects:bLodObjectShadows",
+							"default": 1
+						}
+					]
+				},
+				"28": {
+					"title": "$LodObjectLastCascade",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$LodObjectLastCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSLodObjectLastCascade",
+							"configINI": "Objects:uLodObjectLastCascade",
+							"default": 3
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 3
+					}
+				},
+				"30": {
 					"title": "$LodObjectMinRadiusScale",
 					"type": 2.5,
 					"enable": 1,

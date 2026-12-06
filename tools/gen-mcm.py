@@ -34,6 +34,7 @@ def page(title, left, right, active=False):
     opts = {}
     for i, o in enumerate(left):  opts[str(2 * i + 1)] = o   # coluna da esquerda: chaves ímpares
     for i, o in enumerate(right): opts[str(2 * i + 2)] = o   # coluna da direita: chaves pares
+    assert max(map(int, opts)) <= 36, f"{title}: chave {max(map(int, opts))} (máximo 36, 18 linhas por coluna)"
     return submenu(title, 2, opts, active)
 
 def page1(title, rows, active=False):
@@ -95,30 +96,24 @@ cascades = page("PageCascades", [
 ] + [opt(f"MinRadius{i}", 2.5, f"fVSMinRadius{i}", f"Shadows:fMinRadiusTexels{i}", d, scale=sc)
      for i, (d, sc) in enumerate(min_radius)])
 
-# Por tipo de objeto (v0.3 passo 3, D56): máscara de cascatas (lista de 16, índice = máscara) e multiplicador do
-# tamanho mínimo (terreno e LOD de terreno sem ele).
-masks = ["MaskOff"] + [f"Mask{i}" for i in range(1, 16)]
-def cascades_opt(t, default=15):
-    return opt(f"{t}Cascades", 1, f"iVS{t}Cascades", f"Objects:u{t}Cascades", default, strings=masks)
-def scale_opt(t, default=1):
-    return opt(f"{t}MinRadiusScale", 2.5, f"fVS{t}MinRadiusScale", f"Objects:f{t}MinRadiusScale", default,
-               scale=(2, 0.05, 0, 5))
+# Por tipo de objeto (v0.3 passo 3, D56, D57): liga/desliga, última cascata (0-3, sempre a partir da 0) e multiplicador
+# do tamanho mínimo (terreno e LOD de terreno sem ele).
+def type_opts(t, scale_default=1, scale=True):
+    o = [opt(f"{t}Shadows", 5, f"iVS{t}Shadows", f"Objects:b{t}Shadows", 1),
+         opt(f"{t}LastCascade", 2, f"iVS{t}LastCascade", f"Objects:u{t}LastCascade", 3, scale=(0, 1, 0, 3))]
+    if scale:
+        o.append(opt(f"{t}MinRadiusScale", 2.5, f"fVS{t}MinRadiusScale", f"Objects:f{t}MinRadiusScale", scale_default,
+                     scale=(2, 0.05, 0, 5)))
+    return o
 objects = page("PageObjects", [
     hdr("HeaderObjects"),
-    cascades_opt("Static", 15), scale_opt("Static"),
-    cascades_opt("Dynamic", 15), scale_opt("Dynamic"),
-    hdr("HeaderTrees"),
-    cascades_opt("Trunk", 15), scale_opt("Trunk"),
-    cascades_opt("Leaf", 15), scale_opt("Leaf"),
+] + type_opts("Static") + type_opts("Dynamic") + [
     hdr("HeaderActors"),
-    cascades_opt("Npc", 15), scale_opt("Npc", 0.1),
-    cascades_opt("Player", 15), scale_opt("Player", 0.1),
-], [
+] + type_opts("Npc", 0.1) + type_opts("Player", 0.1), [
+    hdr("HeaderTrees"),
+] + type_opts("Trunk") + type_opts("Leaf") + [
     hdr("HeaderTerrain"),
-    cascades_opt("Land", 15),
-    cascades_opt("LodLand", 15),
-    cascades_opt("LodObject", 15), scale_opt("LodObject"),
-])
+] + type_opts("Land", scale=False) + type_opts("LodLand", scale=False) + type_opts("LodObject"))
 
 appearance = page("PageAppearance", [
     hdr("HeaderLook"),
