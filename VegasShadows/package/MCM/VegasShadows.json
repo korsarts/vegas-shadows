@@ -9,16 +9,120 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 200
+			"version": 201
 		}
 	],
 	"submenus": {
 		"0": {
+			"listTitle": "$PageAbout",
+			"pageTitle": "$PageAbout",
+			"columns": 1,
+			"enable": 1,
+			"active": 1,
+			"options": {
+				"1": {
+					"title": "$AboutDesc1",
+					"type": 0,
+					"enable": 1
+				},
+				"2": {
+					"title": "$AboutDesc2",
+					"type": 0,
+					"enable": 1
+				},
+				"3": {
+					"title": "Version 0.2.1",
+					"type": 0,
+					"enable": 1
+				},
+				"4": {
+					"title": "$HeaderRequirements",
+					"type": 0,
+					"enable": 1
+				},
+				"5": {
+					"title": "$AboutReqNVSE",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"6": {
+					"title": "$AboutReqDR",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"7": {
+					"title": "$AboutReqShaderLoader",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"8": {
+					"title": "$HeaderPages",
+					"type": 0,
+					"enable": 1
+				},
+				"9": {
+					"title": "$AboutPageGeneral",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"10": {
+					"title": "$AboutPageCascades",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"11": {
+					"title": "$AboutPageObjects",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"12": {
+					"title": "$AboutPageAppearance",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"13": {
+					"title": "$AboutPageSunBias",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"14": {
+					"title": "$AboutPageDebug",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"15": {
+					"title": "$HeaderCredits",
+					"type": 0,
+					"enable": 1
+				},
+				"16": {
+					"title": "$AboutCredits1",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				},
+				"17": {
+					"title": "$AboutCredits2",
+					"type": 0,
+					"enable": 1,
+					"indent": 1
+				}
+			}
+		},
+		"1": {
 			"listTitle": "$PageGeneral",
 			"pageTitle": "$PageGeneral",
 			"columns": 2,
 			"enable": 1,
-			"active": 1,
 			"options": {
 				"1": {
 					"title": "$HeaderShadows",
@@ -58,7 +162,12 @@
 						"$Ultra"
 					]
 				},
-				"7": {
+				"2": {
+					"title": "$HeaderQuality",
+					"type": 0,
+					"enable": 1
+				},
+				"4": {
 					"title": "$Resolution",
 					"type": 2,
 					"enable": 1,
@@ -77,7 +186,7 @@
 						"valueMax": 4096
 					}
 				},
-				"9": {
+				"6": {
 					"title": "$Distance",
 					"type": 2.5,
 					"enable": 1,
@@ -96,24 +205,110 @@
 						"valueMax": 30000
 					}
 				},
-				"11": {
-					"title": "$FarInterval",
-					"type": 2.5,
+				"8": {
+					"title": "$StaticCache",
+					"type": 5,
 					"enable": 1,
-					"mouse": "$FarIntervalMouse",
+					"mouse": "$StaticCacheMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSFarCascadeInterval",
-							"configINI": "Shadows:uFarCascadeInterval",
-							"default": 4
+							"gameSetting": "iVSStaticCache",
+							"configINI": "Shadows:bStaticCache",
+							"default": 0
+						}
+					]
+				}
+			}
+		},
+		"2": {
+			"listTitle": "$PageCascades",
+			"pageTitle": "$PageCascades",
+			"columns": 2,
+			"enable": 1,
+			"options": {
+				"1": {
+					"title": "$HeaderCascadeRange",
+					"type": 0,
+					"enable": 1
+				},
+				"3": {
+					"title": "$NearCascade",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$NearCascadeMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSNearCascade",
+							"configINI": "Shadows:fNearCascade",
+							"default": 1000
 						}
 					],
 					"scale": {
 						"valueDecimal": 0,
-						"valueIncrement": 1,
-						"valueMin": 1,
-						"valueMax": 4
+						"valueIncrement": 100,
+						"valueMin": 0,
+						"valueMax": 3000
 					}
+				},
+				"5": {
+					"title": "$Lambda",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$LambdaMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascadeLambda",
+							"configINI": "Shadows:fCascadeLambda",
+							"default": 0.5
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"7": {
+					"title": "$CascadeCenter",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$CascadeCenterMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCascadeCenter",
+							"configINI": "Shadows:uCascadeCenter",
+							"default": 1
+						}
+					],
+					"strings": [
+						"$CenterAhead",
+						"$CenterCamera"
+					]
+				},
+				"9": {
+					"title": "$Handover",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$HandoverMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSHandoverBlend",
+							"configINI": "Shadows:fHandoverBlend",
+							"default": 70
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 10,
+						"valueMin": 0,
+						"valueMax": 500
+					}
+				},
+				"11": {
+					"title": "$HeaderIntervals",
+					"type": 0,
+					"enable": 1
 				},
 				"13": {
 					"title": "$MidInterval",
@@ -135,84 +330,91 @@
 					}
 				},
 				"15": {
-					"title": "$StaticCache",
-					"type": 5,
+					"title": "$FarInterval",
+					"type": 2.5,
 					"enable": 1,
-					"mouse": "$StaticCacheMouse",
+					"mouse": "$FarIntervalMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSStaticCache",
-							"configINI": "Shadows:bStaticCache",
-							"default": 0
+							"gameSetting": "iVSFarCascadeInterval",
+							"configINI": "Shadows:uFarCascadeInterval",
+							"default": 4
 						}
-					]
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 1,
+						"valueMax": 4
+					}
 				},
 				"2": {
-					"title": "$HeaderLook",
+					"title": "$HeaderMinSize",
 					"type": 0,
 					"enable": 1
 				},
 				"4": {
-					"title": "$Darkness",
+					"title": "$MinRadius",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$DarknessMouse",
+					"mouse": "$MinRadiusMouse",
 					"vars": [
 						{
-							"gameSetting": "fVSDarkness",
-							"configINI": "Shadows:fDarkness",
-							"default": 0.6
-						}
-					],
-					"scale": {
-						"valueDecimal": 2,
-						"valueIncrement": 0.05,
-						"valueMin": 0,
-						"valueMax": 1
-					}
-				},
-				"6": {
-					"title": "$SkyTint",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$SkyTintMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSSkyTint",
-							"configINI": "Shadows:fSkyTint",
-							"default": 0.5
-						}
-					],
-					"scale": {
-						"valueDecimal": 2,
-						"valueIncrement": 0.05,
-						"valueMin": 0,
-						"valueMax": 1
-					}
-				},
-				"8": {
-					"title": "$BackFace",
-					"type": 1,
-					"enable": 1,
-					"mouse": "$BackFaceMouse",
-					"vars": [
-						{
-							"gameSetting": "iVSBackFace",
-							"configINI": "Shadows:uBackFace",
+							"gameSetting": "fVSMinRadiusTexels",
+							"configINI": "Shadows:fMinRadiusTexels",
 							"default": 2
 						}
 					],
-					"strings": [
-						"$BackFaceMap",
-						"$BackFaceLit",
-						"$BackFaceShadow"
-					]
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 0.5,
+						"valueMax": 10
+					}
+				},
+				"6": {
+					"title": "$MidMinRadius",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$MidMinRadiusMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSMidMinRadiusTexels",
+							"configINI": "Shadows:fMidMinRadiusTexels",
+							"default": 4
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.5,
+						"valueMin": 1,
+						"valueMax": 20
+					}
+				},
+				"8": {
+					"title": "$FarMinRadius",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$FarMinRadiusMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSFarMinRadiusTexels",
+							"configINI": "Shadows:fFarMinRadiusTexels",
+							"default": 30
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 5,
+						"valueMin": 5,
+						"valueMax": 100
+					}
 				}
 			}
 		},
-		"1": {
-			"listTitle": "$PageCasters",
-			"pageTitle": "$PageCasters",
+		"3": {
+			"listTitle": "$PageObjects",
+			"pageTitle": "$PageObjects",
 			"columns": 2,
 			"enable": 1,
 			"options": {
@@ -260,63 +462,6 @@
 					]
 				},
 				"7": {
-					"title": "$MinRadius",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$MinRadiusMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSMinRadiusTexels",
-							"configINI": "Shadows:fMinRadiusTexels",
-							"default": 2
-						}
-					],
-					"scale": {
-						"valueDecimal": 1,
-						"valueIncrement": 0.5,
-						"valueMin": 0.5,
-						"valueMax": 10
-					}
-				},
-				"9": {
-					"title": "$MidMinRadius",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$MidMinRadiusMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSMidMinRadiusTexels",
-							"configINI": "Shadows:fMidMinRadiusTexels",
-							"default": 4
-						}
-					],
-					"scale": {
-						"valueDecimal": 1,
-						"valueIncrement": 0.5,
-						"valueMin": 1,
-						"valueMax": 20
-					}
-				},
-				"11": {
-					"title": "$FarMinRadius",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$FarMinRadiusMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSFarMinRadiusTexels",
-							"configINI": "Shadows:fFarMinRadiusTexels",
-							"default": 30
-						}
-					],
-					"scale": {
-						"valueDecimal": 0,
-						"valueIncrement": 5,
-						"valueMin": 5,
-						"valueMax": 100
-					}
-				},
-				"13": {
 					"title": "$ActorMinRadius",
 					"type": 2.5,
 					"enable": 1,
@@ -399,45 +544,45 @@
 				}
 			}
 		},
-		"2": {
-			"listTitle": "$PageAdvanced",
-			"pageTitle": "$PageAdvanced",
+		"4": {
+			"listTitle": "$PageAppearance",
+			"pageTitle": "$PageAppearance",
 			"columns": 2,
 			"enable": 1,
 			"options": {
 				"1": {
-					"title": "$HeaderCascades",
+					"title": "$HeaderLook",
 					"type": 0,
 					"enable": 1
 				},
 				"3": {
-					"title": "$NearCascade",
+					"title": "$Darkness",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$NearCascadeMouse",
+					"mouse": "$DarknessMouse",
 					"vars": [
 						{
-							"gameSetting": "fVSNearCascade",
-							"configINI": "Shadows:fNearCascade",
-							"default": 1000
+							"gameSetting": "fVSDarkness",
+							"configINI": "Shadows:fDarkness",
+							"default": 0.6
 						}
 					],
 					"scale": {
-						"valueDecimal": 0,
-						"valueIncrement": 100,
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
 						"valueMin": 0,
-						"valueMax": 3000
+						"valueMax": 1
 					}
 				},
 				"5": {
-					"title": "$Lambda",
+					"title": "$SkyTint",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$LambdaMouse",
+					"mouse": "$SkyTintMouse",
 					"vars": [
 						{
-							"gameSetting": "fVSCascadeLambda",
-							"configINI": "Shadows:fCascadeLambda",
+							"gameSetting": "fVSSkyTint",
+							"configINI": "Shadows:fSkyTint",
 							"default": 0.5
 						}
 					],
@@ -449,42 +594,29 @@
 					}
 				},
 				"7": {
-					"title": "$CascadeCenter",
+					"title": "$BackFace",
 					"type": 1,
 					"enable": 1,
-					"mouse": "$CascadeCenterMouse",
+					"mouse": "$BackFaceMouse",
 					"vars": [
 						{
-							"gameSetting": "iVSCascadeCenter",
-							"configINI": "Shadows:uCascadeCenter",
-							"default": 1
+							"gameSetting": "iVSBackFace",
+							"configINI": "Shadows:uBackFace",
+							"default": 2
 						}
 					],
 					"strings": [
-						"$CenterAhead",
-						"$CenterCamera"
+						"$BackFaceMap",
+						"$BackFaceLit",
+						"$BackFaceShadow"
 					]
 				},
-				"9": {
-					"title": "$Handover",
-					"type": 2.5,
-					"enable": 1,
-					"mouse": "$HandoverMouse",
-					"vars": [
-						{
-							"gameSetting": "fVSHandoverBlend",
-							"configINI": "Shadows:fHandoverBlend",
-							"default": 70
-						}
-					],
-					"scale": {
-						"valueDecimal": 0,
-						"valueIncrement": 10,
-						"valueMin": 0,
-						"valueMax": 500
-					}
+				"2": {
+					"title": "$HeaderFiltering",
+					"type": 0,
+					"enable": 1
 				},
-				"11": {
+				"4": {
 					"title": "$BlurSharpness",
 					"type": 2.5,
 					"enable": 1,
@@ -503,12 +635,7 @@
 						"valueMax": 200
 					}
 				},
-				"13": {
-					"title": "$HeaderSun",
-					"type": 0,
-					"enable": 1
-				},
-				"15": {
+				"6": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,
@@ -526,8 +653,21 @@
 						"valueMin": 0,
 						"valueMax": 0.95
 					}
+				}
+			}
+		},
+		"5": {
+			"listTitle": "$PageSunBias",
+			"pageTitle": "$PageSunBias",
+			"columns": 2,
+			"enable": 1,
+			"options": {
+				"1": {
+					"title": "$HeaderSun",
+					"type": 0,
+					"enable": 1
 				},
-				"17": {
+				"3": {
 					"title": "$QuantizeSun",
 					"type": 5,
 					"enable": 1,
@@ -540,7 +680,7 @@
 						}
 					]
 				},
-				"19": {
+				"5": {
 					"title": "$SunStep",
 					"type": 2.5,
 					"enable": 1,
@@ -559,7 +699,7 @@
 						"valueMax": 45
 					}
 				},
-				"21": {
+				"7": {
 					"title": "$SunGlide",
 					"type": 2.5,
 					"enable": 1,
@@ -678,7 +818,7 @@
 				}
 			}
 		},
-		"3": {
+		"6": {
 			"listTitle": "$PageDebug",
 			"pageTitle": "$PageDebug",
 			"columns": 2,

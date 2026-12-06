@@ -38,7 +38,8 @@ To uninstall, remove the mod. Nothing is written to your save.
 
 Every option can be changed while playing, in three ways:
 
-- **MCM:** *Vegas Shadows*, with the pages General, Casters, Advanced and Debug.
+- **MCM:** *Vegas Shadows*. The first page describes the mod; the options are on the pages General, Cascades,
+  Objects, Appearance, Sun and Bias, and Debug.
 - **INI:** `Data\NVSE\Plugins\VegasShadows.ini`, read at startup. Each key is commented.
 - **Console:** `SetGS <name> <value>`, for example `SetGS fVSDistance 12000`. The game setting name of each option
   is written next to it in the INI.
@@ -59,7 +60,7 @@ frames, taking turns (Middle and Far Cascade Interval).
 
 Two options stay outside the presets:
 
-- **Far Cascades Center** (`iVSCascadeCenter`, Advanced page): the three far cascades are centered on the camera
+- **Far Cascades Center** (`iVSCascadeCenter`, Cascades page): the three far cascades are centered on the camera
   by default, so turning the camera does not force them to redraw. Centering them ahead of the camera is slightly
   sharper and a little cheaper while standing still, but every camera turn redraws them.
 - **Static Cache** (`iVSStaticCache`, General page, experimental, off by default): keeps the shadows of buildings,

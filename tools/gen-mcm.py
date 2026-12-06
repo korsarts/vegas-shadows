@@ -2,11 +2,17 @@
 # Gera VegasShadows/package/MCM/VegasShadows.json (formato do MCM Extender, modelo do VPAO).
 # Uso: tools/gen-mcm.py VegasShadows/package/MCM/VegasShadows.json <versão inteira mínima da DLL>
 # Toda chave "$X" usada aqui precisa existir em package/MCM/Translations/VegasShadows.ini (só inglês).
+# Limite do MCM Extender: no máximo 36 opções por página (MenuReset.gek: SetMCMFloatMass 1 1 36).
 import json, sys
 VERSION = int(sys.argv[2])
 out = sys.argv[1]
 
 def hdr(t): return {"title": "$" + t, "type": 0, "enable": 1}
+def text(t, indent=0, literal=False):
+    # Linha de texto (tipo 0). Título sem "$" é mostrado literal pelo MCM Extender.
+    o = {"title": t if literal else "$" + t, "type": 0, "enable": 1}
+    if indent: o["indent"] = indent
+    return o
 def opt(t, typ, gs, ini, default, scale=None, strings=None, suffix=None):
     o = {"title": "$" + t, "type": typ, "enable": 1, "mouse": "$" + t + "Mouse",
          "vars": [{"gameSetting": gs, "configINI": ini, "default": default}]}
@@ -17,38 +23,76 @@ def opt(t, typ, gs, ini, default, scale=None, strings=None, suffix=None):
     if suffix: o["suffix"] = suffix
     return o
 
-def page(title, left, right, active=False):
-    sm = {"listTitle": "$" + title, "pageTitle": "$" + title, "columns": 2, "enable": 1}
+def submenu(title, columns, opts, active):
+    sm = {"listTitle": "$" + title, "pageTitle": "$" + title, "columns": columns, "enable": 1}
     if active: sm["active"] = 1
+    sm["options"] = opts
+    assert len(opts) <= 36, f"{title}: {len(opts)} opções (máximo 36)"
+    return sm
+
+def page(title, left, right, active=False):
     opts = {}
     for i, o in enumerate(left):  opts[str(2 * i + 1)] = o   # coluna da esquerda: chaves ímpares
     for i, o in enumerate(right): opts[str(2 * i + 2)] = o   # coluna da direita: chaves pares
-    sm["options"] = opts
-    return sm
+    return submenu(title, 2, opts, active)
+
+def page1(title, rows, active=False):
+    # Uma coluna: chaves 1..N em sequência.
+    return submenu(title, 1, {str(i + 1): o for i, o in enumerate(rows)}, active)
+
+version_str = f"Version {VERSION // 10000}.{VERSION // 100 % 100}.{VERSION % 100}"
+
+about = page1("PageAbout", [
+    text("AboutDesc1"),
+    text("AboutDesc2"),
+    text(version_str, literal=True),
+    hdr("HeaderRequirements"),
+    text("AboutReqNVSE", indent=1),
+    text("AboutReqDR", indent=1),
+    text("AboutReqShaderLoader", indent=1),
+    hdr("HeaderPages"),
+    text("AboutPageGeneral", indent=1),
+    text("AboutPageCascades", indent=1),
+    text("AboutPageObjects", indent=1),
+    text("AboutPageAppearance", indent=1),
+    text("AboutPageSunBias", indent=1),
+    text("AboutPageDebug", indent=1),
+    hdr("HeaderCredits"),
+    text("AboutCredits1", indent=1),
+    text("AboutCredits2", indent=1),
+], active=True)
 
 general = page("PageGeneral", [
     hdr("HeaderShadows"),
     opt("Enable", 5, "iVSEnabled", "General:bEnabled", 1),
     opt("Preset", 1, "iVSPreset", "General:uPreset", 3, strings=["Custom", "Low", "Medium", "High", "Ultra"]),
+], [
+    hdr("HeaderQuality"),
     opt("Resolution", 2, "iVSCascadeRes", "Shadows:uCascadeResolution", 2048, scale=(0, 1024, 1024, 4096)),
     opt("Distance", 2.5, "fVSDistance", "Shadows:fDistance", 10000, scale=(0, 500, 3000, 30000)),
-    opt("FarInterval", 2.5, "iVSFarCascadeInterval", "Shadows:uFarCascadeInterval", 4, scale=(0, 1, 1, 4)),
-    opt("MidInterval", 2.5, "iVSMidCascadeInterval", "Shadows:uMidCascadeInterval", 2, scale=(0, 1, 1, 2)),
     opt("StaticCache", 5, "iVSStaticCache", "Shadows:bStaticCache", 0),
-], [
-    hdr("HeaderLook"),
-    opt("Darkness", 2.5, "fVSDarkness", "Shadows:fDarkness", 0.6, scale=(2, 0.05, 0, 1)),
-    opt("SkyTint", 2.5, "fVSSkyTint", "Shadows:fSkyTint", 0.5, scale=(2, 0.05, 0, 1)),
-    opt("BackFace", 1, "iVSBackFace", "Shadows:uBackFace", 2, strings=["BackFaceMap", "BackFaceLit", "BackFaceShadow"]),
-], active=True)
+])
 
-casters = page("PageCasters", [
-    hdr("HeaderObjects"),
-    opt("Actors", 1, "iVSActorShadows", "Shadows:uActorShadows", 3, strings=["None", "ActorsNPCs", "ActorsPlayer", "Both"]),
-    opt("Trees", 1, "iVSTreeShadows", "Shadows:uTreeShadows", 3, strings=["None", "TreesTrunks", "TreesLeaves", "Both"]),
+cascades = page("PageCascades", [
+    hdr("HeaderCascadeRange"),
+    opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
+    opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
+    opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
+    opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
+    hdr("HeaderIntervals"),
+    opt("MidInterval", 2.5, "iVSMidCascadeInterval", "Shadows:uMidCascadeInterval", 2, scale=(0, 1, 1, 2)),
+    opt("FarInterval", 2.5, "iVSFarCascadeInterval", "Shadows:uFarCascadeInterval", 4, scale=(0, 1, 1, 4)),
+], [
+    hdr("HeaderMinSize"),
     opt("MinRadius", 2.5, "fVSMinRadiusTexels", "Shadows:fMinRadiusTexels", 2, scale=(1, 0.5, 0.5, 10)),
     opt("MidMinRadius", 2.5, "fVSMidMinRadiusTexels", "Shadows:fMidMinRadiusTexels", 4, scale=(1, 0.5, 1, 20)),
     opt("FarMinRadius", 2.5, "fVSFarMinRadiusTexels", "Shadows:fFarMinRadiusTexels", 30, scale=(0, 5, 5, 100)),
+])
+
+objects = page("PageObjects", [
+    hdr("HeaderObjects"),
+    opt("Actors", 1, "iVSActorShadows", "Shadows:uActorShadows", 3, strings=["None", "ActorsNPCs", "ActorsPlayer", "Both"]),
+    opt("Trees", 1, "iVSTreeShadows", "Shadows:uTreeShadows", 3, strings=["None", "TreesTrunks", "TreesLeaves", "Both"]),
     opt("ActorMinRadius", 2.5, "fVSActorMinRadiusTexels", "Shadows:fActorMinRadiusTexels", 3, scale=(1, 0.5, 0, 20)),
 ], [
     hdr("HeaderTerrain"),
@@ -57,15 +101,19 @@ casters = page("PageCasters", [
     opt("LodObjects", 2, "iVSLodObjects", "Shadows:uLodObjectCascades", 4, scale=(0, 1, 0, 4)),
 ])
 
-advanced = page("PageAdvanced", [
-    hdr("HeaderCascades"),
-    opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
-    opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
-    opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
-    opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
+appearance = page("PageAppearance", [
+    hdr("HeaderLook"),
+    opt("Darkness", 2.5, "fVSDarkness", "Shadows:fDarkness", 0.6, scale=(2, 0.05, 0, 1)),
+    opt("SkyTint", 2.5, "fVSSkyTint", "Shadows:fSkyTint", 0.5, scale=(2, 0.05, 0, 1)),
+    opt("BackFace", 1, "iVSBackFace", "Shadows:uBackFace", 2, strings=["BackFaceMap", "BackFaceLit", "BackFaceShadow"]),
+], [
+    hdr("HeaderFiltering"),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),
-    hdr("HeaderSun"),
     opt("Temporal", 2.5, "fVSTemporal", "Shadows:fTemporal", 0.9, scale=(2, 0.05, 0, 0.95)),
+])
+
+sunbias = page("PageSunBias", [
+    hdr("HeaderSun"),
     opt("QuantizeSun", 5, "iVSQuantizeSun", "Shadows:bQuantizeSun", 0),
     opt("SunStep", 2.5, "fVSSunStep", "Shadows:fSunStep", 15, scale=(0, 1, 1, 45)),
     opt("SunGlide", 2.5, "fVSSunGlide", "Shadows:fSunGlide", 3, scale=(1, 0.5, 0, 10)),
@@ -88,6 +136,7 @@ debug = page("PageDebug", [
     opt("FrameStats", 5, "iVSFrameStats", "Debug:bFrameStats", 1),
 ])
 
+pages = [about, general, cascades, objects, appearance, sunbias, debug]
 doc = {
     "modName": "VegasShadows",
     "displayName": "$modDisplayName",
@@ -96,7 +145,7 @@ doc = {
     "minMCMVersion": 1.00,
     "minModVersion": 1.00,
     "requirements": [{"type": "dll", "file": "Vegas Shadows", "version": VERSION}],
-    "submenus": {"0": general, "1": casters, "2": advanced, "3": debug},
+    "submenus": {str(i): p for i, p in enumerate(pages)},
 }
 with open(out, "w", encoding="utf-8", newline="\r\n") as f:
     json.dump(doc, f, indent="\t", ensure_ascii=False)
