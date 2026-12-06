@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 300
+			"version": 304
 		}
 	],
 	"submenus": {
@@ -31,7 +31,7 @@
 					"enable": 1
 				},
 				"3": {
-					"title": "Version 0.3.0",
+					"title": "Version 0.3.4",
 					"type": 0,
 					"enable": 1
 				},
@@ -850,6 +850,29 @@
 						"valueMin": 0,
 						"valueMax": 5
 					}
+				},
+				"29": {
+					"title": "$FirstPersonBody",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$FirstPersonBodyMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSFirstPersonBody",
+							"configINI": "Objects:uFirstPersonBody",
+							"default": 7
+						}
+					],
+					"strings": [
+						"$BodyNone",
+						"$BodyHead",
+						"$BodyArms",
+						"$BodyHeadArms",
+						"$BodyWeapon",
+						"$BodyHeadWeapon",
+						"$BodyArmsWeapon",
+						"$BodyAll"
+					]
 				},
 				"2": {
 					"title": "$HeaderTrees",

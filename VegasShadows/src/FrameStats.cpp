@@ -39,6 +39,9 @@ struct Counters {
 	uint64_t ullRejected[CasterWalk::kReject_Count];
 	uint64_t ullPerCascade[kCascadeCount];
 	uint64_t ullAlphaTested, ullLand, ullSkinned, ullActors, ullBranches, ullLeaves;
+	// Jogador em 1ª pessoa (v0.4 passo 2): frames com ossos restaurados e somas por frame.
+	uint32_t uiBodyFrames;
+	uint64_t ullBodyRoots[3], ullBodyUnknown, ullBodyNodes, ullBodyRigid, ullBodyBlend, ullBodySkinned;
 	uint64_t ullLandPath[12];  // LandStats sem o vetor de descartes, na ordem da struct
 	uint64_t ullLandRejected[CasterWalk::kReject_Count];
 	uint64_t ullLodPath[CasterWalk::kLodPathCount];  // LodStats sem o vetor de descartes, na ordem da struct
@@ -380,6 +383,14 @@ void FlushIfDue(uint32_t auiFrame) {
 		_MESSAGE("[sombra] alpha test %.0f, terreno %.0f, LOD terreno %.0f, LOD objetos %.0f, atores %.1f (skinned %.0f), troncos %.0f, folhas %.0f | por cascata (média por redesenho): %.0f / %.0f / %.0f / %.0f | CPU ms: travessia %.2f (máx %.2f), atlas %.2f (máx %.2f)",
 		         c.ullAlphaTested / n, c.ullLand / n, c.ullLodPath[6] / n, c.ullLodObjPath[6] / n, c.ullActors / n, c.ullSkinned / n, c.ullBranches / n, c.ullLeaves / n, PerRedraw(c, 0), PerRedraw(c, 1), PerRedraw(c, 2), PerRedraw(c, 3),
 		         c.dWalkMs / n, c.fMaxWalkMs, c.dDrawMs / n, c.fMaxDrawMs);
+		if (c.uiBodyFrames) {
+			const double b = double(c.uiBodyFrames);
+			_MESSAGE("[sombra] jogador: %u frames com ossos restaurados ou cabelo | médias: raízes cabeça %.2f, braços %.2f,"
+			         " arma %.2f, desconhecidas %.2f | nós restaurados %.1f | peças restauradas aceitas: rígidas %.1f, skinned %.1f |"
+			         " FaceGen com alpha test %.1f", c.uiBodyFrames, c.ullBodyRoots[0] / b, c.ullBodyRoots[1] / b,
+			         c.ullBodyRoots[2] / b, c.ullBodyUnknown / b, c.ullBodyNodes / b, c.ullBodyRigid / b, c.ullBodySkinned / b,
+			         c.ullBodyBlend / b);
+		}
 		const uint64_t* l = c.ullLandPath;
 		const uint64_t* r = c.ullLandRejected;
 		_MESSAGE("[terreno] médias: células %.1f (sem raiz %.1f, poucos filhos %.1f, sem nó do terreno %.1f, culled %.1f,"
@@ -599,6 +610,16 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 	c.ullActors      += arStats.uiActors;
 	c.ullBranches    += arStats.uiBranches;
 	c.ullLeaves      += arStats.uiLeaves;
+	if (arStats.uiPlayerNodes || arStats.uiPlayerUnknownRoots || arStats.uiPlayerBlend) {
+		c.uiBodyFrames++;
+		for (uint32_t i = 0; i < 3; i++)
+			c.ullBodyRoots[i] += arStats.uiPlayerRoots[i];
+		c.ullBodyUnknown += arStats.uiPlayerUnknownRoots;
+		c.ullBodyNodes   += arStats.uiPlayerNodes;
+		c.ullBodyRigid   += arStats.uiPlayerRigid;
+		c.ullBodyBlend   += arStats.uiPlayerBlend;
+		c.ullBodySkinned += arStats.uiPlayerSkinned;
+	}
 	c.dWalkMs   += afWalkMs;
 	c.dDrawMs   += afDrawMs;
 	c.fMaxWalkMs = fmaxf(c.fMaxWalkMs, afWalkMs);

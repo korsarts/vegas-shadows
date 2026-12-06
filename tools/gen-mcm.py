@@ -109,7 +109,11 @@ objects = page("PageObjects", [
     hdr("HeaderObjects"),
 ] + type_opts("Static") + type_opts("Dynamic") + [
     hdr("HeaderActors"),
-] + type_opts("Npc", 0.1) + type_opts("Player", 0.1), [
+] + type_opts("Npc", 0.1) + type_opts("Player", 0.1) + [
+    opt("FirstPersonBody", 1, "iVSFirstPersonBody", "Objects:uFirstPersonBody", 7,
+        strings=["BodyNone", "BodyHead", "BodyArms", "BodyHeadArms", "BodyWeapon", "BodyHeadWeapon", "BodyArmsWeapon",
+                 "BodyAll"]),
+], [
     hdr("HeaderTrees"),
 ] + type_opts("Trunk") + type_opts("Leaf") + [
     hdr("HeaderTerrain"),

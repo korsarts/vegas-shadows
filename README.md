@@ -81,6 +81,10 @@ animated parts), NPCs and creatures, the player, tree trunks, tree leaves, terra
 - **Minimum size:** multiplies the minimum size of each cascade for that type (1 = the same, 0 = no size test).
   Terrain and LOD terrain have no size test.
 
+The player also has **First-Person Body** (`iVSFirstPersonBody`): in first person with Enhanced Camera, the head (with
+hair and hat), the arms and the third-person weapon that the camera hides still cast the player's shadow. This only
+changes the shadow, never the body you see; the arms follow the third-person pose.
+
 The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
 
 - **Far Cascades Center** (`iVSCascadeCenter`, Cascades page): the three far cascades are centered on the camera

@@ -143,6 +143,13 @@ struct Stats {
 	uint32_t uiDynamicRefs[kDyn_Count];               // refs de célula percorridas, por motivo de dinâmica
 	uint32_t uiRefTypes[256];                         // refs de célula percorridas, por tipo do form base
 	uint32_t uiActorSmall[2][kCascadeCount];          // peças de ator podadas por tamanho, por cascata: [0] rígidas, [1] skinned
+	// Jogador em 1ª pessoa (v0.4 passo 2): geometrias aceitas com o mundo restaurado (uma vez cada).
+	uint32_t uiPlayerRigid;                           // rígidas sob osso restaurado
+	uint32_t uiPlayerBlend;                           // FaceGen do jogador com alpha blend desenhado com alpha test (cabelo; 1ª e 3ª pessoa)
+	uint32_t uiPlayerSkinned;                         // skinned do jogador com a paleta restaurada
+	uint32_t uiPlayerRoots[3];                        // raízes restauradas: cabeça, braços, arma (PlayerBody)
+	uint32_t uiPlayerUnknownRoots;                    // colapsados de nome desconhecido (não restaurados)
+	uint32_t uiPlayerNodes;                           // nós e geometrias na tabela do PlayerBody
 	// v0.2, passo 4 (só com iVSFrameStats; zero na sonda).
 	uint32_t uiDynGeo[kCascadeCount][kDynGeo_Count];  // geometrias dinâmicas de refs de célula por motivo
 	uint32_t uiStaticOld[kCascadeCount];              // estáticas pelo critério da 0.1.10 (qualquer controlador = dinâmica)
@@ -181,6 +188,10 @@ enum CasterKind : uint8_t {
 // fMorph: só no LOD de terreno, fMorphDistance da BSShaderPPLightingProperty.
 // pBuffer: NiGeometryBufferData da geometria (chave de ordenação, D42); nulo no skinned (partições).
 // eSource: origem (estatística e pass de LOD do CasterDraw).
+// ucFlags: kCasterFlag_*.
+enum CasterFlag : uint8_t {
+	kCasterFlag_Restored = 1,  // jogador em 1ª pessoa (v0.4): world ou ossos pelo PlayerBody (mundo restaurado)
+};
 struct Caster {
 	NiGeometry*            pGeometry;
 	IDirect3DBaseTexture9* pAlphaTexture;
@@ -189,6 +200,7 @@ struct Caster {
 	float                  fMorph;
 	const void*            pBuffer;
 	CasterSource           eSource;
+	uint8_t                ucFlags;
 };
 
 using CasterLists = std::vector<Caster>[kCascadeCount];

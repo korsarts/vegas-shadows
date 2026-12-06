@@ -25,6 +25,7 @@ CustomGameSetting fBlurSharpness;
 CustomGameSetting bTypeShadows[kObj_Count];
 CustomGameSetting uTypeLastCascade[kObj_Count];
 CustomGameSetting fTypeScale[kObj_Count];
+CustomGameSetting uFirstPersonBody;
 CustomGameSetting uBackFace;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
@@ -352,6 +353,7 @@ void Load() {
 	}
 	if (uiMigrated)
 		_MESSAGE("INI: %u chaves de [Objects] criadas a partir das antigas ou dos padrões (0.2.4, D56, D57).", uiMigrated);
+	uFirstPersonBody.Initialize("iVSFirstPersonBody", ReadUInt(kObjects, "uFirstPersonBody", 7));  // v0.4, D60
 	uBackFace.Initialize("iVSBackFace", ReadUInt("Shadows", "uBackFace", 2));
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 0) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
@@ -389,6 +391,7 @@ void Load() {
 	         "%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f", fTypeScale[kObj_Static].Float(), fTypeScale[kObj_Dynamic].Float(),
 	         fTypeScale[kObj_Npc].Float(), fTypeScale[kObj_Player].Float(), fTypeScale[kObj_Trunk].Float(),
 	         fTypeScale[kObj_Leaf].Float(), fTypeScale[kObj_LodObject].Float());
+	_MESSAGE("  iVSFirstPersonBody=%u (1 cabeça, 2 braços, 4 arma)", FirstPersonBody());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),
 	         fSunStep.Float(), fSunGlide.Float(), fTemporal.Float(), uBackFace.UInt());
 	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f fVSSlopeMin=%.2f",

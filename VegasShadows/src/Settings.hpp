@@ -66,6 +66,7 @@ enum ObjectType : uint32_t {
 extern CustomGameSetting bTypeShadows[kObj_Count];     // iVS<Tipo>Shadows: 1 = o tipo faz sombra (D57)
 extern CustomGameSetting uTypeLastCascade[kObj_Count]; // iVS<Tipo>LastCascade: última cascata (0-3) em que o tipo faz sombra, sempre a partir da 0 (D57)
 extern CustomGameSetting fTypeScale[kObj_Count];    // fVS<Tipo>MinRadiusScale: multiplicador de fVSMinRadius0..3 (0 = sem teste); sem Initialize no terreno e no LOD de terreno
+extern CustomGameSetting uFirstPersonBody; // iVSFirstPersonBody: jogador em 1ª pessoa com o EC, partes restauradas na sombra: 1 cabeça, 2 braços, 4 arma de 3ª pessoa (v0.4, D60)
 extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
@@ -132,6 +133,7 @@ inline bool Skip(uint32_t auiBit) { return (uDebugSkip.UInt() & auiBit) != 0; }
 inline uint32_t DumpStage() { return uDump.UInt(); }
 inline void     SetDumpStage(uint32_t auiStage) { uDump.uValue.u = auiStage; }
 // Dump do jogador (v0.4 passo 1): de um disparo; a travessia loga e volta a opção para 0.
+inline uint32_t FirstPersonBody() { return uFirstPersonBody.UInt() & 7u; }
 inline bool DumpPlayer() { return uDumpPlayer.UInt() != 0; }
 inline void ClearDumpPlayer() { uDumpPlayer.uValue.u = 0; }
 

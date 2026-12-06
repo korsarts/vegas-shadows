@@ -1,5 +1,6 @@
 #include "CasterDraw.hpp"
 #include "GpuTimer.hpp"
+#include "PlayerBody.hpp"
 #include "Settings.hpp"
 
 #include "Game/World.hpp"
@@ -71,8 +72,9 @@ bool HasSkinShaders() {
 // no .rdata do jogo (0x00FDF000-0x01183000), onde ficam todas as vtables da engine.
 // noinline e chamada de dentro do __try de ComputePalette: o clang-cl (/EHsc) só protege as chamadas
 // feitas dentro do __try, não os acessos do próprio corpo.
+// abRestored: jogador em 1ª pessoa (v0.4 passo 2): osso na tabela do PlayerBody usa o mundo restaurado.
 __declspec(noinline) bool ComputePaletteImpl(NiSkinInstance* apSkin, NiSkinPartition::Partition* apPart,
-                                             const NiPoint3* apCamPos, float* apOut) {
+                                             const NiPoint3* apCamPos, float* apOut, bool abRestored) {
 	{
 		NiSkinData* pData = apSkin->m_spSkinData.m_pObject;
 		if (!pData || !pData->m_pkBoneData || !apSkin->m_ppkBones)
@@ -87,7 +89,8 @@ __declspec(noinline) bool ComputePaletteImpl(NiSkinInstance* apSkin, NiSkinParti
 			const uintptr_t uiVTable = *reinterpret_cast<const uintptr_t*>(pBone);
 			if (uiVTable < 0x00FDF000u || uiVTable >= 0x01183000u)
 				return false;
-			const NiTransform& a = pBone->m_kWorld;
+			const NiTransform* pRestored = abRestored ? PlayerBody::Find(pBone) : nullptr;
+			const NiTransform& a = pRestored ? *pRestored : pBone->m_kWorld;
 			const NiTransform& b = pData->m_pkBoneData[g].m_kSkinToBone;
 			const float fScale = a.m_fScale * b.m_fScale;
 			const float fPos[3] = { a.m_Translate.x - apCamPos->x, a.m_Translate.y - apCamPos->y,
@@ -111,9 +114,9 @@ __declspec(noinline) bool ComputePaletteImpl(NiSkinInstance* apSkin, NiSkinParti
 }
 
 bool ComputePalette(NiSkinInstance* apSkin, NiSkinPartition::Partition* apPart, const NiPoint3* apCamPos,
-                    float* apOut) {
+                    float* apOut, bool abRestored) {
 	__try {
-		return ComputePaletteImpl(apSkin, apPart, apCamPos, apOut);
+		return ComputePaletteImpl(apSkin, apPart, apCamPos, apOut, abRestored);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {
 		return false;
@@ -375,14 +378,17 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 		return true;
 	};
 
-	auto DrawCaster = [&](NiGeometry* pGeo) {
+	auto DrawCaster = [&](const CasterWalk::Caster& c) {
+		NiGeometry*           pGeo  = c.pGeometry;
 		NiGeometryData*       pData = pGeo->GetModelData();
 		NiGeometryBufferData* pBuff = pData ? pData->m_pkBuffData : nullptr;
 		if (!BindBuffer(pBuff))
 			return;
 
+		// Peça sob osso restaurado do jogador em 1ª pessoa (v0.4 passo 2): o mundo do PlayerBody.
+		const NiTransform* pRestored = (c.ucFlags & CasterWalk::kCasterFlag_Restored) ? PlayerBody::Find(pGeo) : nullptr;
 		D3DXMATRIX kWorld;
-		BuildWorld(pGeo->m_kWorld, arCamPos, kWorld);
+		BuildWorld(pRestored ? *pRestored : pGeo->m_kWorld, arCamPos, kWorld);
 		pDevice->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&kWorld), 4);
 
 		// A função do jogo zera os dirty flags como se tivesse desenhado o objeto de verdade.
@@ -403,7 +409,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	// arCamPos, igual em todos os lotes). afnSetBatch liga o lote b (viewport, c4, PS c0) quando ele muda.
 	float fPalette[kMaxBones * 12];
 	LONGLONG llPaletteTicks = 0;  // QPC acumulado nas ComputePalette (v0.2, passo 3: separa a paleta do draw)
-	auto DrawSkinned = [&](NiGeometry* pGeo, uint32_t auiBatchMask, auto&& afnSetBatch) {
+	auto DrawSkinned = [&](NiGeometry* pGeo, bool abRestored, uint32_t auiBatchMask, auto&& afnSetBatch) {
 		NiSkinInstance*  pSkin = pGeo->GetSkinInstance();
 		NiSkinPartition* pPart = pSkin ? pSkin->m_spSkinPartition.m_pObject : nullptr;
 		if (!pPart || !pPart->m_pkPartitions)
@@ -429,7 +435,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			arStats.uiPalettes++;
 			LARGE_INTEGER kP0, kP1;
 			QueryPerformanceCounter(&kP0);
-			const bool bPalette = ComputePalette(pSkin, &kPart, &arCamPos, fPalette);
+			const bool bPalette = ComputePalette(pSkin, &kPart, &arCamPos, fPalette, abRestored);
 			QueryPerformanceCounter(&kP1);
 			llPaletteTicks += kP1.QuadPart - kP0.QuadPart;
 			if (!bPalette)
@@ -528,7 +534,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	pState->SetPixelShader(spPixelShader->m_hShader, false);
 	ForEach([&](const CasterWalk::Caster& c) {
 		return c.eKind == CasterWalk::kKind_Static && IsCell(c) && (!c.pAlphaTexture || !bAlpha);
-	}, [&](const CasterWalk::Caster& c) { DrawCaster(c.pGeometry); });
+	}, [&](const CasterWalk::Caster& c) { DrawCaster(c); });
 	if (bAlpha) {
 		bool bAlphaPass = false;
 		ForEach([&](const CasterWalk::Caster& c) {
@@ -539,7 +545,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				SetAlphaShaders();
 			}
 			pState->SetTexture(0, c.pAlphaTexture);
-			DrawCaster(c.pGeometry);
+			DrawCaster(c);
 		});
 	}
 	EndPass(kPass_Static, uiBefore);
@@ -551,7 +557,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	pState->SetPixelShader(spPixelShader->m_hShader, false);
 	ForEach([&](const CasterWalk::Caster& c) {
 		return c.eKind == CasterWalk::kKind_Static && c.eSource == CasterWalk::kSrc_Actor && (!c.pAlphaTexture || !bAlpha);
-	}, [&](const CasterWalk::Caster& c) { DrawCaster(c.pGeometry); });
+	}, [&](const CasterWalk::Caster& c) { DrawCaster(c); });
 	if (bAlpha) {
 		bool bAlphaPass = false;
 		ForEach([&](const CasterWalk::Caster& c) {
@@ -562,7 +568,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				SetAlphaShaders();
 			}
 			pState->SetTexture(0, c.pAlphaTexture);
-			DrawCaster(c.pGeometry);
+			DrawCaster(c);
 		});
 	}
 	if (bSkin) {
@@ -572,13 +578,14 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			NiGeometry*            pGeo;
 			IDirect3DBaseTexture9* pAlpha;
 			uint32_t               uiBatch;
+			bool                   bRestored;
 		};
 		static std::vector<SkinEntry> kSkin;  // reaproveitado entre frames (só o hook usa)
 		kSkin.clear();
 		for (uint32_t b = 0; b < auiCount; b++)
 			for (const CasterWalk::Caster& c : *apBatches[b].pCasters)
 				if (c.eKind == CasterWalk::kKind_Skinned)
-					kSkin.push_back({ c.pGeometry, c.pAlphaTexture, b });
+					kSkin.push_back({ c.pGeometry, c.pAlphaTexture, b, (c.ucFlags & CasterWalk::kCasterFlag_Restored) != 0 });
 		std::sort(kSkin.begin(), kSkin.end(), [](const SkinEntry& a, const SkinEntry& b) {
 			if (a.pAlpha != b.pAlpha)
 				return std::less<const void*>()(a.pAlpha, b.pAlpha);
@@ -611,7 +618,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				BindAlphaSampler();
 				pState->SetTexture(0, kFirst.pAlpha);
 			}
-			DrawSkinned(kFirst.pGeo, uiMask, SetSkinBatch);
+			DrawSkinned(kFirst.pGeo, kFirst.bRestored, uiMask, SetSkinBatch);
 			i = j;
 		}
 	}
@@ -641,7 +648,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			pDevice->SetVertexShaderConstantF(kLeafConstBase, fAxes, 2);
 			pDevice->SetVertexShaderConstantF(kLeafBaseReg, c.pLeafBase, World::kLeafBaseCount);
 			pState->SetTexture(0, c.pAlphaTexture);
-			DrawCaster(c.pGeometry);
+			DrawCaster(c);
 		});
 	}
 	EndPass(kPass_Leaves, uiBefore);
@@ -653,7 +660,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	ForEach([&](const CasterWalk::Caster& c) {
 		return c.eSource == CasterWalk::kSrc_LodObject && c.eKind == CasterWalk::kKind_Static &&
 		       (!c.pAlphaTexture || !bAlpha);
-	}, [&](const CasterWalk::Caster& c) { DrawCaster(c.pGeometry); });
+	}, [&](const CasterWalk::Caster& c) { DrawCaster(c); });
 	if (bAlpha) {
 		bool bAlphaPass = false;
 		ForEach([&](const CasterWalk::Caster& c) {
@@ -664,7 +671,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 				SetAlphaShaders();
 			}
 			pState->SetTexture(0, c.pAlphaTexture);
-			DrawCaster(c.pGeometry);
+			DrawCaster(c);
 		});
 	}
 	if (bLod) {
@@ -679,7 +686,7 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 			}
 			const float fLod[4] = { c.fMorph, arFrame.fLodLandDrop, 0.0f, 0.0f };
 			pDevice->SetVertexShaderConstantF(kLodLandReg, fLod, 1);
-			DrawCaster(c.pGeometry);
+			DrawCaster(c);
 		});
 	}
 	EndPass(kPass_Lod, uiBefore);
