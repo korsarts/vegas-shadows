@@ -725,26 +725,77 @@ void MaybeDumpLod(LodDumpState& arState, NiNode* apRoot, const LightBoxes& arBox
 }
 
 // --- Diagnóstico do jogador em 1ª pessoa (v0.4 passo 1) ---------------------------------------------
-// SetGS iVSDumpPlayer 1: loga a árvore do corpo de 3ª pessoa (GetNode) e as peças do viewmodel, para saber
-// como o Enhanced Camera esconde cabeça e braços (escala dos ossos, APP_CULLED ou partição). Só leitura.
-constexpr uint32_t kPlayerDumpLines = 600;
+// SetGS iVSDumpPlayer 1: loga o viewmodel (pFirstPersonNode) e a árvore do corpo de 3ª pessoa (GetNode), para
+// saber como o Enhanced Camera esconde cabeça e braços. Só leitura. 0.3.2: o EC colapsa a escala do MUNDO do
+// osso (41º teste), então o colapso é detectado por mundo < 0,5 × (mundo do pai × local); subárvores B42BnB*
+// e geometria rígida normal saem resumidas.
+constexpr uint32_t kPlayerDumpLines = 1500;
 constexpr uint32_t kPlayerDumpBones = 8;    // ossos colapsados listados por geometria skinned
 constexpr float    kCollapsedScale  = 0.5f;
+
+struct PlayerDumpState {
+	uint32_t uiLines     = 0;
+	uint32_t uiNodes     = 0;
+	uint32_t uiSkinned   = 0;
+	uint32_t uiRigid     = 0;
+	uint32_t uiCollapsed = 0;  // nós colapsados pelo mundo
+	uint32_t uiBnB       = 0;  // subárvores B42BnB* omitidas
+	bool Full() const { return uiLines >= kPlayerDumpLines; }
+};
 
 const char* SafeName(const NiAVObject* apObject) {
 	const char* pName = apObject ? apObject->GetName() : nullptr;
 	return pName && *pName ? pName : "-";
 }
 
-// Primeiro nó, do próprio objeto para cima, com escala local < kCollapsedScale (ou nullptr).
-NiAVObject* FirstScaledAncestor(NiAVObject* apObject) {
-	for (uint32_t i = 0; apObject && i < 64; i++, apObject = apObject->m_pkParent)
-		if (apObject->m_kLocal.m_fScale < kCollapsedScale)
+// Escala do mundo esperada (mundo do pai × local), ou a local sem pai válido.
+float ExpectedWorldScale(const NiAVObject* apObject) {
+	const NiAVObject* pParent = apObject->m_pkParent;
+	return (World::IsGameObject(pParent) ? pParent->m_kWorld.m_fScale : 1.0f) * apObject->m_kLocal.m_fScale;
+}
+
+// Colapso pelo mundo: o EC escreve a escala do mundo do osso e deixa a local (41º teste).
+bool IsCollapsed(const NiAVObject* apObject) {
+	return apObject->m_kWorld.m_fScale < kCollapsedScale * ExpectedWorldScale(apObject);
+}
+
+// Primeiro nó, do próprio objeto para cima, colapsado pelo mundo (ou nullptr).
+NiAVObject* FirstCollapsedAncestor(NiAVObject* apObject) {
+	for (uint32_t i = 0; World::IsGameObject(apObject) && i < 64; i++, apObject = apObject->m_pkParent)
+		if (IsCollapsed(apObject))
 			return apObject;
 	return nullptr;
 }
 
-void DumpPlayerGeometry(NiGeometry* apGeo, uint32_t auiDepth, uint32_t& aruiLines) {
+// Nós, geometrias e colapsados pelo mundo de uma subárvore omitida (profundidade limitada).
+void CountSubtree(NiAVObject* apObject, uint32_t auiDepth, uint32_t& aruiNodes, uint32_t& aruiGeos,
+                  uint32_t& aruiCollapsed) {
+	if (!World::IsGameObject(apObject) || auiDepth > 40)
+		return;
+	aruiCollapsed += IsCollapsed(apObject);
+	if (apObject->IsGeometry()) {
+		aruiGeos++;
+		return;
+	}
+	aruiNodes++;
+	if (NiNode* pNode = apObject->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			CountSubtree(pNode->m_kChildren.m_pBase[i], auiDepth + 1, aruiNodes, aruiGeos, aruiCollapsed);
+}
+
+void DumpPlayerLine(PlayerDumpState& arState, NiAVObject* apObject, uint32_t auiDepth, const char* apSuffix) {
+	const NiPoint3& p = apObject->m_kWorld.m_Translate;
+	char szCollapsed[64] = "";
+	if (IsCollapsed(apObject))
+		snprintf(szCollapsed, sizeof(szCollapsed), " << colapsado pelo mundo (esperado %.3f)", ExpectedWorldScale(apObject));
+	_MESSAGE("[jogador] %*s%s \"%s\" %p culled %s escala local %.3f mundo %.3f pos (%.0f, %.0f, %.0f)%s%s",
+	         int(auiDepth * 2), "", apObject->GetRTTIName(), SafeName(apObject), apObject,
+	         (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não",
+	         apObject->m_kLocal.m_fScale, apObject->m_kWorld.m_fScale, p.x, p.y, p.z, szCollapsed, apSuffix);
+	arState.uiLines++;
+}
+
+void DumpPlayerGeometry(PlayerDumpState& arState, NiGeometry* apGeo, uint32_t auiDepth) {
 	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
 	NiSkinInstance* pSkin = apGeo->GetSkinInstance();
 	IDirect3DBaseTexture9* pAlpha;
@@ -755,11 +806,11 @@ void DumpPlayerGeometry(NiGeometry* apGeo, uint32_t auiDepth, uint32_t& aruiLine
 	         pShade ? uint32_t(pShade->m_eShaderType) : 0u, pShade ? pShade->ulFlags[0].GetField() : 0u,
 	         pShade ? pShade->ulFlags[1].GetField() : 0u, pShade && HasFlag(pShade, BSSP_1ST_PERSON) ? "sim" : "não",
 	         RejectName(iReject));
-	aruiLines++;
+	arState.uiLines++;
 	if (!pSkin)
 		return;
 
-	if (pSkin->IsKindOf(*reinterpret_cast<const NiRTTI*>(World::BSDismemberSkinInstanceView::kRTTI))) {
+	if (!arState.Full() && pSkin->IsKindOf(*reinterpret_cast<const NiRTTI*>(World::BSDismemberSkinInstanceView::kRTTI))) {
 		auto* pDis = reinterpret_cast<World::BSDismemberSkinInstanceView*>(pSkin);
 		char szParts[256];
 		int iLen = 0;
@@ -770,7 +821,7 @@ void DumpPlayerGeometry(NiGeometry* apGeo, uint32_t auiDepth, uint32_t& aruiLine
 		szParts[iLen] = 0;
 		_MESSAGE("[jogador] %*s  | desmembramento: visível %u, %d partições (parte:ligada)%s", int(auiDepth * 2), "",
 		         uint32_t(pDis->ucIsRenderable), pDis->iPartitions, iLen ? szParts : " -");
-		aruiLines++;
+		arState.uiLines++;
 	}
 
 	NiSkinData* pData = pSkin->m_spSkinData.m_pObject;
@@ -781,42 +832,71 @@ void DumpPlayerGeometry(NiGeometry* apGeo, uint32_t auiDepth, uint32_t& aruiLine
 		NiAVObject* pBone = pSkin->m_ppkBones[g];
 		if (!World::IsGameObject(pBone) || !(pBone->m_kWorld.m_fScale < kCollapsedScale))
 			continue;
-		if (uiCollapsed++ >= kPlayerDumpBones || aruiLines >= kPlayerDumpLines)
+		if (uiCollapsed++ >= kPlayerDumpBones || arState.Full())
 			continue;
-		NiAVObject* pAnc = FirstScaledAncestor(pBone);
-		_MESSAGE("[jogador] %*s  | osso %u %s: escala do mundo %.3f, ancestral escalado %s (local %.3f)",
-		         int(auiDepth * 2), "", g, SafeName(pBone), pBone->m_kWorld.m_fScale, pAnc ? SafeName(pAnc) : "nenhum",
-		         pAnc ? pAnc->m_kLocal.m_fScale : 1.0f);
-		aruiLines++;
+		NiAVObject* pAnc = FirstCollapsedAncestor(pBone);
+		_MESSAGE("[jogador] %*s  | osso %u %s: escala do mundo %.3f, colapsado em %s", int(auiDepth * 2), "", g,
+		         SafeName(pBone), pBone->m_kWorld.m_fScale, pAnc ? SafeName(pAnc) : "nenhum");
+		arState.uiLines++;
 	}
+	if (arState.Full())
+		return;
 	_MESSAGE("[jogador] %*s  | ossos: %u, com escala do mundo < %.1f: %u", int(auiDepth * 2), "", pData->m_uiBones,
 	         kCollapsedScale, uiCollapsed);
-	aruiLines++;
+	arState.uiLines++;
 }
 
-// abFilter (viewmodel): só geometria e os nós de arma, cabeça e clavículas; a recursão continua em todos.
-void DumpPlayerObject(NiAVObject* apObject, uint32_t auiDepth, bool abFilter, uint32_t& aruiLines) {
-	if (!World::IsGameObject(apObject) || aruiLines >= kPlayerDumpLines || auiDepth > 40)
+// abUnderCollapsed: algum ancestral já está colapsado pelo mundo (a geometria rígida então é detalhada).
+void DumpPlayerObject(PlayerDumpState& arState, NiAVObject* apObject, uint32_t auiDepth, bool abUnderCollapsed) {
+	if (!World::IsGameObject(apObject) || arState.Full() || auiDepth > 40)
 		return;
-	const char* pName = SafeName(apObject);
-	NiGeometry* pGeo = apObject->IsGeometry();
-	NiNode* pNode = pGeo ? nullptr : apObject->IsNode();
-	const bool bShow = !abFilter || pGeo || strstr(pName, "Weapon") || strstr(pName, "Head") || strstr(pName, "Clav");
-	if (bShow) {
-		const NiPoint3& p = apObject->m_kWorld.m_Translate;
-		_MESSAGE("[jogador] %*s%s \"%s\" %p culled %s escala local %.3f mundo %.3f pos (%.0f, %.0f, %.0f)%s",
-		         int(auiDepth * 2), "", apObject->GetRTTIName(), pName, apObject,
-		         (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não",
-		         apObject->m_kLocal.m_fScale, apObject->m_kWorld.m_fScale, p.x, p.y, p.z,
-		         pNode ? "" : pGeo ? "" : " (folha)");
-		aruiLines++;
-		if (pGeo)
-			DumpPlayerGeometry(pGeo, auiDepth, aruiLines);
+	const bool bCollapsed = IsCollapsed(apObject);
+	arState.uiCollapsed += bCollapsed;
+	const bool bUnder = abUnderCollapsed || bCollapsed;
+
+	if (NiGeometry* pGeo = apObject->IsGeometry()) {
+		const bool bSkinned = pGeo->GetSkinInstance() != nullptr;
+		arState.uiSkinned += bSkinned;
+		arState.uiRigid   += !bSkinned;
+		if (!bSkinned && !bUnder && !(apObject->m_kWorld.m_fScale < kCollapsedScale))
+			return;  // rígida normal: só na contagem do pai
+		DumpPlayerLine(arState, apObject, auiDepth, "");
+		DumpPlayerGeometry(arState, pGeo, auiDepth);
+		return;
 	}
+	arState.uiNodes++;
+	const char* pName = SafeName(apObject);
+	if (strncmp(pName, "B42BnB", 6) == 0) {
+		uint32_t uiNodes = 0, uiGeos = 0, uiSubCollapsed = 0;
+		CountSubtree(apObject, 0, uiNodes, uiGeos, uiSubCollapsed);
+		uiSubCollapsed -= bCollapsed;  // o próprio nó já entrou no total acima
+		arState.uiCollapsed += uiSubCollapsed;
+		char szSuffix[112];
+		snprintf(szSuffix, sizeof(szSuffix), " | subárvore omitida: %u nós, %u geometrias, %u colapsados", uiNodes, uiGeos,
+		         uiSubCollapsed);
+		DumpPlayerLine(arState, apObject, auiDepth, szSuffix);
+		arState.uiBnB++;
+		return;
+	}
+	DumpPlayerLine(arState, apObject, auiDepth, "");
+	NiNode* pNode = apObject->IsNode();
 	if (!pNode)
 		return;
-	for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize && aruiLines < kPlayerDumpLines; i++)
-		DumpPlayerObject(pNode->m_kChildren.m_pBase[i], auiDepth + 1, abFilter, aruiLines);
+	uint32_t uiRigidHidden = 0;
+	for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize && !arState.Full(); i++) {
+		NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
+		if (!World::IsGameObject(pChild))
+			continue;
+		NiGeometry* pGeo = pChild->IsGeometry();
+		if (pGeo && !pGeo->GetSkinInstance() && !bUnder && !IsCollapsed(pChild) &&
+		    !(pChild->m_kWorld.m_fScale < kCollapsedScale))
+			uiRigidHidden++;
+		DumpPlayerObject(arState, pChild, auiDepth + 1, bUnder);
+	}
+	if (uiRigidHidden && !arState.Full()) {
+		_MESSAGE("[jogador] %*s(+%u geometrias rígidas normais)", int((auiDepth + 1) * 2), "", uiRigidHidden);
+		arState.uiLines++;
+	}
 }
 
 __declspec(noinline) void DumpPlayerImpl(World::PlayerCharacter* apPlayer) {
@@ -829,16 +909,19 @@ __declspec(noinline) void DumpPlayerImpl(World::PlayerCharacter* apPlayer) {
 	         pRoot ? ((pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não") : "-", p1st,
 	         b1st ? p1st->GetRTTIName() : "?", b1st ? SafeName(p1st) : "-",
 	         b1st ? ((p1st->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não") : "-");
-	uint32_t uiLines = 0;
-	_MESSAGE("[jogador] --- corpo de 3ª pessoa ---");
-	DumpPlayerObject(pRoot, 1, false, uiLines);
-	if (b1st && uiLines < kPlayerDumpLines) {
-		_MESSAGE("[jogador] --- viewmodel (só geometria, arma, cabeça e clavículas) ---");
-		DumpPlayerObject(p1st, 1, true, uiLines);
+	PlayerDumpState kState;
+	if (b1st) {
+		_MESSAGE("[jogador] --- viewmodel ---");
+		DumpPlayerObject(kState, p1st, 1, false);
 	}
-	if (uiLines >= kPlayerDumpLines)
+	if (!kState.Full()) {
+		_MESSAGE("[jogador] --- corpo de 3ª pessoa ---");
+		DumpPlayerObject(kState, pRoot, 1, false);
+	}
+	if (kState.Full())
 		_MESSAGE("[jogador] (dump cortado em %u linhas)", kPlayerDumpLines);
-	_MESSAGE("[jogador] fim do dump");
+	_MESSAGE("[jogador] fim do dump: %u nós, %u skinned, %u rígidas, %u colapsados pelo mundo, %u subárvores BnB omitidas",
+	         kState.uiNodes, kState.uiSkinned, kState.uiRigid, kState.uiCollapsed, kState.uiBnB);
 }
 
 void DumpPlayer(World::PlayerCharacter* apPlayer) {
