@@ -6,6 +6,7 @@ CustomGameSetting bEnabled;
 CustomGameSetting uPreset;
 CustomGameSetting uDebugMode;
 CustomGameSetting uDump;
+CustomGameSetting uDumpPlayer;
 CustomGameSetting bFrameStats;
 CustomGameSetting uDebugSkip;
 CustomGameSetting fDistance;
@@ -237,6 +238,7 @@ void Load() {
 	uiLastPreset = uPreset.UInt();  // na carga os valores já vêm do INI: não reaplica
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
 	uDump.Initialize("iVSDump", 0u);
+	uDumpPlayer.Initialize("iVSDumpPlayer", 0u);  // só console, fora do INI (v0.4)
 	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 

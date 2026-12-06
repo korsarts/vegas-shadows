@@ -724,6 +724,132 @@ void MaybeDumpLod(LodDumpState& arState, NiNode* apRoot, const LightBoxes& arBox
 	}
 }
 
+// --- Diagnóstico do jogador em 1ª pessoa (v0.4 passo 1) ---------------------------------------------
+// SetGS iVSDumpPlayer 1: loga a árvore do corpo de 3ª pessoa (GetNode) e as peças do viewmodel, para saber
+// como o Enhanced Camera esconde cabeça e braços (escala dos ossos, APP_CULLED ou partição). Só leitura.
+constexpr uint32_t kPlayerDumpLines = 600;
+constexpr uint32_t kPlayerDumpBones = 8;    // ossos colapsados listados por geometria skinned
+constexpr float    kCollapsedScale  = 0.5f;
+
+const char* SafeName(const NiAVObject* apObject) {
+	const char* pName = apObject ? apObject->GetName() : nullptr;
+	return pName && *pName ? pName : "-";
+}
+
+// Primeiro nó, do próprio objeto para cima, com escala local < kCollapsedScale (ou nullptr).
+NiAVObject* FirstScaledAncestor(NiAVObject* apObject) {
+	for (uint32_t i = 0; apObject && i < 64; i++, apObject = apObject->m_pkParent)
+		if (apObject->m_kLocal.m_fScale < kCollapsedScale)
+			return apObject;
+	return nullptr;
+}
+
+void DumpPlayerGeometry(NiGeometry* apGeo, uint32_t auiDepth, uint32_t& aruiLines) {
+	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+	NiSkinInstance* pSkin = apGeo->GetSkinInstance();
+	IDirect3DBaseTexture9* pAlpha;
+	bool bBranch = false;
+	const int32_t iReject = pSkin ? TestSkinned(apGeo, pAlpha) : TestGeometry(apGeo, false, false, pAlpha, bBranch);
+	_MESSAGE("[jogador] %*s  | %s shade %s tipo %u flags %08X %08X 1ª pessoa %s | %s", int(auiDepth * 2), "",
+	         pSkin ? "skinned" : "rígida", pShade ? pShade->GetRTTIName() : "-",
+	         pShade ? uint32_t(pShade->m_eShaderType) : 0u, pShade ? pShade->ulFlags[0].GetField() : 0u,
+	         pShade ? pShade->ulFlags[1].GetField() : 0u, pShade && HasFlag(pShade, BSSP_1ST_PERSON) ? "sim" : "não",
+	         RejectName(iReject));
+	aruiLines++;
+	if (!pSkin)
+		return;
+
+	if (pSkin->IsKindOf(*reinterpret_cast<const NiRTTI*>(World::BSDismemberSkinInstanceView::kRTTI))) {
+		auto* pDis = reinterpret_cast<World::BSDismemberSkinInstanceView*>(pSkin);
+		char szParts[256];
+		int iLen = 0;
+		const int32_t iCount = pDis->pPartitions ? pDis->iPartitions : 0;
+		for (int32_t i = 0; i < iCount && i < 24 && iLen < int(sizeof(szParts)) - 16; i++)
+			iLen += snprintf(szParts + iLen, sizeof(szParts) - iLen, " %u:%u", uint32_t(pDis->pPartitions[i].usBodyPart),
+			                 uint32_t(pDis->pPartitions[i].ucEnabled));
+		szParts[iLen] = 0;
+		_MESSAGE("[jogador] %*s  | desmembramento: visível %u, %d partições (parte:ligada)%s", int(auiDepth * 2), "",
+		         uint32_t(pDis->ucIsRenderable), pDis->iPartitions, iLen ? szParts : " -");
+		aruiLines++;
+	}
+
+	NiSkinData* pData = pSkin->m_spSkinData.m_pObject;
+	if (!pData || !pSkin->m_ppkBones)
+		return;
+	uint32_t uiCollapsed = 0;
+	for (uint32_t g = 0; g < pData->m_uiBones && g < 256; g++) {
+		NiAVObject* pBone = pSkin->m_ppkBones[g];
+		if (!World::IsGameObject(pBone) || !(pBone->m_kWorld.m_fScale < kCollapsedScale))
+			continue;
+		if (uiCollapsed++ >= kPlayerDumpBones || aruiLines >= kPlayerDumpLines)
+			continue;
+		NiAVObject* pAnc = FirstScaledAncestor(pBone);
+		_MESSAGE("[jogador] %*s  | osso %u %s: escala do mundo %.3f, ancestral escalado %s (local %.3f)",
+		         int(auiDepth * 2), "", g, SafeName(pBone), pBone->m_kWorld.m_fScale, pAnc ? SafeName(pAnc) : "nenhum",
+		         pAnc ? pAnc->m_kLocal.m_fScale : 1.0f);
+		aruiLines++;
+	}
+	_MESSAGE("[jogador] %*s  | ossos: %u, com escala do mundo < %.1f: %u", int(auiDepth * 2), "", pData->m_uiBones,
+	         kCollapsedScale, uiCollapsed);
+	aruiLines++;
+}
+
+// abFilter (viewmodel): só geometria e os nós de arma, cabeça e clavículas; a recursão continua em todos.
+void DumpPlayerObject(NiAVObject* apObject, uint32_t auiDepth, bool abFilter, uint32_t& aruiLines) {
+	if (!World::IsGameObject(apObject) || aruiLines >= kPlayerDumpLines || auiDepth > 40)
+		return;
+	const char* pName = SafeName(apObject);
+	NiGeometry* pGeo = apObject->IsGeometry();
+	NiNode* pNode = pGeo ? nullptr : apObject->IsNode();
+	const bool bShow = !abFilter || pGeo || strstr(pName, "Weapon") || strstr(pName, "Head") || strstr(pName, "Clav");
+	if (bShow) {
+		const NiPoint3& p = apObject->m_kWorld.m_Translate;
+		_MESSAGE("[jogador] %*s%s \"%s\" %p culled %s escala local %.3f mundo %.3f pos (%.0f, %.0f, %.0f)%s",
+		         int(auiDepth * 2), "", apObject->GetRTTIName(), pName, apObject,
+		         (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não",
+		         apObject->m_kLocal.m_fScale, apObject->m_kWorld.m_fScale, p.x, p.y, p.z,
+		         pNode ? "" : pGeo ? "" : " (folha)");
+		aruiLines++;
+		if (pGeo)
+			DumpPlayerGeometry(pGeo, auiDepth, aruiLines);
+	}
+	if (!pNode)
+		return;
+	for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize && aruiLines < kPlayerDumpLines; i++)
+		DumpPlayerObject(pNode->m_kChildren.m_pBase[i], auiDepth + 1, abFilter, aruiLines);
+}
+
+__declspec(noinline) void DumpPlayerImpl(World::PlayerCharacter* apPlayer) {
+	NiNode* pRoot = apPlayer->GetNode();
+	NiNode* p1st  = apPlayer->pFirstPersonNode;
+	const bool b1st = World::IsGameObject(p1st);
+	_MESSAGE("[jogador] dump: jogador %p, isActuallyThirdPerson %u, isThirdPerson %u, raiz 3ª %p (culled %s),"
+	         " nó 1ª %p %s \"%s\" (culled %s)", apPlayer, uint32_t(apPlayer->ucIsActuallyThirdPerson),
+	         uint32_t(apPlayer->ucIsThirdPerson), pRoot,
+	         pRoot ? ((pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não") : "-", p1st,
+	         b1st ? p1st->GetRTTIName() : "?", b1st ? SafeName(p1st) : "-",
+	         b1st ? ((p1st->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não") : "-");
+	uint32_t uiLines = 0;
+	_MESSAGE("[jogador] --- corpo de 3ª pessoa ---");
+	DumpPlayerObject(pRoot, 1, false, uiLines);
+	if (b1st && uiLines < kPlayerDumpLines) {
+		_MESSAGE("[jogador] --- viewmodel (só geometria, arma, cabeça e clavículas) ---");
+		DumpPlayerObject(p1st, 1, true, uiLines);
+	}
+	if (uiLines >= kPlayerDumpLines)
+		_MESSAGE("[jogador] (dump cortado em %u linhas)", kPlayerDumpLines);
+	_MESSAGE("[jogador] fim do dump");
+}
+
+void DumpPlayer(World::PlayerCharacter* apPlayer) {
+	__try {
+		DumpPlayerImpl(apPlayer);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		_MESSAGE("[jogador] ERRO: leitura da árvore do jogador falhou no meio do dump.");
+	}
+}
+
 // Área carregada (BSShaderManager::kLoadedRange) lida crua uma vez por frame; extensão <= 0 ou valor não finito
 // desliga o teste. VS IsLodInLoadedCells (core/ShadowManagerInternal.h:62-69): geometria pelo centro, nó pelo
 // bound inteiro.
@@ -1610,14 +1736,23 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		for (uint32_t i = 0; i < uiNodes; i++)
 			kWalker.WalkActor(apNodes[i], Settings::kObj_Npc);
 	}
+	// Dump do jogador (v0.4 passo 1): antes do WalkActor, que sai cedo com a raiz culled, e fora da máscara do tipo.
+	if (pPlayer && Settings::DumpPlayer()) {
+		Settings::ClearDumpPlayer();
+		DumpPlayer(pPlayer);
+	}
 	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer) {
 		NiNode* pNode = pPlayer->GetNode();
 		const uint32_t uiSkinned = kWalker.WalkActor(pNode, Settings::kObj_Player);
 		static bool bLogged = false;
 		if (!bLogged && pNode) {
 			bLogged = true;
-			_MESSAGE("Jogador: nó %p, raiz culled %s, %u geometrias skinned aceitas.", pNode,
-			         (pNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não", uiSkinned);
+			// Campos de 1ª/3ª pessoa (v0.4): esperado 1/1 em 3ª pessoa e 0/0 em 1ª (validação em runtime, D9).
+			_MESSAGE("Jogador: nó %p, raiz culled %s, %u geometrias skinned aceitas; isActuallyThirdPerson %u,"
+			         " isThirdPerson %u, nó de 1ª pessoa %p.", pNode,
+			         (pNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não", uiSkinned,
+			         uint32_t(pPlayer->ucIsActuallyThirdPerson), uint32_t(pPlayer->ucIsThirdPerson),
+			         pPlayer->pFirstPersonNode);
 		}
 	}
 	WalkWorld(kWalker, pTes, pPlayerCell);
