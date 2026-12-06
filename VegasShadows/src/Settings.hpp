@@ -38,21 +38,33 @@ extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (
 extern CustomGameSetting uCascadeCenter;   // iVSCascadeCenter: centro das esferas das cascatas 1-3, 0 = à frente da câmera (D36), 1 = na câmera (v0.2, passo 3)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
-extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado na cascata 0
-extern CustomGameSetting fMidMinRadiusTexels; // fVSMidMinRadiusTexels: idem, cascata 1 (D40)
-extern CustomGameSetting fFarMinRadiusTexels; // fVSFarMinRadiusTexels: idem, cascatas 2 e 3 (antes 10× a da 0, D40)
-extern CustomGameSetting fActorMinRadiusTexels; // fVSActorMinRadiusTexels: peças de ator, em texels, nas cascatas 1-3 (a 0 usa fVSMinRadiusTexels); 0 = sem teste nas peças, como na 0.1.8 (D45)
-extern CustomGameSetting uFarCascadeInterval; // iVSFarCascadeInterval: cascatas 2 e 3 redesenhadas a cada N frames, alternadas (1-4, D39)
-extern CustomGameSetting uMidCascadeInterval; // iVSMidCascadeInterval: cascata 1 redesenhada a cada 1 ou 2 frames (D41)
+// Por cascata (v0.3 passo 2, D55; antes D39, D40, D41): índice = cascata.
+constexpr uint32_t kCascades = 4;
+extern CustomGameSetting fCascade1End;     // fVSCascade1End: fim da cascata 1 (unidades); 0 = pelo λ
+extern CustomGameSetting fCascade2End;     // fVSCascade2End: fim da cascata 2 (unidades); 0 = pelo λ
+extern CustomGameSetting uCascadeRes[kCascades];      // iVSCascadeRes0..3: lado da cascata no atlas (1024-4096)
+extern CustomGameSetting fMinRadius[kCascades];       // fVSMinRadius0..3: caster menor que isso (em texels) fica de fora da cascata
+extern CustomGameSetting uInterval[kCascades];        // iVSInterval1..3: cascata redesenhada a cada N frames (1-4); [0] sem uso nem Initialize (Interval(0) = 1)
+extern CustomGameSetting fCascadeDarkness[kCascades]; // fVSCascadeDarkness0..3: multiplicador de fVSDarkness na cascata (0-1)
 extern CustomGameSetting bStaticCache;     // iVSStaticCache: camada estática cacheada nas cascatas 1-3 (v0.2, passo 5; D48, D49)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
-extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas
-extern CustomGameSetting uTerrainCascades; // iVSTerrainCascades: cascatas (contando da última) em que o terreno faz sombra
-extern CustomGameSetting uLodTerrain;      // iVSLodTerrain: cascatas (contando da última) em que o LOD de terreno faz sombra
-extern CustomGameSetting uLodObjects;      // iVSLodObjects: cascatas (contando da última) em que o LOD de objetos faz sombra
-extern CustomGameSetting uActorShadows;    // iVSActorShadows: bits, 1 = NPCs/criaturas, 2 = jogador
-extern CustomGameSetting uTreeShadows;     // iVSTreeShadows: bits, 1 = troncos e galhos SpeedTree, 2 = folhas
+// Por tipo de objeto (v0.3 passo 3, D56): índice = ObjectType. Seção [Objects] do INI.
+enum ObjectType : uint32_t {
+	kObj_Static    = 0,  // refs de tipo parado (sem controlador nem movimento recente)
+	kObj_Dynamic   = 1,  // refs que se movem: portas, itens, MSTT, controlador, movidas por script
+	kObj_Npc       = 2,  // NPCs e criaturas
+	kObj_Player    = 3,  // o jogador
+	kObj_Trunk     = 4,  // troncos e galhos SpeedTree
+	kObj_Leaf      = 5,  // folhas SpeedTree
+	kObj_Land      = 6,  // terreno das células carregadas (sem teste de tamanho, D25)
+	kObj_LodLand   = 7,  // LOD de terreno (sem teste de tamanho, D30)
+	kObj_LodObject = 8,  // LOD de objetos
+	kObj_Count
+};
+extern CustomGameSetting bTypeShadows[kObj_Count];     // iVS<Tipo>Shadows: 1 = o tipo faz sombra (D57)
+extern CustomGameSetting uTypeLastCascade[kObj_Count]; // iVS<Tipo>LastCascade: última cascata (0-3) em que o tipo faz sombra, sempre a partir da 0 (D57)
+extern CustomGameSetting fTypeScale[kObj_Count];    // fVS<Tipo>MinRadiusScale: multiplicador de fVSMinRadius0..3 (0 = sem teste); sem Initialize no terreno e no LOD de terreno
 extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
 extern CustomGameSetting fSunStep;         // fVSSunStep: passo da quantização (graus)
@@ -76,22 +88,40 @@ enum Preset : uint32_t {
 void Load();
 // Chamado 1×/frame pelo hook: se iVSPreset mudou para 1-4, grava os valores do preset nas opções e no INI.
 void ApplyPresetIfChanged();
-// Grava a resolução por cascata na opção e no INI (fallback quando o atlas não pôde ser criado).
-void WriteCascadeRes(uint32_t auiRes);
+// Grava a resolução das 4 cascatas na opção e no INI (fallback quando o atlas não pôde ser criado).
+void WriteCascadeRes(const uint32_t (&auiRes)[kCascades]);
 
-// Intervalo das cascatas de longe, limitado a 1-4.
-inline uint32_t FarCascadeInterval() {
-	uint32_t u = uFarCascadeInterval.UInt();
+// Intervalo de redesenho da cascata, limitado a 1-4; a cascata 0 é sempre 1.
+inline uint32_t Interval(uint32_t auiCascade) {
+	if (auiCascade == 0 || auiCascade >= kCascades)
+		return 1;
+	uint32_t u = uInterval[auiCascade].UInt();
 	return u < 1 ? 1 : (u > 4 ? 4 : u);
 }
-// Intervalo da cascata 1, limitado a 1-2.
-inline uint32_t MidCascadeInterval() { return uMidCascadeInterval.UInt() >= 2 ? 2 : 1; }
-inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
-// Lado de cada cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
-inline uint32_t CascadeRes() {
-	uint32_t u = uCascadeRes.UInt();
-	return u >= 4096 ? 4096 : (u < 1024 ? 1024 : u / 1024 * 1024);
+// Multiplicador da escuridão na cascata, limitado a 0-1 (NaN vira 1).
+inline float CascadeDarkness(uint32_t auiCascade) {
+	const float f = fCascadeDarkness[auiCascade].Float();
+	return f >= 0.0f ? (f <= 1.0f ? f : 1.0f) : (f < 0.0f ? 0.0f : 1.0f);
 }
+// Máscara de cascatas do tipo (4 bits): da 0 até a última, ou 0 com o tipo desligado.
+inline uint32_t TypeCascades(uint32_t auiType) {
+	if (!bTypeShadows[auiType].Bool())
+		return 0;
+	const uint32_t uiLast = uTypeLastCascade[auiType].UInt();
+	return (2u << (uiLast < kCascades ? uiLast : kCascades - 1)) - 1;
+}
+// Multiplicador do tamanho mínimo do tipo, 0-100 (NaN e negativo viram 0, inf vira 100); 0 no terreno e no LOD
+// de terreno (sem teste).
+inline float TypeScale(uint32_t auiType) {
+	if (auiType == kObj_Land || auiType == kObj_LodLand)
+		return 0.0f;
+	const float f = fTypeScale[auiType].Float();
+	return f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
+}
+inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
+// Lado da cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
+inline uint32_t ClampCascadeRes(uint32_t u) { return u >= 4096 ? 4096 : (u < 1024 ? 1024 : u / 1024 * 1024); }
+inline uint32_t CascadeRes(uint32_t auiCascade) { return ClampCascadeRes(uCascadeRes[auiCascade].UInt()); }
 // Dump: o hook salva o atlas e passa para 2; o efeito salva a máscara e o blur e volta para 0.
 enum DebugSkip : uint32_t {
 	kSkip_Casters = 1,  // o hook limpa o atlas mas não desenha os casters

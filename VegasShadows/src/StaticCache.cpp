@@ -13,8 +13,9 @@ namespace {
 
 IDirect3DTexture9* pTexture  = nullptr;
 IDirect3DSurface9* pSurface  = nullptr;
-uint32_t           uiSize    = 0;      // lado do R32F criado
-uint32_t           uiFailedSize = 0;   // lado que falhou (sem nova tentativa até Release)
+uint32_t           uiWidth   = 0;      // tamanho do R32F criado (o do atlas, D55)
+uint32_t           uiHeight  = 0;
+uint32_t           uiFailedWidth = 0, uiFailedHeight = 0;  // tamanho que falhou (sem nova tentativa até Release)
 
 FullscreenPass::Shader kCopyShader = { "VSCacheCopy" };
 
@@ -74,28 +75,29 @@ void Invalidate() {
 	bGridValid = false;
 }
 
-bool Ensure(uint32_t auiAtlasSize) {
-	if (!kCopyShader.IsValid())
+bool Ensure(uint32_t auiWidth, uint32_t auiHeight) {
+	if (!kCopyShader.IsValid() || !auiWidth || !auiHeight)
 		return false;
-	if (pTexture && uiSize == auiAtlasSize)
+	if (pTexture && uiWidth == auiWidth && uiHeight == auiHeight)
 		return true;
-	if (uiFailedSize == auiAtlasSize)
+	if (uiFailedWidth == auiWidth && uiFailedHeight == auiHeight)
 		return false;
 	Release();
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-	HRESULT hr = pDevice->CreateTexture(auiAtlasSize, auiAtlasSize, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F,
-	                                    D3DPOOL_DEFAULT, &pTexture, nullptr);
+	HRESULT hr = pDevice->CreateTexture(auiWidth, auiHeight, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT,
+	                                    &pTexture, nullptr);
 	if (SUCCEEDED(hr))
 		hr = pTexture->GetSurfaceLevel(0, &pSurface);
 	if (FAILED(hr)) {
-		_MESSAGE("ERRO: cache da camada estática %ux%u não criado (hr 0x%08X); sombra sem cache.", auiAtlasSize,
-		         auiAtlasSize, hr);
+		_MESSAGE("ERRO: cache da camada estática %ux%u não criado (hr 0x%08X); sombra sem cache.", auiWidth, auiHeight, hr);
 		Release();
-		uiFailedSize = auiAtlasSize;
+		uiFailedWidth  = auiWidth;
+		uiFailedHeight = auiHeight;
 		return false;
 	}
-	uiSize = auiAtlasSize;
-	_MESSAGE("Cache da camada estática criado: %ux%u R32F (%p).", auiAtlasSize, auiAtlasSize, pTexture);
+	uiWidth  = auiWidth;
+	uiHeight = auiHeight;
+	_MESSAGE("Cache da camada estática criado: %ux%u R32F (%p).", auiWidth, auiHeight, pTexture);
 	return true;
 }
 
@@ -106,8 +108,8 @@ void Release() {
 		pTexture = nullptr;
 		_MESSAGE("Cache da camada estática liberado.");
 	}
-	uiSize       = 0;
-	uiFailedSize = 0;
+	uiWidth = uiHeight = 0;
+	uiFailedWidth = uiFailedHeight = 0;
 	Invalidate();
 }
 
@@ -198,9 +200,9 @@ bool LoadShaders() {
 	return kCopyShader.Load();
 }
 
-void Copy(uint32_t auiMask, uint32_t auiCascadeRes, uint32_t auiAtlasSize) {
+void Copy(uint32_t auiMask, const AtlasLayout& arLayout) {
 	auiMask &= kLayerMask;
-	if (!auiMask || !pTexture || !kCopyShader.IsValid() || uiSize != auiAtlasSize || !auiAtlasSize)
+	if (!auiMask || !pTexture || !kCopyShader.IsValid() || uiWidth != arLayout.uiWidth || uiHeight != arLayout.uiHeight)
 		return;
 
 	NiDX9Renderer*    pRenderer = NiDX9Renderer::GetSingleton();
@@ -227,7 +229,7 @@ void Copy(uint32_t auiMask, uint32_t auiCascadeRes, uint32_t auiAtlasSize) {
 	pDevice->GetStreamSource(0, &pOldVB, &uiOldOffset, &uiOldStride);
 
 	// Estado do pass.
-	D3DVIEWPORT9 kViewport = { 0, 0, auiAtlasSize, auiAtlasSize, 0.0f, 1.0f };
+	D3DVIEWPORT9 kViewport = { 0, 0, uiWidth, uiHeight, 0.0f, 1.0f };
 	pDevice->SetViewport(&kViewport);
 	for (uint32_t i = 0; i < _countof(kStates); i++)
 		pDevice->SetRenderState(kStates[i], kValues[i]);
@@ -237,8 +239,8 @@ void Copy(uint32_t auiMask, uint32_t auiCascadeRes, uint32_t auiAtlasSize) {
 	pState->SetVertexShader(kCopyShader.spVertex->m_hShader, false);
 	pState->SetPixelShader(kCopyShader.spPixel->m_hShader, false);
 	pState->SetFVF(D3DFVF_XYZW | D3DFVF_TEX1, false);
-	const float fInv = 1.0f / float(auiAtlasSize);
-	const float fPSConst[4] = { fInv, fInv, 0.0f, 0.0f };
+	const float fInvW = 1.0f / float(uiWidth), fInvH = 1.0f / float(uiHeight);
+	const float fPSConst[4] = { fInvW, fInvH, 0.0f, 0.0f };
 	pDevice->SetPixelShaderConstantF(0, fPSConst, 1);
 
 	// Um quad por quadrante, em clip space (y para cima; a linha 0 do atlas fica em y = 1).
@@ -247,10 +249,10 @@ void Copy(uint32_t auiMask, uint32_t auiCascadeRes, uint32_t auiAtlasSize) {
 	for (uint32_t i = 1; i < kCascadeCount; i++) {
 		if (!((auiMask >> i) & 1u))
 			continue;
-		const float x0 = float((i % 2) * auiCascadeRes) * fInv * 2.0f - 1.0f;
-		const float x1 = float((i % 2 + 1) * auiCascadeRes) * fInv * 2.0f - 1.0f;
-		const float y0 = 1.0f - float((i / 2) * auiCascadeRes) * fInv * 2.0f;
-		const float y1 = 1.0f - float((i / 2 + 1) * auiCascadeRes) * fInv * 2.0f;
+		const float x0 = float(arLayout.uiX[i]) * fInvW * 2.0f - 1.0f;
+		const float x1 = float(arLayout.uiX[i] + arLayout.uiRes[i]) * fInvW * 2.0f - 1.0f;
+		const float y0 = 1.0f - float(arLayout.uiY[i]) * fInvH * 2.0f;
+		const float y1 = 1.0f - float(arLayout.uiY[i] + arLayout.uiRes[i]) * fInvH * 2.0f;
 		const Vertex a = { x0, y0, 0.5f, 1.0f, 0.0f, 0.0f }, b = { x1, y0, 0.5f, 1.0f, 0.0f, 0.0f };
 		const Vertex c = { x0, y1, 0.5f, 1.0f, 0.0f, 0.0f }, d = { x1, y1, 0.5f, 1.0f, 0.0f, 0.0f };
 		for (const Vertex& v : { a, b, c, c, b, d })

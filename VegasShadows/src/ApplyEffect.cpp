@@ -57,7 +57,7 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts     = 32;
+constexpr uint32_t kMaskConsts     = 37;
 constexpr uint32_t kTemporalConsts = 11;
 constexpr uint32_t kBlurConsts     = 2;
 constexpr uint32_t kApplyConsts = 10;
@@ -446,8 +446,10 @@ public:
 		const bool bShadow = kFrame.bValid && ShadowMaps::GetAtlasD3D();
 
 
-		const uint32_t uiAtlas    = ShadowMaps::GetAtlasSize();
-		const float    fQuadScale = uiAtlas ? float(kFrame.uiCascadeRes) / float(uiAtlas) : 0.5f;
+		// Atlas 2×2 generalizado (D55): retângulo de cada cascata em UV.
+		const AtlasLayout& kLayout = ShadowMaps::GetAtlasLayout();
+		const float fInvW = kLayout.uiWidth ? 1.0f / float(kLayout.uiWidth) : 0.0f;
+		const float fInvH = kLayout.uiHeight ? 1.0f / float(kLayout.uiHeight) : 0.0f;
 
 		float* m = kConsts.fMask;
 		SetReg(m, 0, fNear, fFar, fFar - fNear, fNear * fFar);
@@ -479,20 +481,27 @@ public:
 			fOffsets[i] = fmaxf(Settings::fNormalOffset.Float(), 0.0f) * c.fTexelWorld;
 		}
 		SetReg(m, 27, kFrame.kSunDir.x, kFrame.kSunDir.y, kFrame.kSunDir.z, 0.0f);
-		SetReg(m, 28, uiAtlas ? 1.0f / uiAtlas : 0.0f, fQuadScale, fmaxf(Settings::fDepthBias.Float(), 0.0f), bShadow ? 1.0f : 0.0f);
+		SetReg(m, 28, fInvW, fInvH, fmaxf(Settings::fDepthBias.Float(), 0.0f), bShadow ? 1.0f : 0.0f);
 		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
 		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), fmaxf(kFrame.kCascades[kCascadeCount - 1].fSliceFar, 1.0f),
 		       0.0f, 0.0f);
 		SetReg(m, 31, fFarSide[0], fFarSide[1], fFarSide[2], fFarSide[3]);  // transição só do lado de longe (D36) ou em toda a volta
+		SetReg(m, 32, Settings::CascadeDarkness(0), Settings::CascadeDarkness(1), Settings::CascadeDarkness(2),
+		       Settings::CascadeDarkness(3));  // escuridão por cascata (D55)
+		for (uint32_t i = 0; i < kCascadeCount; i++)  // c33-c36
+			SetReg(m, 33 + i, float(kLayout.uiX[i]) * fInvW, float(kLayout.uiY[i]) * fInvH, float(kLayout.uiRes[i]) * fInvW,
+			       float(kLayout.uiRes[i]) * fInvH);
 
 		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
 		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).
 		const float fHasAtlas = ShadowMaps::GetAtlasD3D() ? 1.0f : 0.0f;
 		const float fSharp    = fmaxf(Settings::fBlurSharpness.Float(), 0.0f);  // negativo daria exp -> inf
 		SetReg(kConsts.fBlurH, 0, 1.0f / uiWidth, 0.0f, fSharp, 0.0f);
-		SetReg(kConsts.fBlurH, 1, fMode, fAspect, 0.02f, fHasAtlas);
+		// Modo 4: o atlas aparece com a proporção dele (largura/altura), encostado à esquerda.
+		const float fAtlasAspect = kLayout.uiWidth ? fAspect * float(kLayout.uiHeight) / float(kLayout.uiWidth) : fAspect;
+		SetReg(kConsts.fBlurH, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
 		SetReg(kConsts.fBlurV, 0, 0.0f, 1.0f / uiHeight, fSharp, 1.0f);
-		SetReg(kConsts.fBlurV, 1, fMode, fAspect, 0.02f, fHasAtlas);
+		SetReg(kConsts.fBlurV, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.
 		float fFogStart = 500000.0f, fFogEnd = 600000.0f, fFogPower = 1.0f;

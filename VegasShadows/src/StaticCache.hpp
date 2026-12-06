@@ -15,9 +15,9 @@ namespace StaticCache {
 
 constexpr uint32_t kLayerMask = 0xE;  // cascatas 1-3
 
-// Garante o R32F do lado auiAtlasSize (cria ou recria). false = sem cache neste frame (falha já registrada;
+// Garante o R32F do tamanho do atlas (cria ou recria). false = sem cache neste frame (falha já registrada;
 // sem nova tentativa até Release).
-bool Ensure(uint32_t auiAtlasSize);
+bool Ensure(uint32_t auiWidth, uint32_t auiHeight);
 // Libera o recurso e invalida as camadas (reset do device, atlas recriado, cache desligado).
 void Release();
 // Invalida as camadas (opção que muda o conteúdo estático): o próximo frame redesenha todas (kFull_Cache).
@@ -41,8 +41,9 @@ uint32_t AvoidedDraws(uint32_t auiCopied, uint32_t auiDrawn);
 
 // Shader da cópia (VSCacheCopy); recarregado com os do atlas.
 bool LoadShaders();
-// Copia os quadrantes de auiMask do cache para o atlas: RT e depth do atlas já ligados pelo chamador, que também
-// restaura o viewport. Escreve a cor e o depth (ZFUNC ALWAYS); todo o resto do estado tocado é restaurado.
-void Copy(uint32_t auiMask, uint32_t auiCascadeRes, uint32_t auiAtlasSize);
+// Copia as cascatas de auiMask do cache para o atlas (retângulos de arLayout): RT e depth do atlas já ligados pelo
+// chamador, que também restaura o viewport. Escreve a cor e o depth (ZFUNC ALWAYS); todo o resto do estado tocado é
+// restaurado.
+void Copy(uint32_t auiMask, const AtlasLayout& arLayout);
 
 } // namespace StaticCache

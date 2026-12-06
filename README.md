@@ -38,28 +38,52 @@ To uninstall, remove the mod. Nothing is written to your save.
 
 Every option can be changed while playing, in three ways:
 
-- **MCM:** *Vegas Shadows*, with the pages General, Casters, Advanced and Debug.
+- **MCM:** *Vegas Shadows*. The first page describes the mod; the options are on the pages General, Cascades,
+  Objects, Appearance, Sun and Bias, and Debug.
 - **INI:** `Data\NVSE\Plugins\VegasShadows.ini`, read at startup. Each key is commented.
 - **Console:** `SetGS <name> <value>`, for example `SetGS fVSDistance 12000`. The game setting name of each option
   is written next to it in the INI.
 
+Upgrading from 0.2: version 0.3 renamed or split several options (per-cascade resolution, minimum size and interval;
+per-object-type shadows instead of the actor, tree, terrain and LOD options). If you keep your old INI, the plugin
+converts the old keys the first time it loads; the new INI from the archive starts from the High preset.
+
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Actor parts minimum (texels) | Middle / far cascade interval | Tree shadows |
+| Preset | Resolution, all 4 cascades | Distance | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | Interval, cascades 1 / 2 / 3 | LOD objects | LOD terrain | Tree leaves | Actor parts minimum size |
 |---|---|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 6 | 2 / 4 | trunks |
-| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 4 | 2 / 4 | trunks and leaves |
-| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 3 | 2 / 4 | trunks and leaves |
-| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 2 | 1 / 2 | trunks and leaves |
+| Low | 1024 | 6000 | 4 / 8 / 60 / 60 | 2 / 4 / 4 | off | on | off | 0.1 |
+| Medium | 2048 | 8000 | 3 / 6 / 45 / 45 | 2 / 4 / 4 | on | on | on | 0.1 |
+| High | 2048 | 10000 | 2 / 4 / 30 / 30 | 2 / 4 / 4 | on | on | on | 0.1 |
+| Ultra | 4096 | 14000 | 1.5 / 3 / 20 / 20 | 1 / 2 / 2 | on | on | on | 0.1 |
+
+Tree trunks are on in every preset. A preset that turns LOD objects, LOD terrain, trunks or leaves on also sets
+their last cascade to 3 (all four). The actor parts minimum size multiplies the minimum size of each cascade, for
+NPCs and for the player.
 
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
 objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
 Only the nearest cascade is redrawn every frame: the second one every other frame and the two far ones every few
-frames, taking turns (Middle and Far Cascade Interval).
+frames, taking turns (the Interval options on the Cascades page).
 
-Two options stay outside the presets:
+The Cascades page has one value per cascade (0 = nearest, 3 = farthest) for the resolution, the minimum caster
+size, the redraw interval and the shadow strength, plus where cascades 1 and 2 end (0 = automatic). The
+resolutions can differ: the atlas keeps the 2x2 grid (cascades 0 and 1 on top, 2 and 3 below), each row as tall
+and each column as wide as its largest cascade. Lowering one cascade saves GPU time; it saves VRAM only when the
+whole row or column gets smaller (for example cascades 2 and 3 together).
 
-- **Far Cascades Center** (`iVSCascadeCenter`, Advanced page): the three far cascades are centered on the camera
+The Objects page has the same options for each type of object: static objects, moving objects (doors, items,
+animated parts), NPCs and creatures, the player, tree trunks, tree leaves, terrain, LOD terrain and LOD objects.
+
+- **On/off:** whether that type casts shadows.
+- **Up to Cascade:** the last cascade with its shadows, always starting from the nearest: 0 = only the nearest
+  cascade, 3 = all four. Lower is faster, since the far cascades cover the most objects.
+- **Minimum size:** multiplies the minimum size of each cascade for that type (1 = the same, 0 = no size test).
+  Terrain and LOD terrain have no size test.
+
+The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
+
+- **Far Cascades Center** (`iVSCascadeCenter`, Cascades page): the three far cascades are centered on the camera
   by default, so turning the camera does not force them to redraw. Centering them ahead of the camera is slightly
   sharper and a little cheaper while standing still, but every camera turn redraws them.
 - **Static Cache** (`iVSStaticCache`, General page, experimental, off by default): keeps the shadows of buildings,

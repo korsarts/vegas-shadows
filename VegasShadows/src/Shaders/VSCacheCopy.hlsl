@@ -11,7 +11,7 @@ float4 Main(float4 position : POSITION) : POSITION {
 
 #else
 
-float4 InvSize : register(c0);  // xy = 1 / lado do atlas
+float4 InvSize : register(c0);  // xy = 1 / largura e 1 / altura do atlas (D55)
 sampler2D Layer : register(s0);  // cache, POINT/CLAMP
 
 struct PixelOutput {

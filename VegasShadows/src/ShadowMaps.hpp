@@ -3,6 +3,8 @@
 // Fase 2: a cada frame de exterior calcula o sol e a cascata Near, percorre as células carregadas
 // e desenha a geometria estática opaca no quadrante 0 do atlas. O resultado fica em g_kShadowFrame.
 
+#include "ShadowFrame.hpp"
+
 struct IDirect3DTexture9;
 
 namespace ShadowMaps {
@@ -18,6 +20,7 @@ void ReloadShaders();
 
 // Atlas para os passes manuais do efeito de tela (nullptr se não existir).
 IDirect3DTexture9* GetAtlasD3D();
-uint32_t           GetAtlasSize();
+// Posição e lado de cada cascata no atlas atual, e o tamanho dele (D55).
+const AtlasLayout& GetAtlasLayout();
 
 } // namespace ShadowMaps
