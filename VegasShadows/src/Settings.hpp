@@ -35,13 +35,16 @@ extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não 
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
 extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos (cascatas 1-3 com fVSNearCascade > 0)
 extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (unidades), fixo; 0 = só pelo λ (D36)
+extern CustomGameSetting uCascadeCenter;   // iVSCascadeCenter: centro das esferas das cascatas 1-3, 0 = à frente da câmera (D36), 1 = na câmera (v0.2, passo 3)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 extern CustomGameSetting fMinRadiusTexels; // fVSMinRadiusTexels: caster menor que isso (em texels) é ignorado na cascata 0
 extern CustomGameSetting fMidMinRadiusTexels; // fVSMidMinRadiusTexels: idem, cascata 1 (D40)
 extern CustomGameSetting fFarMinRadiusTexels; // fVSFarMinRadiusTexels: idem, cascatas 2 e 3 (antes 10× a da 0, D40)
+extern CustomGameSetting fActorMinRadiusTexels; // fVSActorMinRadiusTexels: peças de ator, em texels, nas cascatas 1-3 (a 0 usa fVSMinRadiusTexels); 0 = sem teste nas peças, como na 0.1.8 (D45)
 extern CustomGameSetting uFarCascadeInterval; // iVSFarCascadeInterval: cascatas 2 e 3 redesenhadas a cada N frames, alternadas (1-4, D39)
 extern CustomGameSetting uMidCascadeInterval; // iVSMidCascadeInterval: cascata 1 redesenhada a cada 1 ou 2 frames (D41)
+extern CustomGameSetting bStaticCache;     // iVSStaticCache: camada estática cacheada nas cascatas 1-3 (v0.2, passo 5; D48, D49)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
 extern CustomGameSetting uCascadeRes;      // iVSCascadeRes: lado de cada cascata no atlas

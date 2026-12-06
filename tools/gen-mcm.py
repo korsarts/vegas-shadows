@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Gera VegasShadows/package/MCM/VegasShadows.json (formato do MCM Extender, modelo do VPAO).
 # Uso: tools/gen-mcm.py VegasShadows/package/MCM/VegasShadows.json <versão inteira mínima da DLL>
-# Toda chave "$X" usada aqui precisa existir em package/MCM/Translations/VegasShadows.ini e na tradução pt-BR.
+# Toda chave "$X" usada aqui precisa existir em package/MCM/Translations/VegasShadows.ini (só inglês).
 import json, sys
 VERSION = int(sys.argv[2])
 out = sys.argv[1]
@@ -29,9 +29,12 @@ def page(title, left, right, active=False):
 general = page("PageGeneral", [
     hdr("HeaderShadows"),
     opt("Enable", 5, "iVSEnabled", "General:bEnabled", 1),
-    opt("Preset", 1, "iVSPreset", "General:uPreset", 0, strings=["Custom", "Low", "Medium", "High", "Ultra"]),
+    opt("Preset", 1, "iVSPreset", "General:uPreset", 3, strings=["Custom", "Low", "Medium", "High", "Ultra"]),
     opt("Resolution", 2, "iVSCascadeRes", "Shadows:uCascadeResolution", 2048, scale=(0, 1024, 1024, 4096)),
     opt("Distance", 2.5, "fVSDistance", "Shadows:fDistance", 10000, scale=(0, 500, 3000, 30000)),
+    opt("FarInterval", 2.5, "iVSFarCascadeInterval", "Shadows:uFarCascadeInterval", 4, scale=(0, 1, 1, 4)),
+    opt("MidInterval", 2.5, "iVSMidCascadeInterval", "Shadows:uMidCascadeInterval", 2, scale=(0, 1, 1, 2)),
+    opt("StaticCache", 5, "iVSStaticCache", "Shadows:bStaticCache", 0),
 ], [
     hdr("HeaderLook"),
     opt("Darkness", 2.5, "fVSDarkness", "Shadows:fDarkness", 0.6, scale=(2, 0.05, 0, 1)),
@@ -44,6 +47,9 @@ casters = page("PageCasters", [
     opt("Actors", 1, "iVSActorShadows", "Shadows:uActorShadows", 3, strings=["None", "ActorsNPCs", "ActorsPlayer", "Both"]),
     opt("Trees", 1, "iVSTreeShadows", "Shadows:uTreeShadows", 3, strings=["None", "TreesTrunks", "TreesLeaves", "Both"]),
     opt("MinRadius", 2.5, "fVSMinRadiusTexels", "Shadows:fMinRadiusTexels", 2, scale=(1, 0.5, 0.5, 10)),
+    opt("MidMinRadius", 2.5, "fVSMidMinRadiusTexels", "Shadows:fMidMinRadiusTexels", 4, scale=(1, 0.5, 1, 20)),
+    opt("FarMinRadius", 2.5, "fVSFarMinRadiusTexels", "Shadows:fFarMinRadiusTexels", 30, scale=(0, 5, 5, 100)),
+    opt("ActorMinRadius", 2.5, "fVSActorMinRadiusTexels", "Shadows:fActorMinRadiusTexels", 3, scale=(1, 0.5, 0, 20)),
 ], [
     hdr("HeaderTerrain"),
     opt("TerrainCascades", 2, "iVSTerrainCascades", "Shadows:uTerrainCascades", 4, scale=(0, 1, 0, 4)),
@@ -55,6 +61,7 @@ advanced = page("PageAdvanced", [
     hdr("HeaderCascades"),
     opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
     opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
+    opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),
     hdr("HeaderSun"),

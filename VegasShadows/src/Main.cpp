@@ -9,6 +9,7 @@
 #include "GpuTimer.hpp"
 #include "Settings.hpp"
 #include "ShadowMaps.hpp"
+#include "StackGuard.hpp"
 #include "Version.hpp"
 
 #include "Bethesda/BSMemory.hpp"
@@ -211,6 +212,7 @@ EXTERN_DLL_EXPORT bool NVSEPlugin_Load(NVSEInterface* nvse) {
 	if (!pMsgInterface->RegisterListener(uiPluginHandle, "Shader Loader", ShaderLoaderHandler))
 		_MESSAGE("Aviso: listener do Shader Loader não registrado (sem recarga a quente).");
 
+	StackGuard::Install();
 	_MESSAGE("Carregado.");
 	return true;
 }

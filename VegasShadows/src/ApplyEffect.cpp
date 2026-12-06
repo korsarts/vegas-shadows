@@ -57,7 +57,7 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts     = 31;
+constexpr uint32_t kMaskConsts     = 32;
 constexpr uint32_t kTemporalConsts = 11;
 constexpr uint32_t kBlurConsts     = 2;
 constexpr uint32_t kApplyConsts = 10;
@@ -456,8 +456,10 @@ public:
 		SetReg(m, 2, float(uiWidth), float(uiHeight), 1.0f / uiWidth, 1.0f / uiHeight);
 		SetMatrix(m, 3, kInvViewProj);  // c3-c6
 		float fOffsets[kCascadeCount];
+		float fFarSide[kCascadeCount];
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			const ShadowCascade& c = kFrame.kCascades[i];
+			fFarSide[i] = c.bCameraCentered ? 0.0f : 1.0f;
 			// Cada cascata foi feita com a câmera do hook do frame em que foi desenhada (as de longe podem ser
 			// de frames anteriores, D39); o efeito reconstrói relativo à câmera atual.
 			// pos_cascata = pos_efeito + (câmera_efeito - câmera_cascata).
@@ -481,6 +483,7 @@ public:
 		SetReg(m, 29, fOffsets[0], fOffsets[1], fOffsets[2], fOffsets[3]);
 		SetReg(m, 30, fmaxf(Settings::fHandoverBlend.Float(), 0.0f), fmaxf(kFrame.kCascades[kCascadeCount - 1].fSliceFar, 1.0f),
 		       0.0f, 0.0f);
+		SetReg(m, 31, fFarSide[0], fFarSide[1], fFarSide[2], fFarSide[3]);  // transição só do lado de longe (D36) ou em toda a volta
 
 		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
 		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).

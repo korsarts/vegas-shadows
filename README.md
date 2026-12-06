@@ -45,17 +45,26 @@ Every option can be changed while playing, in three ways:
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Middle / far cascade interval | Tree shadows |
-|---|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 2 / 4 | trunks |
-| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 2 / 4 | trunks and leaves |
-| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 2 / 4 | trunks and leaves |
-| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 1 / 2 | trunks and leaves |
+| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Actor parts minimum (texels) | Middle / far cascade interval | Tree shadows |
+|---|---|---|---|---|---|---|---|---|
+| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 6 | 2 / 4 | trunks |
+| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 4 | 2 / 4 | trunks and leaves |
+| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 3 | 2 / 4 | trunks and leaves |
+| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 2 | 1 / 2 | trunks and leaves |
 
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
 objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
 Only the nearest cascade is redrawn every frame: the second one every other frame and the two far ones every few
 frames, taking turns (Middle and Far Cascade Interval).
+
+Two options stay outside the presets:
+
+- **Far Cascades Center** (`iVSCascadeCenter`, Advanced page): the three far cascades are centered on the camera
+  by default, so turning the camera does not force them to redraw. Centering them ahead of the camera is slightly
+  sharper and a little cheaper while standing still, but every camera turn redraws them.
+- **Static Cache** (`iVSStaticCache`, General page, experimental, off by default): keeps the shadows of buildings,
+  rocks, terrain and LOD from the second cascade on and redraws them only when the sun or the camera moves enough. It saves
+  about 1 ms, but those shadows then move in small steps every few seconds.
 
 ## Compatibility
 
