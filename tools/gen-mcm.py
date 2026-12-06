@@ -68,26 +68,32 @@ general = page("PageGeneral", [
     opt("Preset", 1, "iVSPreset", "General:uPreset", 3, strings=["Custom", "Low", "Medium", "High", "Ultra"]),
 ], [
     hdr("HeaderQuality"),
-    opt("Resolution", 2, "iVSCascadeRes", "Shadows:uCascadeResolution", 2048, scale=(0, 1024, 1024, 4096)),
     opt("Distance", 2.5, "fVSDistance", "Shadows:fDistance", 10000, scale=(0, 500, 3000, 30000)),
     opt("StaticCache", 5, "iVSStaticCache", "Shadows:bStaticCache", 0),
 ])
 
+# Por cascata (v0.3 passo 2, D55): fim, resolução, tamanho mínimo, intervalo e escuridão.
+min_radius = [(2, (1, 0.5, 0.5, 10)), (4, (1, 0.5, 1, 20)), (30, (0, 5, 5, 100)), (30, (0, 5, 5, 100))]
 cascades = page("PageCascades", [
     hdr("HeaderCascadeRange"),
     opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
+    opt("Cascade1End", 2.5, "fVSCascade1End", "Shadows:fCascade1End", 0, scale=(0, 250, 0, 30000)),
+    opt("Cascade2End", 2.5, "fVSCascade2End", "Shadows:fCascade2End", 0, scale=(0, 250, 0, 30000)),
     opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
     opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
     hdr("HeaderIntervals"),
-    opt("MidInterval", 2.5, "iVSMidCascadeInterval", "Shadows:uMidCascadeInterval", 2, scale=(0, 1, 1, 2)),
-    opt("FarInterval", 2.5, "iVSFarCascadeInterval", "Shadows:uFarCascadeInterval", 4, scale=(0, 1, 1, 4)),
-], [
+] + [opt(f"Interval{i}", 2.5, f"iVSInterval{i}", f"Shadows:uInterval{i}", d, scale=(0, 1, 1, 4))
+     for i, d in ((1, 2), (2, 4), (3, 4))] + [
+    hdr("HeaderDarkness"),
+] + [opt(f"CascadeDarkness{i}", 2.5, f"fVSCascadeDarkness{i}", f"Shadows:fCascadeDarkness{i}", 1, scale=(2, 0.05, 0, 1))
+     for i in range(4)], [
+    hdr("HeaderResolution"),
+] + [opt(f"Resolution{i}", 2, f"iVSCascadeRes{i}", f"Shadows:uCascadeResolution{i}", 2048, scale=(0, 1024, 1024, 4096))
+     for i in range(4)] + [
     hdr("HeaderMinSize"),
-    opt("MinRadius", 2.5, "fVSMinRadiusTexels", "Shadows:fMinRadiusTexels", 2, scale=(1, 0.5, 0.5, 10)),
-    opt("MidMinRadius", 2.5, "fVSMidMinRadiusTexels", "Shadows:fMidMinRadiusTexels", 4, scale=(1, 0.5, 1, 20)),
-    opt("FarMinRadius", 2.5, "fVSFarMinRadiusTexels", "Shadows:fFarMinRadiusTexels", 30, scale=(0, 5, 5, 100)),
-])
+] + [opt(f"MinRadius{i}", 2.5, f"fVSMinRadius{i}", f"Shadows:fMinRadiusTexels{i}", d, scale=sc)
+     for i, (d, sc) in enumerate(min_radius)])
 
 objects = page("PageObjects", [
     hdr("HeaderObjects"),

@@ -15,7 +15,7 @@ sampler2D MaskBuffer : register(s0);
 sampler2D ShadowAtlas : register(s1);
 
 float4 BlurParams : register(c0);  // xy = passo (1 texel em x OU em y), z = nitidez, w = 1 no pass V (final)
-float4 DebugParams : register(c1); // x = modo debug, y = aspecto (w/h), z = limiar de rejeição, w = 1 se há atlas
+float4 DebugParams : register(c1); // x = modo debug, y = aspecto da tela (w/h) × altura/largura do atlas, z = limiar de rejeição, w = 1 se há atlas
 
 static const float Weights[4] = { 0.3125f, 0.234375f, 0.09375f, 0.015625f };
 

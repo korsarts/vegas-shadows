@@ -15,6 +15,8 @@ constexpr uint32_t kDefaultFovPtr = 0x1203160;  // valor do GMST fDefaultWorldFO
 // Piso do fim da cascata 0 com fVSNearCascade: abaixo disso a faixa de transição (fVSHandoverBlend,
 // 70 por padrão, e no mínimo 10 % do raio) tomaria quase toda a cascata.
 constexpr float    kMinNearCascade = 300.0f;
+// Fim explícito das cascatas 1 e 2 (D55): folga mínima entre dois fins seguidos e até o alcance.
+constexpr float    kMinCascadeGap  = 100.0f;
 
 struct CameraBasis {
 	D3DXVECTOR3 kDir, kUp, kRight;
@@ -131,10 +133,13 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 
 } // namespace
 
-bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, float afNearCascade,
-             bool abCenterOnCamera, uint32_t auiResolution, ShadowFrame& arFrame) {
-	if (!apCamera || apCamera->m_kViewFrustum.m_bOrtho || auiResolution == 0)
+bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, float afNearCascade, float afEnd1,
+             float afEnd2, bool abCenterOnCamera, const uint32_t (&auiResolution)[kCascadeCount], ShadowFrame& arFrame) {
+	if (!apCamera || apCamera->m_kViewFrustum.m_bOrtho)
 		return false;
+	for (uint32_t uiRes : auiResolution)
+		if (uiRes == 0)
+			return false;
 
 	const NiFrustum& kFrustum = apCamera->m_kViewFrustum;
 	const NiMatrix3& kRot     = apCamera->m_kWorld.m_Rotate;
@@ -186,6 +191,20 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 	}
 	fEnds[kCascadeCount - 1] = fMax;
 
+	// Fim das cascatas 1 e 2 dado pelo usuário (fVSCascade1End/2End, D55): substitui o do λ. Mantido em ordem, com
+	// kMinCascadeGap depois do fim da anterior e antes do alcance (a 1 também deixa lugar para a 2); 0 ou NaN = λ.
+	// Sem espaço para as folgas (alcance curto), fica o λ. Sem nenhum dos dois, os fins do λ ficam intocados.
+	const float fUserEnd[2] = { afEnd1, afEnd2 };
+	if ((afEnd1 > 0.0f || afEnd2 > 0.0f) && fMax - fEnds[0] > 3.0f * kMinCascadeGap) {
+		for (uint32_t i = 1; i <= 2; i++) {
+			if (fUserEnd[i - 1] > 0.0f)
+				fEnds[i] = fUserEnd[i - 1];
+			const float fLo = fEnds[i - 1] + kMinCascadeGap;
+			const float fHi = fMax - float(kCascadeCount - 1 - i) * kMinCascadeGap;
+			fEnds[i] = fminf(fmaxf(fEnds[i], fLo), fHi);
+		}
+	}
+
 	const D3DXVECTOR3 kSun(arFrame.kSunDir.x, arFrame.kSunDir.y, arFrame.kSunDir.z);
 	const NiPoint3    kCamPos    = apCamera->m_kWorld.m_Translate;
 	const float       fFovFactor = FovFactor(afFovDeg);
@@ -193,7 +212,7 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 	float fStart = fMin;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		const bool bOnCamera = abCenterOnCamera && i > 0;  // a cascata 0 continua com a esfera mínima (D36)
-		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, bOnCamera, auiResolution,
+		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, bOnCamera, auiResolution[i],
 		                  arFrame.kCascades[i]))
 			return false;
 		fStart = fEnds[i];
@@ -205,7 +224,8 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 	}
 	arFrame.kCamPos      = kCamPos;
 	arFrame.fFovFactor   = fFovFactor;
-	arFrame.uiCascadeRes = auiResolution;
+	for (uint32_t i = 0; i < kCascadeCount; i++)
+		arFrame.uiCascadeRes[i] = auiResolution[i];
 	return true;
 }
 

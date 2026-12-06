@@ -46,19 +46,25 @@ Every option can be changed while playing, in three ways:
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution per cascade | Distance | LOD object cascades | LOD terrain cascades | Minimum size, near / middle / far (texels) | Actor parts minimum (texels) | Middle / far cascade interval | Tree shadows |
+| Preset | Resolution, all 4 cascades | Distance | LOD object cascades | LOD terrain cascades | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | Actor parts minimum (texels) | Interval, cascades 1 / 2 / 3 | Tree shadows |
 |---|---|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 | 6 | 2 / 4 | trunks |
-| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 | 4 | 2 / 4 | trunks and leaves |
-| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 | 3 | 2 / 4 | trunks and leaves |
-| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 | 2 | 1 / 2 | trunks and leaves |
+| Low | 1024 | 6000 | 0 | 2 | 4 / 8 / 60 / 60 | 6 | 2 / 4 / 4 | trunks |
+| Medium | 2048 | 8000 | 2 | 4 | 3 / 6 / 45 / 45 | 4 | 2 / 4 / 4 | trunks and leaves |
+| High | 2048 | 10000 | 4 | 4 | 2 / 4 / 30 / 30 | 3 | 2 / 4 / 4 | trunks and leaves |
+| Ultra | 4096 | 14000 | 4 | 4 | 1.5 / 3 / 20 / 20 | 2 | 1 / 2 / 2 | trunks and leaves |
 
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
 objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
 Only the nearest cascade is redrawn every frame: the second one every other frame and the two far ones every few
-frames, taking turns (Middle and Far Cascade Interval).
+frames, taking turns (the Interval options on the Cascades page).
 
-Two options stay outside the presets:
+The Cascades page has one value per cascade (0 = nearest, 3 = farthest) for the resolution, the minimum caster
+size, the redraw interval and the shadow strength, plus where cascades 1 and 2 end (0 = automatic). The
+resolutions can differ: the atlas keeps the 2x2 grid (cascades 0 and 1 on top, 2 and 3 below), each row as tall
+and each column as wide as its largest cascade. Lowering one cascade saves GPU time; it saves VRAM only when the
+whole row or column gets smaller (for example cascades 2 and 3 together).
+
+The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
 
 - **Far Cascades Center** (`iVSCascadeCenter`, Cascades page): the three far cascades are centered on the camera
   by default, so turning the camera does not force them to redraw. Centering them ahead of the camera is slightly

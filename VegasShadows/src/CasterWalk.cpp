@@ -764,7 +764,7 @@ public:
 		uiFrame       = arFrame.uiFrame;
 		bTrackMotion  = Settings::bFrameStats.Bool() && !apProbe;
 		for (uint32_t i = 0; i < kCascadeCount; i++)
-			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i < 2 ? i : 2], 0.0f) * arFrame.kCascades[i].fTexelWorld;
+			kBoxes.fMinRadius[i] = fmaxf(arOptions.fMinRadiusTexels[i], 0.0f) * arFrame.kCascades[i].fTexelWorld;
 		// Peças de ator (D45): a cascata 0 com o mínimo dela, as outras com o mínimo próprio dos atores. Com 0, as
 		// peças não passam por teste nenhum, como na 0.1.8 (A/B do teste).
 		bActorParts = arOptions.fActorMinRadiusTexels > 0.0f;

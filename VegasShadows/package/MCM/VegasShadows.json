@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 201
+			"version": 202
 		}
 	],
 	"submenus": {
@@ -31,7 +31,7 @@
 					"enable": 1
 				},
 				"3": {
-					"title": "Version 0.2.1",
+					"title": "Version 0.2.2",
 					"type": 0,
 					"enable": 1
 				},
@@ -168,25 +168,6 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "$Resolution",
-					"type": 2,
-					"enable": 1,
-					"mouse": "$ResolutionMouse",
-					"vars": [
-						{
-							"gameSetting": "iVSCascadeRes",
-							"configINI": "Shadows:uCascadeResolution",
-							"default": 2048
-						}
-					],
-					"scale": {
-						"valueDecimal": 0,
-						"valueIncrement": 1024,
-						"valueMin": 1024,
-						"valueMax": 4096
-					}
-				},
-				"6": {
 					"title": "$Distance",
 					"type": 2.5,
 					"enable": 1,
@@ -205,7 +186,7 @@
 						"valueMax": 30000
 					}
 				},
-				"8": {
+				"6": {
 					"title": "$StaticCache",
 					"type": 5,
 					"enable": 1,
@@ -251,6 +232,44 @@
 					}
 				},
 				"5": {
+					"title": "$Cascade1End",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$Cascade1EndMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascade1End",
+							"configINI": "Shadows:fCascade1End",
+							"default": 0
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 250,
+						"valueMin": 0,
+						"valueMax": 30000
+					}
+				},
+				"7": {
+					"title": "$Cascade2End",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$Cascade2EndMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascade2End",
+							"configINI": "Shadows:fCascade2End",
+							"default": 0
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 250,
+						"valueMin": 0,
+						"valueMax": 30000
+					}
+				},
+				"9": {
 					"title": "$Lambda",
 					"type": 2.5,
 					"enable": 1,
@@ -269,7 +288,7 @@
 						"valueMax": 1
 					}
 				},
-				"7": {
+				"11": {
 					"title": "$CascadeCenter",
 					"type": 1,
 					"enable": 1,
@@ -286,7 +305,7 @@
 						"$CenterCamera"
 					]
 				},
-				"9": {
+				"13": {
 					"title": "$Handover",
 					"type": 2.5,
 					"enable": 1,
@@ -305,20 +324,20 @@
 						"valueMax": 500
 					}
 				},
-				"11": {
+				"15": {
 					"title": "$HeaderIntervals",
 					"type": 0,
 					"enable": 1
 				},
-				"13": {
-					"title": "$MidInterval",
+				"17": {
+					"title": "$Interval1",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$MidIntervalMouse",
+					"mouse": "$Interval1Mouse",
 					"vars": [
 						{
-							"gameSetting": "iVSMidCascadeInterval",
-							"configINI": "Shadows:uMidCascadeInterval",
+							"gameSetting": "iVSInterval1",
+							"configINI": "Shadows:uInterval1",
 							"default": 2
 						}
 					],
@@ -326,18 +345,18 @@
 						"valueDecimal": 0,
 						"valueIncrement": 1,
 						"valueMin": 1,
-						"valueMax": 2
+						"valueMax": 4
 					}
 				},
-				"15": {
-					"title": "$FarInterval",
+				"19": {
+					"title": "$Interval2",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$FarIntervalMouse",
+					"mouse": "$Interval2Mouse",
 					"vars": [
 						{
-							"gameSetting": "iVSFarCascadeInterval",
-							"configINI": "Shadows:uFarCascadeInterval",
+							"gameSetting": "iVSInterval2",
+							"configINI": "Shadows:uInterval2",
 							"default": 4
 						}
 					],
@@ -348,20 +367,201 @@
 						"valueMax": 4
 					}
 				},
+				"21": {
+					"title": "$Interval3",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$Interval3Mouse",
+					"vars": [
+						{
+							"gameSetting": "iVSInterval3",
+							"configINI": "Shadows:uInterval3",
+							"default": 4
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 1,
+						"valueMax": 4
+					}
+				},
+				"23": {
+					"title": "$HeaderDarkness",
+					"type": 0,
+					"enable": 1
+				},
+				"25": {
+					"title": "$CascadeDarkness0",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$CascadeDarkness0Mouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascadeDarkness0",
+							"configINI": "Shadows:fCascadeDarkness0",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"27": {
+					"title": "$CascadeDarkness1",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$CascadeDarkness1Mouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascadeDarkness1",
+							"configINI": "Shadows:fCascadeDarkness1",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"29": {
+					"title": "$CascadeDarkness2",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$CascadeDarkness2Mouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascadeDarkness2",
+							"configINI": "Shadows:fCascadeDarkness2",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
+				"31": {
+					"title": "$CascadeDarkness3",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$CascadeDarkness3Mouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCascadeDarkness3",
+							"configINI": "Shadows:fCascadeDarkness3",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 1
+					}
+				},
 				"2": {
-					"title": "$HeaderMinSize",
+					"title": "$HeaderResolution",
 					"type": 0,
 					"enable": 1
 				},
 				"4": {
-					"title": "$MinRadius",
-					"type": 2.5,
+					"title": "$Resolution0",
+					"type": 2,
 					"enable": 1,
-					"mouse": "$MinRadiusMouse",
+					"mouse": "$Resolution0Mouse",
 					"vars": [
 						{
-							"gameSetting": "fVSMinRadiusTexels",
-							"configINI": "Shadows:fMinRadiusTexels",
+							"gameSetting": "iVSCascadeRes0",
+							"configINI": "Shadows:uCascadeResolution0",
+							"default": 2048
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1024,
+						"valueMin": 1024,
+						"valueMax": 4096
+					}
+				},
+				"6": {
+					"title": "$Resolution1",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$Resolution1Mouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCascadeRes1",
+							"configINI": "Shadows:uCascadeResolution1",
+							"default": 2048
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1024,
+						"valueMin": 1024,
+						"valueMax": 4096
+					}
+				},
+				"8": {
+					"title": "$Resolution2",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$Resolution2Mouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCascadeRes2",
+							"configINI": "Shadows:uCascadeResolution2",
+							"default": 2048
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1024,
+						"valueMin": 1024,
+						"valueMax": 4096
+					}
+				},
+				"10": {
+					"title": "$Resolution3",
+					"type": 2,
+					"enable": 1,
+					"mouse": "$Resolution3Mouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCascadeRes3",
+							"configINI": "Shadows:uCascadeResolution3",
+							"default": 2048
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1024,
+						"valueMin": 1024,
+						"valueMax": 4096
+					}
+				},
+				"12": {
+					"title": "$HeaderMinSize",
+					"type": 0,
+					"enable": 1
+				},
+				"14": {
+					"title": "$MinRadius0",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$MinRadius0Mouse",
+					"vars": [
+						{
+							"gameSetting": "fVSMinRadius0",
+							"configINI": "Shadows:fMinRadiusTexels0",
 							"default": 2
 						}
 					],
@@ -372,15 +572,15 @@
 						"valueMax": 10
 					}
 				},
-				"6": {
-					"title": "$MidMinRadius",
+				"16": {
+					"title": "$MinRadius1",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$MidMinRadiusMouse",
+					"mouse": "$MinRadius1Mouse",
 					"vars": [
 						{
-							"gameSetting": "fVSMidMinRadiusTexels",
-							"configINI": "Shadows:fMidMinRadiusTexels",
+							"gameSetting": "fVSMinRadius1",
+							"configINI": "Shadows:fMinRadiusTexels1",
 							"default": 4
 						}
 					],
@@ -391,15 +591,34 @@
 						"valueMax": 20
 					}
 				},
-				"8": {
-					"title": "$FarMinRadius",
+				"18": {
+					"title": "$MinRadius2",
 					"type": 2.5,
 					"enable": 1,
-					"mouse": "$FarMinRadiusMouse",
+					"mouse": "$MinRadius2Mouse",
 					"vars": [
 						{
-							"gameSetting": "fVSFarMinRadiusTexels",
-							"configINI": "Shadows:fFarMinRadiusTexels",
+							"gameSetting": "fVSMinRadius2",
+							"configINI": "Shadows:fMinRadiusTexels2",
+							"default": 30
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 5,
+						"valueMin": 5,
+						"valueMax": 100
+					}
+				},
+				"20": {
+					"title": "$MinRadius3",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$MinRadius3Mouse",
+					"vars": [
+						{
+							"gameSetting": "fVSMinRadius3",
+							"configINI": "Shadows:fMinRadiusTexels3",
 							"default": 30
 						}
 					],

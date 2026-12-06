@@ -7,7 +7,34 @@
 #include "Gamebryo/NiColor.hpp"
 #include "Gamebryo/NiPoint3.hpp"
 
-constexpr uint32_t kCascadeCount = 4;  // Near, Middle, Far, Lod: quadrantes (i % 2, i / 2) do atlas
+constexpr uint32_t kCascadeCount = 4;  // Near, Middle, Far, Lod: posições (i % 2, i / 2) do atlas
+
+// Atlas 2×2 generalizado (v0.3 passo 2, D55): cada cascata com o seu lado; linha 0 = cascatas 0 e 1, linha 1 = 2 e 3.
+// A coluna tem a largura da maior das duas cascatas dela, a linha a altura da maior das duas. Com as 4 iguais (R), o
+// atlas é 2R × 2R com quadrantes de R, como até a 0.2.1. Cada cascata fica no canto superior esquerdo da sua célula.
+struct AtlasLayout {
+	uint32_t uiRes[kCascadeCount] = {};  // lado de cada cascata
+	uint32_t uiX[kCascadeCount]   = {};  // canto superior esquerdo, em texels
+	uint32_t uiY[kCascadeCount]   = {};
+	uint32_t uiWidth  = 0;
+	uint32_t uiHeight = 0;
+	bool operator==(const AtlasLayout&) const = default;
+};
+
+inline AtlasLayout MakeAtlasLayout(const uint32_t (&auiRes)[kCascadeCount]) {
+	auto Max = [](uint32_t a, uint32_t b) { return a > b ? a : b; };
+	const uint32_t uiCol0 = Max(auiRes[0], auiRes[2]), uiCol1 = Max(auiRes[1], auiRes[3]);
+	const uint32_t uiRow0 = Max(auiRes[0], auiRes[1]), uiRow1 = Max(auiRes[2], auiRes[3]);
+	AtlasLayout k;
+	for (uint32_t i = 0; i < kCascadeCount; i++) {
+		k.uiRes[i] = auiRes[i];
+		k.uiX[i]   = (i % 2) ? uiCol0 : 0;
+		k.uiY[i]   = (i / 2) ? uiRow0 : 0;
+	}
+	k.uiWidth  = uiCol0 + uiCol1;
+	k.uiHeight = uiRow0 + uiRow1;
+	return k;
+}
 
 struct ShadowCascade {
 	D3DXMATRIX kLightView;            // relativa à câmera
@@ -43,7 +70,7 @@ struct ShadowFrame {
 	NiPoint3      kCamPos      = { 0.0f, 0.0f, 0.0f };  // posição da câmera do mundo no hook
 	ShadowCascade kCascades[kCascadeCount];
 	float         fFovFactor   = 1.0f;                  // raio × tan(FOV padrão / 2) / tan(FOV atual / 2)
-	uint32_t      uiCascadeRes = 0;
+	uint32_t      uiCascadeRes[kCascadeCount] = {};     // lado de cada cascata no atlas (D55)
 
 	// LOD de terreno (lidos no hook, finitos): área carregada relativa a kCamPos, com a meia-extensão
 	// menos 15 (VS RenderPass.cpp:719-723), e o fLODLandDrop do jogo. Extensão 0 = sem drop.

@@ -19,7 +19,9 @@
 #include "Gamebryo/NiCamera.hpp"
 #include "Gamebryo/NiDX9Renderer.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <vector>
 
 ShadowFrame g_kShadowFrame;
@@ -33,8 +35,8 @@ namespace {
 constexpr uint32_t kHookSite       = 0x00870C3C;
 constexpr uint32_t kExpectedTarget = 0x00871290;
 
-uint32_t           uiCascadeRes     = 2048;
-uint32_t           uiAtlasSize      = 4096;  // 2×2 cascatas
+static_assert(Settings::kCascades == kCascadeCount);
+AtlasLayout        kLayout          = MakeAtlasLayout({ 2048, 2048, 2048, 2048 });  // 2×2 generalizado (D55)
 IDirect3DTexture9* pAtlas           = nullptr;
 IDirect3DSurface9* pAtlasSurface    = nullptr;
 IDirect3DSurface9* pAtlasDepth      = nullptr;
@@ -79,52 +81,75 @@ void ReleaseResources() {
 
 bool CreateResources() {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-	HRESULT hr = pDevice->CreateTexture(uiAtlasSize, uiAtlasSize, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F,
-	                                    D3DPOOL_DEFAULT, &pAtlas, nullptr);
+	const uint32_t uiW = kLayout.uiWidth, uiH = kLayout.uiHeight;
+	D3DCAPS9 kCaps = {};
+	if (SUCCEEDED(pDevice->GetDeviceCaps(&kCaps)) && kCaps.MaxTextureWidth && kCaps.MaxTextureHeight &&
+	    (uiW > kCaps.MaxTextureWidth || uiH > kCaps.MaxTextureHeight)) {
+		_MESSAGE("ERRO: atlas %ux%u maior que o máximo do device (%ux%u).", uiW, uiH, uint32_t(kCaps.MaxTextureWidth),
+		         uint32_t(kCaps.MaxTextureHeight));
+		return false;
+	}
+	HRESULT hr = pDevice->CreateTexture(uiW, uiH, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &pAtlas, nullptr);
 	if (SUCCEEDED(hr))
 		hr = pAtlas->GetSurfaceLevel(0, &pAtlasSurface);
 	if (SUCCEEDED(hr))
-		hr = pDevice->CreateDepthStencilSurface(uiAtlasSize, uiAtlasSize, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0,
-		                                        FALSE, &pAtlasDepth, nullptr);
+		hr = pDevice->CreateDepthStencilSurface(uiW, uiH, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, &pAtlasDepth, nullptr);
 	if (FAILED(hr)) {
-		_MESSAGE("ERRO: não foi possível criar o atlas %ux%u (hr 0x%08X).", uiAtlasSize, uiAtlasSize, hr);
+		_MESSAGE("ERRO: não foi possível criar o atlas %ux%u (hr 0x%08X).", uiW, uiH, hr);
 		ReleaseResources();
 		return false;
 	}
-	_MESSAGE("Atlas criado: %ux%u R32F + D24S8 (%p, %p)", uiAtlasSize, uiAtlasSize, pAtlas, pAtlasDepth);
+	_MESSAGE("Atlas criado: %ux%u R32F + D24S8, cascatas %u/%u/%u/%u (%p, %p)", uiW, uiH, kLayout.uiRes[0],
+	         kLayout.uiRes[1], kLayout.uiRes[2], kLayout.uiRes[3], pAtlas, pAtlasDepth);
 	return true;
 }
 
-// Cria o atlas com auiRes por cascata ou, se falhar, 1024 a menos por vez, até 1024 (só valores que o
-// CascadeRes() aceita). Se ficou menor que o pedido, grava a resolução obtida na opção e no INI: assim o
+// Cria o atlas com auiRes por cascata ou, se falhar, tira 1024 das maiores cascatas por vez, até 1024 (só valores
+// que o CascadeRes() aceita). Se ficou menor que o pedido, grava as resoluções obtidas nas opções e no INI: assim o
 // próximo boot não repete a falha.
-bool CreateWithFallback(uint32_t auiRes) {
-	for (uint32_t uiRes = auiRes; uiRes >= 1024; uiRes -= 1024) {
-		uiCascadeRes = uiRes;
-		uiAtlasSize  = 2 * uiRes;
+bool CreateWithFallback(const uint32_t (&auiRes)[kCascadeCount]) {
+	uint32_t uiRes[kCascadeCount] = { auiRes[0], auiRes[1], auiRes[2], auiRes[3] };
+	for (;;) {
+		kLayout = MakeAtlasLayout(uiRes);
 		if (CreateResources()) {
-			if (uiRes != auiRes) {
-				_MESSAGE("Aviso: atlas de %u por cascata não criado; usando %u (gravado no INI).", auiRes, uiRes);
+			if (!(kLayout == MakeAtlasLayout(auiRes))) {
+				_MESSAGE("Aviso: atlas com %u/%u/%u/%u não criado; usando %u/%u/%u/%u (gravado no INI).", auiRes[0],
+				         auiRes[1], auiRes[2], auiRes[3], uiRes[0], uiRes[1], uiRes[2], uiRes[3]);
 				Settings::WriteCascadeRes(uiRes);
 			}
 			return true;
 		}
+		uint32_t uiMax = 0;
+		for (uint32_t u : uiRes)
+			uiMax = u > uiMax ? u : uiMax;
+		if (uiMax <= 1024)
+			break;
+		for (uint32_t& u : uiRes)
+			if (u == uiMax)
+				u -= 1024;
 	}
-	uiCascadeRes = auiRes;  // nada criado: o hook fica sem atlas até o próximo reset do device
-	uiAtlasSize  = 2 * auiRes;
+	kLayout = MakeAtlasLayout(auiRes);  // nada criado: o hook fica sem atlas até o próximo reset do device
 	return false;
 }
 
-// Resolução mudou (iVSCascadeRes ou preset): recria o atlas antes de qualquer estado salvo no frame.
+// Resoluções pedidas agora (iVSCascadeRes0..3 ou preset).
+void WantedRes(uint32_t (&aruiRes)[kCascadeCount]) {
+	for (uint32_t i = 0; i < kCascadeCount; i++)
+		aruiRes[i] = Settings::CascadeRes(i);
+}
+
+// Resolução mudou: recria o atlas antes de qualquer estado salvo no frame.
 void ResizeIfNeeded() {
-	const uint32_t uiWanted = Settings::CascadeRes();
-	if (uiWanted == uiCascadeRes)
+	uint32_t uiWanted[kCascadeCount];
+	WantedRes(uiWanted);
+	if (kLayout == MakeAtlasLayout(uiWanted))
 		return;
-	_MESSAGE("Resolução do atlas: %u -> %u por cascata.", uiCascadeRes, uiWanted);
+	_MESSAGE("Resolução do atlas: %u/%u/%u/%u -> %u/%u/%u/%u.", kLayout.uiRes[0], kLayout.uiRes[1], kLayout.uiRes[2],
+	         kLayout.uiRes[3], uiWanted[0], uiWanted[1], uiWanted[2], uiWanted[3]);
 	ReleaseResources();
 	uiLastAtlasFrame = UINT32_MAX;
 	if (!CreateWithFallback(uiWanted))
-		_MESSAGE("ERRO: nenhum atlas criado (%u a 1024); sem sombra até o próximo reset do device.", uiWanted);
+		_MESSAGE("ERRO: nenhum atlas criado (até 1024 por cascata); sem sombra até o próximo reset do device.");
 }
 
 bool IsMainCamera() {
@@ -145,7 +170,7 @@ void MakeBatch(const ShadowFrame& arFrame, uint32_t i, const std::vector<CasterW
 	arViewProj        = kShift * c.kViewProj;
 	arBatch.pCasters  = &arCasters;
 	arBatch.pViewProj = &arViewProj;
-	arBatch.kViewport = { (i % 2) * uiCascadeRes, (i / 2) * uiCascadeRes, uiCascadeRes, uiCascadeRes, 0.0f, 1.0f };
+	arBatch.kViewport = { kLayout.uiX[i], kLayout.uiY[i], kLayout.uiRes[i], kLayout.uiRes[i], 0.0f, 1.0f };
 }
 
 // Liga o atlas, limpa em branco (= longe) os quadrantes de auiMask, desenha neles as cascatas e restaura
@@ -188,8 +213,8 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			if (!(auiQuads & (1u << i)))
 				continue;
-			const LONG x = LONG((i % 2) * uiCascadeRes), y = LONG((i / 2) * uiCascadeRes);
-			arRects[n++] = { x, y, x + LONG(uiCascadeRes), y + LONG(uiCascadeRes) };
+			const LONG x = LONG(kLayout.uiX[i]), y = LONG(kLayout.uiY[i]), r = LONG(kLayout.uiRes[i]);
+			arRects[n++] = { x, y, x + r, y + r };
 		}
 		return n;
 	};
@@ -226,7 +251,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 
 	pDevice->SetRenderTarget(0, pAtlasSurface);
 	pDevice->SetDepthStencilSurface(pAtlasDepth);
-	D3DVIEWPORT9 kViewport = { 0, 0, uiAtlasSize, uiAtlasSize, 0.0f, 1.0f };
+	D3DVIEWPORT9 kViewport = { 0, 0, kLayout.uiWidth, kLayout.uiHeight, 0.0f, 1.0f };
 	pDevice->SetViewport(&kViewport);
 
 	LARGE_INTEGER kClear0, kClear1;
@@ -251,7 +276,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 		arInfo.uiCopyMask = uiMask & StaticCache::kLayerMask;
 		LARGE_INTEGER kC0, kC1;
 		QueryPerformanceCounter(&kC0);
-		StaticCache::Copy(arInfo.uiCopyMask, uiCascadeRes, uiAtlasSize);
+		StaticCache::Copy(arInfo.uiCopyMask, kLayout);
 		QueryPerformanceCounter(&kC1);
 		arInfo.fCopyCpuMs     = ElapsedMs(kC0, kC1);
 		arInfo.uiAvoidedDraws = StaticCache::AvoidedDraws(arInfo.uiCopyMask, uiLayers);
@@ -302,8 +327,9 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 		         arFrame.kSunDir.z, arFrame.kCamPos.x, arFrame.kCamPos.y, arFrame.kCamPos.z, arFrame.fFovFactor);
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			const ShadowCascade& c = arFrame.kCascades[i];
-			_MESSAGE("  cascata %u: fatia %.0f-%.0f, raio %.1f, texel %.2f, %u casters (+%u na camada)", i, c.fSliceNear,
-			         c.fSliceFar, c.fRadius, c.fTexelWorld, uint32_t(kCasters[i].size()), uint32_t(kLayerCasters[i].size()));
+			_MESSAGE("  cascata %u: fatia %.0f-%.0f, raio %.1f, %u texels, texel %.2f, %u casters (+%u na camada)", i,
+			         c.fSliceNear, c.fSliceFar, c.fRadius, arFrame.uiCascadeRes[i], c.fTexelWorld,
+			         uint32_t(kCasters[i].size()), uint32_t(kLayerCasters[i].size()));
 		}
 	}
 	return uiDrawn;
@@ -343,7 +369,8 @@ bool PrepareFrame(ShadowFrame& arFrame) {
 	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
 	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
 	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(),
-	                       Settings::fNearCascade.Float(), Settings::uCascadeCenter.UInt() != 0, uiCascadeRes, arFrame))
+	                       Settings::fNearCascade.Float(), Settings::fCascade1End.Float(), Settings::fCascade2End.Float(),
+	                       Settings::uCascadeCenter.UInt() != 0, kLayout.uiRes, arFrame))
 		return false;
 
 	ReadLodLand(arFrame);
@@ -373,9 +400,9 @@ FrameStats::StaleReason IsStale(const ShadowCascade& arOld, const ShadowCascade&
 	return cx * cx + cy * cy + cz * cz <= fShift * fShift ? FrameStats::kStale_Turn : FrameStats::kStale_Move;
 }
 
-// Cascatas a redesenhar neste frame (D39, D41). A 0 sempre; a 1 a cada iVSMidCascadeInterval frames (nos
-// ticks ímpares, com 2); a 2 e a 3 alternadas a cada iVSFarCascadeInterval frames (ticks 0 e N/2). Com 4 e 2,
-// os frames ficam {0,2} {0,1} {0,3} {0,1}: uma cascata grande além da 0 por frame. Qualquer uma entra antes
+// Cascatas a redesenhar neste frame (D39, D41, D55). A 0 sempre; a i (1-3) a cada iVSInterval<i> frames, com fases
+// deslocadas (ScheduledMask). Com 2, 4 e 4, os frames ficam {0,2} {0,1} {0,3} {0,1}: uma cascata grande além da
+// 0 por frame. Qualquer uma entra antes
 // da vez se a guardada não serve mais. Todas quando não há um atlas
 // anterior contínuo: sem sombra no frame anterior, atlas recriado, buraco de frames (load) ou salto do sol.
 // Redesenho completo (todas as cascatas) neste frame? FrameStats::kFull_None = não.
@@ -389,7 +416,7 @@ uint8_t FullReason(const ShadowFrame& arNew, uint32_t auiFrame) {
 		ucFull = FrameStats::kFull_NoPrevious;
 	else if (auiFrame != uiLastAtlasFrame + 1)
 		ucFull = FrameStats::kFull_Gap;
-	else if (kOld.uiCascadeRes != arNew.uiCascadeRes)
+	else if (!std::equal(std::begin(kOld.uiCascadeRes), std::end(kOld.uiCascadeRes), std::begin(arNew.uiCascadeRes)))
 		ucFull = FrameStats::kFull_Resolution;
 	else if (!(fSunDot >= kSunJumpCos))
 		ucFull = FrameStats::kFull_SunJump;
@@ -399,17 +426,18 @@ uint8_t FullReason(const ShadowFrame& arNew, uint32_t auiFrame) {
 	return ucFull;
 }
 
-// Cascatas da agenda deste frame (D39, D41).
+// Cascatas da agenda deste frame (D39, D41, D55). A cascata i (1-3) entra quando tick % N_i == fase_i % N_i, com as
+// fases 1, 0 e N_3 / 2: a 1 fica nos ticks ímpares e a 2 e a 3 alternadas, para que, quando os intervalos deixam,
+// duas cascatas de longe não caiam no mesmo frame. Com 2, 4 e 4 é a agenda da 0.2.1 (iVSMidCascadeInterval 2,
+// iVSFarCascadeInterval 4).
 uint32_t ScheduledMask() {
-	const uint32_t uiInterval = Settings::FarCascadeInterval();
-	const uint32_t uiPhase    = uiAtlasTick % uiInterval;
 	uint32_t uiMask = kNearCascades;
-	if (Settings::MidCascadeInterval() == 1 || (uiAtlasTick & 1u))
-		uiMask |= 1u << 1;
-	if (uiPhase == 0)
-		uiMask |= 1u << 2;
-	if (uiPhase == uiInterval / 2)
-		uiMask |= 1u << 3;
+	for (uint32_t i = 1; i < kCascadeCount; i++) {
+		const uint32_t uiInterval = Settings::Interval(i);
+		const uint32_t uiPhase    = i == 1 ? 1 : (i == 2 ? 0 : Settings::Interval(3) / 2);
+		if (uiAtlasTick % uiInterval == uiPhase % uiInterval)
+			uiMask |= 1u << i;
+	}
 	return uiMask;
 }
 
@@ -446,8 +474,8 @@ uint32_t ChooseCacheMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arbF
 	Add(Settings::uLodTerrain.UInt());
 	Add(Settings::uLodObjects.UInt());
 	Add(Settings::uTreeShadows.UInt());
-	Add(Settings::fMidMinRadiusTexels.uValue.u);
-	Add(Settings::fFarMinRadiusTexels.uValue.u);
+	for (uint32_t i = 1; i < kCascadeCount; i++)
+		Add(Settings::fMinRadius[i].uValue.u);
 	if (h != ullOptions) {
 		ullOptions = h;
 		StaticCache::Invalidate();
@@ -490,7 +518,8 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			// Cache da camada estática (v0.2, passo 5): o recurso é solto com a opção desligada.
 			if (!Settings::bStaticCache.Bool())
 				StaticCache::Release();
-			const bool bCache = kNew.bValid && Settings::bStaticCache.Bool() && StaticCache::Ensure(uiAtlasSize);
+			const bool bCache = kNew.bValid && Settings::bStaticCache.Bool() &&
+			                    StaticCache::Ensure(kLayout.uiWidth, kLayout.uiHeight);
 			kInfo.bCache = bCache;
 			uint32_t uiLayers = 0;
 			uint32_t uiMask   = kAllCascades;
@@ -503,8 +532,8 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 					if (!(uiLayers & (1u << i)))
 						kNew.kCascades[i] = StaticCache::Frozen(i);
 			const CasterWalk::Options kOptions = {
-				{ Settings::fMinRadiusTexels.Float(), Settings::fMidMinRadiusTexels.Float(),
-				  Settings::fFarMinRadiusTexels.Float() },
+				{ Settings::fMinRadius[0].Float(), Settings::fMinRadius[1].Float(), Settings::fMinRadius[2].Float(),
+				  Settings::fMinRadius[3].Float() },
 				Settings::fActorMinRadiusTexels.Float(), uiMask, Settings::uTerrainCascades.UInt(), Settings::uActorShadows.UInt(),
 				Settings::uTreeShadows.UInt(), Settings::uLodTerrain.UInt(), Settings::uLodObjects.UInt(),
 				bCache ? StaticCache::kLayerMask : 0u, uiLayers };
@@ -566,7 +595,9 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 bool bShadersLoaded = false;  // Init chegou a carregar os shaders do atlas
 
 bool Init() {
-	if (!CreateWithFallback(Settings::CascadeRes()))
+	uint32_t uiWanted[kCascadeCount];
+	WantedRes(uiWanted);
+	if (!CreateWithFallback(uiWanted))
 		return false;
 	CasterDraw::LoadShaders();
 	if (!StaticCache::LoadShaders())
@@ -609,8 +640,8 @@ IDirect3DTexture9* GetAtlasD3D() {
 	return pAtlas;
 }
 
-uint32_t GetAtlasSize() {
-	return uiAtlasSize;
+const AtlasLayout& GetAtlasLayout() {
+	return kLayout;
 }
 
 } // namespace ShadowMaps

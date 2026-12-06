@@ -203,7 +203,7 @@ enum TreeBits : uint32_t {
 using CasterLists = std::vector<Caster>[kCascadeCount];
 
 struct Options {
-	float    fMinRadiusTexels[3];  // raio mínimo em texels da cascata: [0] cascata 0, [1] cascata 1, [2] cascatas 2 e 3 (D40)
+	float    fMinRadiusTexels[4];  // raio mínimo em texels de cada cascata (D40; um por cascata desde a 0.2.2, D55)
 	float    fActorMinRadiusTexels; // peças de ator, cascatas 1 a 3 (D45); na cascata 0 vale fMinRadiusTexels[0]
 	uint32_t uiCascadeMask;        // cascatas redesenhadas neste frame (D39); as outras ficam de fora da travessia
 	uint32_t uiTerrainCascades;  // em quantas cascatas, contando da última, o terreno entra (0 = nenhuma, 4 = todas)
