@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 114
+			"version": 200
 		}
 	],
 	"submenus": {
@@ -449,6 +449,23 @@
 					}
 				},
 				"7": {
+					"title": "$CascadeCenter",
+					"type": 1,
+					"enable": 1,
+					"mouse": "$CascadeCenterMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCascadeCenter",
+							"configINI": "Shadows:uCascadeCenter",
+							"default": 1
+						}
+					],
+					"strings": [
+						"$CenterAhead",
+						"$CenterCamera"
+					]
+				},
+				"9": {
 					"title": "$Handover",
 					"type": 2.5,
 					"enable": 1,
@@ -467,7 +484,7 @@
 						"valueMax": 500
 					}
 				},
-				"9": {
+				"11": {
 					"title": "$BlurSharpness",
 					"type": 2.5,
 					"enable": 1,
@@ -486,12 +503,12 @@
 						"valueMax": 200
 					}
 				},
-				"11": {
+				"13": {
 					"title": "$HeaderSun",
 					"type": 0,
 					"enable": 1
 				},
-				"13": {
+				"15": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,
@@ -510,7 +527,7 @@
 						"valueMax": 0.95
 					}
 				},
-				"15": {
+				"17": {
 					"title": "$QuantizeSun",
 					"type": 5,
 					"enable": 1,
@@ -523,7 +540,7 @@
 						}
 					]
 				},
-				"17": {
+				"19": {
 					"title": "$SunStep",
 					"type": 2.5,
 					"enable": 1,
@@ -542,7 +559,7 @@
 						"valueMax": 45
 					}
 				},
-				"19": {
+				"21": {
 					"title": "$SunGlide",
 					"type": 2.5,
 					"enable": 1,
