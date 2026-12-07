@@ -39,7 +39,7 @@ To uninstall, remove the mod. Nothing is written to your save.
 Every option can be changed while playing, in three ways:
 
 - **MCM:** *Vegas Shadows*. The first page describes the mod; the options are on the pages General, Cascades,
-  Objects, Appearance, Sun and Bias, and Debug.
+  Per Cascade, Objects, Actors, Appearance, Sun and Bias, and Debug.
 - **INI:** `Data\NVSE\Plugins\VegasShadows.ini`, read at startup. Each key is commented.
 - **Console:** `SetGS <name> <value>`, for example `SetGS fVSDistance 12000`. The game setting name of each option
   is written next to it in the INI.
@@ -64,16 +64,17 @@ NPCs and for the player.
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
 objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
 Only the nearest cascade is redrawn every frame: the second one every other frame and the two far ones every few
-frames, taking turns (the Interval options on the Cascades page).
+frames, taking turns (the Interval options on the Per Cascade page).
 
-The Cascades page has one value per cascade (0 = nearest, 3 = farthest) for the resolution, the minimum caster
-size, the redraw interval and the shadow strength, plus where cascades 1 and 2 end (0 = automatic). The
+The Per Cascade page has one value per cascade (0 = nearest, 3 = farthest) for the resolution, the minimum caster
+size, the redraw interval and the shadow strength; the Cascades page sets where cascades 1 and 2 end (0 = automatic). The
 resolutions can differ: the atlas keeps the 2x2 grid (cascades 0 and 1 on top, 2 and 3 below), each row as tall
 and each column as wide as its largest cascade. Lowering one cascade saves GPU time; it saves VRAM only when the
 whole row or column gets smaller (for example cascades 2 and 3 together).
 
-The Objects page has the same options for each type of object: static objects, moving objects (doors, items,
-animated parts), NPCs and creatures, the player, tree trunks, tree leaves, terrain, LOD terrain and LOD objects.
+The Objects and Actors pages have the same options for each type of object: static objects, moving objects (doors,
+items, animated parts), tree trunks, tree leaves, terrain, LOD terrain and LOD objects on the Objects page; NPCs and
+creatures and the player on the Actors page.
 
 - **On/off:** whether that type casts shadows.
 - **Up to Cascade:** the last cascade with its shadows, always starting from the nearest: 0 = only the nearest
@@ -81,10 +82,10 @@ animated parts), NPCs and creatures, the player, tree trunks, tree leaves, terra
 - **Minimum size:** multiplies the minimum size of each cascade for that type (1 = the same, 0 = no size test).
   Terrain and LOD terrain have no size test.
 
-The player also has **First-Person Body** (`iVSFirstPersonBody`): in first person with Enhanced Camera, the head (with
-hair and hat), the arms and the third-person weapon that the camera hides still cast the player's shadow. This only
-changes the shadow, never the body you see. **First-Person Arm Pose** (`iVSFirstPersonPose`) picks the animation of
-those arms and the weapon: the third-person one, or the first-person one you see (reload, grip) with the shoulders kept
+Under First Person, the Actors page also has **Body Parts** (`iVSFirstPersonBody`): in first person with Enhanced
+Camera, the head (with hair and hat), the arms and the third-person weapon that the camera hides still cast the
+player's shadow. This only changes the shadow, never the body you see. **Arm Pose** (`iVSFirstPersonPose`) picks the
+animation of those arms and the weapon: the third-person one, or the first-person one you see (reload, grip) with the shoulders kept
 on the body, aimed with the camera (default) or with the third-person torso.
 
 The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
@@ -115,7 +116,7 @@ The cascade ends and the shadow strength per cascade stay outside the presets, a
 - Like every screen-space shadow, it also darkens the ambient light in shadowed areas.
 - The player's shadow in first person needs a first-person body, for example from Enhanced Camera. Keep
   `bEnableHeadFirstPerson=0` in Enhanced Camera: `=1` is not supported (the camera clips into the clothes when looking
-  down), and First-Person Body already gives the head its shadow.
+  down), and Body Parts already gives the head its shadow.
 - The shadows disappear while looking through a B42 Optics scope.
 - Tree branches cast their shadow without wind animation.
 
