@@ -36,6 +36,21 @@ inline AtlasLayout MakeAtlasLayout(const uint32_t (&auiRes)[kCascadeCount]) {
 	return k;
 }
 
+// Frustum da câmera para o corte dos casters (v0.5, D64, D65): os 4 planos laterais do frustum inteiro, abertos pela
+// margem angular (fVSCasterMargin) e empurrados kViewSlack para fora, relativos a kCamPos, normal para dentro. kRays:
+// os 4 cantos sem margem (distância 1), para saber se a vista de um frame posterior saiu desta (kStale_View).
+// bCulled: a cascata foi desenhada com o corte (só nela o kStale_View vale).
+constexpr float kViewSlack = 256.0f;  // folga de translação dos planos (unidades): a câmera andar menos que isso não deixa a cascata velha
+
+struct CasterView {
+	D3DXPLANE   kPlanes[4] = {};
+	D3DXVECTOR3 kRays[4]   = {};
+	NiPoint3    kCamPos    = { 0.0f, 0.0f, 0.0f };
+	float       fSlack     = 0.0f;   // folga de translação embutida nos planos (unidades)
+	bool        bValid     = false;
+	bool        bCulled    = false;
+};
+
 struct ShadowCascade {
 	D3DXMATRIX kLightView;            // relativa à câmera
 	D3DXMATRIX kViewProj;             // relativa à câmera, com texel snap
@@ -47,6 +62,7 @@ struct ShadowCascade {
 	bool       bCameraCentered = false;  // esfera centrada na câmera (v0.2, passo 3): a transição da máscara vale em toda a volta
 	NiPoint3   kCamPos     = { 0.0f, 0.0f, 0.0f };  // câmera do hook quando a cascata foi desenhada (D39)
 	NiPoint3   kSunDir     = { 0.0f, 0.0f, 1.0f };  // sol com que ela foi desenhada (D39)
+	CasterView kView;                                 // vista do frame em que ela foi desenhada (v0.5, D65)
 };
 
 struct ShadowFrame {
@@ -70,6 +86,7 @@ struct ShadowFrame {
 	NiPoint3      kCamPos      = { 0.0f, 0.0f, 0.0f };  // posição da câmera do mundo no hook
 	ShadowCascade kCascades[kCascadeCount];
 	float         fFovFactor   = 1.0f;                  // raio × tan(FOV padrão / 2) / tan(FOV atual / 2)
+	CasterView    kView;                                // vista deste frame (v0.5): copiada nas cascatas desenhadas
 	uint32_t      uiCascadeRes[kCascadeCount] = {};     // lado de cada cascata no atlas (D55)
 
 	// LOD de terreno (lidos no hook, finitos): área carregada relativa a kCamPos, com a meia-extensão

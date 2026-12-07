@@ -79,6 +79,47 @@ struct LightBoxes {
 		return uiOut;
 	}
 
+	// Corte pela vista da câmera (v0.5, D64, D65): tira de auiMask as cascatas em que a cápsula do bound (o centro varrido
+	// na direção da luz até o fundo da caixa, z = −2r em espaço da luz, com o raio do bound) fica inteira atrás de um
+	// dos 4 planos laterais da vista com que a cascata é desenhada (kView: margem e folga já nos planos). Sem bound,
+	// raio não finito ou vista inválida: passa. NaN nas contas também passa (comparação falsa).
+	uint32_t ViewMask(const NiBound* apBound, uint32_t auiMask) const {
+		if (!apBound || !auiMask)
+			return auiMask;
+		const float fR = apBound->m_fRadius;
+		if (!(fR >= 0.0f) || !std::isfinite(fR))
+			return auiMask;
+		uint32_t uiOut = auiMask;
+		for (uint32_t i = 0; i < kCascadeCount; i++) {
+			if (!(auiMask & (1u << i)))
+				continue;
+			const ShadowCascade& c     = pFrame->kCascades[i];
+			const CasterView&    kView = c.kView;
+			if (!kView.bValid)
+				continue;
+			// Profundidade na caixa da luz (o olho fica no sol, a caixa vai de 0 a 2r em -z): o comprimento até o fundo.
+			const D3DXVECTOR3 kRel(apBound->m_kCenter.x - c.kCamPos.x, apBound->m_kCenter.y - c.kCamPos.y,
+			                       apBound->m_kCenter.z - c.kCamPos.z);
+			D3DXVECTOR3 v;
+			D3DXVec3TransformCoord(&v, &kRel, &c.kLightView);
+			if (!std::isfinite(v.z))
+				continue;
+			const float fLen = fmaxf(2.0f * c.fRadius + v.z, 0.0f);
+			// Extremos relativos à câmera da vista; a luz viaja em −kSunDir.
+			const D3DXVECTOR3 kStart(apBound->m_kCenter.x - kView.kCamPos.x, apBound->m_kCenter.y - kView.kCamPos.y,
+			                         apBound->m_kCenter.z - kView.kCamPos.z);
+			const D3DXVECTOR3 kEnd(kStart.x - c.kSunDir.x * fLen, kStart.y - c.kSunDir.y * fLen,
+			                       kStart.z - c.kSunDir.z * fLen);
+			for (const D3DXPLANE& kPlane : kView.kPlanes) {
+				if (D3DXPlaneDotCoord(&kPlane, &kStart) < -fR && D3DXPlaneDotCoord(&kPlane, &kEnd) < -fR) {
+					uiOut &= ~(1u << i);
+					break;
+				}
+			}
+		}
+		return uiOut;
+	}
+
 	// Peças de ator (D45): cascatas de auiMask em que o raio afR alcança o mínimo da linha apMinRadius. Raio não
 	// finito passa (quem decide é o teste da geometria).
 	uint32_t SizeMask(float afR, uint32_t auiMask, const float* apMinRadius) const {
@@ -999,6 +1040,9 @@ public:
 		uiLodObjMask &= uiStaticMask;
 		kBoxes.pFrame = &arFrame;
 		uiFrame       = arFrame.uiFrame;
+		// Corte pela vista (v0.5, D64): nas origens estáticas, fora das cascatas com camada; nunca na sonda.
+		uiCullDynamic = arOptions.bCulling && !apProbe ? uiActiveMask : 0u;
+		uiCullStatic  = uiCullDynamic & ~uiLayerMask;
 		bTrackMotion  = Settings::bFrameStats.Bool() && !apProbe;
 		// Tamanho mínimo: multiplicador do tipo × mínimo da cascata, nas 4 cascatas (D56; os atores também, sem o
 		// caso da cascata 0 do D45). Multiplicador 0 (ou NaN) = sem teste. Nas peças de ator, 0 desliga o teste
@@ -1019,6 +1063,18 @@ public:
 		}
 	}
 
+	// Corte pela vista (v0.5, D64): auiMask sem as cascatas de auiCullable cuja cápsula fica fora da vista; conta os
+	// bits tirados em auiKind (ViewCullKind).
+	uint32_t Cull(const NiBound* apBound, uint32_t auiMask, uint32_t auiCullable, uint32_t auiKind) {
+		const uint32_t uiTest = auiMask & auiCullable;
+		if (!uiTest)
+			return auiMask;
+		const uint32_t uiCut = uiTest & ~kBoxes.ViewMask(apBound, uiTest);
+		for (uint32_t i = 0; i < kCascadeCount; i++)
+			rStats.uiViewCulled[i][auiKind] += (uiCut >> i) & 1u;
+		return auiMask & ~uiCut;
+	}
+
 	// Ator: caixa pela raiz (o bound da geometria skinned fica velho); as peças passam pelo ActorChildMask (D45).
 	// auiType: kObj_Npc ou kObj_Player (máscara e tamanho mínimo, D56). Retorna o número de geometrias skinned aceitas.
 	uint32_t WalkActor(NiNode* apRoot, uint32_t auiType) {
@@ -1027,7 +1083,8 @@ public:
 		if (apRoot->IsFadeNode() && static_cast<World::BSFadeNodeView*>(apRoot)->fFadeAlpha < 0.25f)
 			return 0;  // ator sumindo (fade) não faz sombra inteira
 		bool bSmall;
-		const uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, uiActiveMask & uiTypeMask[auiType], nullptr, bSmall);
+		uint32_t uiMask = kBoxes.Test(apRoot->m_pWorldBound, uiActiveMask & uiTypeMask[auiType], nullptr, bSmall);
+		uiMask = Cull(apRoot->m_pWorldBound, uiMask, uiCullDynamic, kCull_Actor);
 		if (!uiMask)
 			return 0;
 		rStats.uiActors++;
@@ -1137,10 +1194,19 @@ public:
 			}
 			if (!uiMask)
 				continue;
+			// Corte pela vista (v0.5, D64): ref parada só nas cascatas sem camada (a camada guarda a ref inteira, e o
+			// ucDynSub continua com as cascatas da caixa); a dinâmica em todas. Os nós da ref seguem a mesma regra.
+			uiNodeCull = bDynamic ? uiCullDynamic : uiCullStatic;
+			uiMask = Cull(pRoot->m_pWorldBound, uiMask, uiNodeCull, bDynamic ? kCull_DynamicRef : kCull_StaticRef);
+			if (!uiMask) {
+				uiNodeCull = 0;
+				continue;
+			}
 			// Cache: ref parada sem nada a emitir neste frame (as estáticas dela estão na camada congelada e ela não
 			// tem sub-árvore dinâmica nessas cascatas): a árvore não é percorrida.
 			if (pLayer && !bDynamic && !(uiMask & uiStaticMask) && !(uiMask & pLayer->ucDynSub)) {
 				rStats.uiLayerRefsSkipped++;
+				uiNodeCull = 0;
 				continue;
 			}
 			ucRefCtl = kCtl_None;
@@ -1150,6 +1216,7 @@ public:
 			WalkTree(pRoot, uiMask, bDynamic ? kSrc_Dynamic : kSrc_Static);
 			bInRef   = false;
 			pCurRef  = nullptr;
+			uiNodeCull = 0;
 			pNodeMinRadius = kBoxes.fMinRadius[Settings::kObj_Static];
 			if (pLayer && !bDynamic) {
 				// Controlador dinâmico visto na ref: todas as cascatas percorridas, mesmo com a geometria podada
@@ -1184,6 +1251,9 @@ private:
 	uint32_t     uiStaticMask    = kAllCascades;  // cascatas em que as origens estáticas são emitidas neste frame
 	uint32_t     uiEventMask     = 0;     // camadas congeladas neste frame: as que um evento suja
 	uint32_t     uiRefDynFound   = 0;     // cascatas em que a ref percorrida emitiu geometria não estática
+	uint32_t     uiCullDynamic   = 0;     // cascatas com corte pela vista nas origens dinâmicas e nos atores (v0.5)
+	uint32_t     uiCullStatic    = 0;     // idem nas origens estáticas (sem as cascatas com camada)
+	uint32_t     uiNodeCull      = 0;     // cascatas com corte nos nós da árvore percorrida (ChildMask)
 	uint32_t     uiLandMask = 0;
 	uint32_t     uiLodMask  = 0;
 	bool         bLand      = false;  // percorrendo o nó do terreno: sem raio mínimo
@@ -1329,7 +1399,9 @@ private:
 		bLodObject = !abLand;
 		pLodStats  = &arLod;
 		pLodDump   = &arDump;
+		uiNodeCull = uiCullStatic;
 		WalkTree(apRoot, auiMask, abLand ? kSrc_LodLand : kSrc_LodObject);
+		uiNodeCull = 0;
 		bLodLand   = false;
 		bLodObject = false;
 		pLodStats  = nullptr;
@@ -1377,7 +1449,9 @@ private:
 		// (9º teste, 0.0.14). Os BSMultiBoundNode filhos têm bound certo e são podados em ChildMask.
 		rLand.uiWalked++;
 		bLand = true;
+		uiNodeCull = uiCullStatic;
 		WalkTree(pLandNode, uiLandMask, kSrc_Land);
+		uiNodeCull = 0;
 		bLand = false;
 	}
 
@@ -1555,6 +1629,13 @@ private:
 		uint32_t uiMask = kBoxes.Test(apObject->m_pWorldBound, auiParentMask, ChildMinRadius(apObject), bSmall);
 		if (bSmall && !pLodStats)
 			rStats.uiSmall++;  // o LOD conta em pLodStats->uiPrunedOutside
+		if (uiMask && uiNodeCull) {
+			// Corte pela vista (v0.5, D64): contado à parte, não em uiPrunedOutside.
+			const uint32_t uiKind = bLand ? kCull_Land : bLodLand ? kCull_LodLand : bLodObject ? kCull_LodObject : kCull_Node;
+			uiMask = Cull(apObject->m_pWorldBound, uiMask, uiNodeCull, uiKind);
+			if (!uiMask)
+				return 0;
+		}
 		if (!uiMask) {
 			rStats.kLand.uiPrunedOutside += bLand;
 			if (pLodStats)
@@ -1934,6 +2015,7 @@ uint64_t HashStatic(const ShadowFrame& arFrame, uint32_t auiCascade, const Optio
 	kStats = {};
 	kOptions.uiLayerMask     = 0;
 	kOptions.uiLayerDrawMask = 0;
+	kOptions.bCulling        = false;
 	Walker kWalker(arFrame, kOptions, kUnused, nullptr, kStats, &arEntries);
 	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
 	WalkWorld(kWalker, pTes, pPlayer ? pPlayer->pParentCell : nullptr);

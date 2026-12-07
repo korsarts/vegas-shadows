@@ -131,10 +131,50 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 	return true;
 }
 
+// Vista para o corte dos casters (v0.5, D64, D65): os 4 planos laterais do frustum inteiro, relativos à câmera, com a
+// normal para dentro, abertos pela margem angular e empurrados kViewSlack para fora. Uma tangente t vira tan(atan(t) ± θ),
+// até 89°. Plano da direita: contém kUp e kDir + kRight·tR, normal kDir·tR − kRight (positiva no eixo); os outros por
+// simetria. Algo não finito: bValid = false (sem corte).
+void ComputeView(const CameraBasis& arCam, const NiPoint3& arCamPos, float afMarginDeg, CasterView& arOut) {
+	arOut         = CasterView{};
+	arOut.kCamPos = arCamPos;
+	arOut.fSlack  = kViewSlack;
+	const float fMargin = std::isfinite(afMarginDeg) ? fminf(fmaxf(afMarginDeg, 0.0f), 30.0f) * kDegToRad : 0.0f;
+	constexpr float kMaxAngle = 89.0f * kDegToRad;
+	auto Open = [&](float afT, float afSign) {
+		const float fAngle = atanf(afT) + afSign * fMargin;
+		return tanf(fminf(fmaxf(fAngle, -kMaxAngle), kMaxAngle));
+	};
+	const float fL = Open(arCam.fX[0], -1.0f), fR = Open(arCam.fX[1], 1.0f);
+	const float fB = Open(arCam.fY[0], -1.0f), fT = Open(arCam.fY[1], 1.0f);
+	const D3DXVECTOR3 kNormals[4] = {
+		arCam.kRight - arCam.kDir * fL,  // esquerda
+		arCam.kDir * fR - arCam.kRight,  // direita
+		arCam.kUp - arCam.kDir * fB,     // base
+		arCam.kDir * fT - arCam.kUp,     // topo
+	};
+	for (uint32_t p = 0; p < 4; p++) {
+		const float fLen = D3DXVec3Length(&kNormals[p]);
+		if (!(fLen > 1e-6f) || !std::isfinite(fLen))
+			return;
+		const D3DXVECTOR3 n = kNormals[p] / fLen;
+		arOut.kPlanes[p] = D3DXPLANE(n.x, n.y, n.z, kViewSlack);
+	}
+	uint32_t n = 0;
+	for (uint32_t iy = 0; iy < 2; iy++)
+		for (uint32_t ix = 0; ix < 2; ix++)
+			arOut.kRays[n++] = arCam.kDir + arCam.kRight * arCam.fX[ix] + arCam.kUp * arCam.fY[iy];
+	for (const D3DXVECTOR3& r : arOut.kRays)
+		if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z))
+			return;
+	arOut.bValid = true;
+}
+
 } // namespace
 
 bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, float afNearCascade, float afEnd1,
-             float afEnd2, bool abCenterOnCamera, const uint32_t (&auiResolution)[kCascadeCount], ShadowFrame& arFrame) {
+             float afEnd2, bool abCenterOnCamera, float afCasterMargin, const uint32_t (&auiResolution)[kCascadeCount],
+             ShadowFrame& arFrame) {
 	if (!apCamera || apCamera->m_kViewFrustum.m_bOrtho)
 		return false;
 	for (uint32_t uiRes : auiResolution)
@@ -223,6 +263,7 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 		c.kSunDir = arFrame.kSunDir;
 	}
 	arFrame.kCamPos      = kCamPos;
+	ComputeView(kCam, kCamPos, afCasterMargin, arFrame.kView);
 	arFrame.fFovFactor   = fFovFactor;
 	for (uint32_t i = 0; i < kCascadeCount; i++)
 		arFrame.uiCascadeRes[i] = auiResolution[i];

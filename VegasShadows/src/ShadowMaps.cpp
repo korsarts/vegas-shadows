@@ -370,7 +370,7 @@ bool PrepareFrame(ShadowFrame& arFrame) {
 	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
 	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(),
 	                       Settings::fNearCascade.Float(), Settings::fCascade1End.Float(), Settings::fCascade2End.Float(),
-	                       Settings::uCascadeCenter.UInt() != 0, kLayout.uiRes, arFrame))
+	                       Settings::uCascadeCenter.UInt() != 0, Settings::fCasterMargin.Float(), kLayout.uiRes, arFrame))
 		return false;
 
 	ReadLodLand(arFrame);
@@ -398,6 +398,25 @@ FrameStats::StaleReason IsStale(const ShadowCascade& arOld, const ShadowCascade&
 	const float cx = arNew.kCamPos.x - arOld.kCamPos.x, cy = arNew.kCamPos.y - arOld.kCamPos.y,
 	            cz = arNew.kCamPos.z - arOld.kCamPos.z;
 	return cx * cx + cy * cy + cz * cz <= fShift * fShift ? FrameStats::kStale_Turn : FrameStats::kStale_Move;
+}
+
+// A cascata guardada (arOld) foi cortada com uma vista que não cobre mais a deste frame (v0.5, D65)? Velha se foi desenhada
+// com o corte e: a opção foi desligada, a câmera andou mais que a folga dos planos ou algum canto do frustum novo saiu
+// dos planos antigos (abertos pela margem): giro ou zoom para fora. Vista inválida no frame novo: velha.
+bool ViewStale(const ShadowCascade& arOld, const CasterView& arNew, bool abCulling) {
+	const CasterView& o = arOld.kView;
+	if (!o.bCulled)
+		return false;
+	if (!abCulling || !o.bValid || !arNew.bValid)
+		return true;
+	const float cx = arNew.kCamPos.x - o.kCamPos.x, cy = arNew.kCamPos.y - o.kCamPos.y, cz = arNew.kCamPos.z - o.kCamPos.z;
+	if (!(cx * cx + cy * cy + cz * cz <= o.fSlack * o.fSlack))
+		return true;
+	for (const D3DXVECTOR3& r : arNew.kRays)
+		for (const D3DXPLANE& p : o.kPlanes)
+			if (!(p.a * r.x + p.b * r.y + p.c * r.z >= 0.0f))
+				return true;
+	return false;
 }
 
 // Cascatas a redesenhar neste frame (D39, D41, D55). A 0 sempre; a i (1-3) a cada iVSInterval<i> frames, com fases
@@ -451,8 +470,11 @@ uint32_t ChooseUpdateMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arb
 	uint32_t uiMask = ScheduledMask();
 	// O motivo é avaliado em todas (estatística: quantas vezes por segundo cada uma ficaria velha); só força
 	// o redesenho fora da vez.
+	const bool bCulling = Settings::bCasterCulling.Bool();
 	for (uint32_t i = 1; i < kCascadeCount; i++) {
 		arInfo.ucStale[i] = IsStale(kOld.kCascades[i], arNew.kCascades[i]);
+		if (arInfo.ucStale[i] == FrameStats::kStale_None && ViewStale(kOld.kCascades[i], arNew.kView, bCulling))
+			arInfo.ucStale[i] = FrameStats::kStale_View;
 		if (!(uiMask & (1u << i)) && arInfo.ucStale[i] != FrameStats::kStale_None) {
 			uiMask |= 1u << i;
 			arInfo.uiForcedMask |= 1u << i;
@@ -494,8 +516,24 @@ uint32_t ChooseCacheMask(const ShadowFrame& arNew, uint32_t auiFrame, bool& arbF
 		for (uint32_t i = 1; i < kCascadeCount; i++)
 			arInfo.ucStale[i] = IsStale(StaticCache::Frozen(i), arNew.kCascades[i], kLayerSunCos);
 	aruiLayers = StaticCache::Choose(arbFull, uiScheduled, arInfo.ucStale, auiFrame, arInfo.ucLayerReason);
-	arInfo.uiForcedMask = aruiLayers & ~uiScheduled;
-	return arbFull ? kAllCascades : (uiScheduled | aruiLayers);
+	// Vista (v0.5, D65): a cascata do atlas, recomposta com os casters ao vivo cortados, contra a deste frame. Força só a
+	// recomposição (a camada não é cortada) e fica fora do Choose. Avaliada mesmo com a congelada velha por outro motivo:
+	// o Choose redesenha uma camada por frame, e as outras velhas não forçam a recomposição. O motivo só entra na
+	// estatística quando não havia outro.
+	uint32_t uiView = 0;
+	if (!arbFull) {
+		const bool bCulling = Settings::bCasterCulling.Bool();
+		for (uint32_t i = 1; i < kCascadeCount; i++) {
+			if (!ViewStale(g_kShadowFrame.kCascades[i], arNew.kView, bCulling))
+				continue;
+			if (arInfo.ucStale[i] == FrameStats::kStale_None)
+				arInfo.ucStale[i] = FrameStats::kStale_View;
+			uiView |= 1u << i;
+		}
+	}
+	const uint32_t uiMask = arbFull ? kAllCascades : (uiScheduled | aruiLayers | uiView);
+	arInfo.uiForcedMask = uiMask & ~uiScheduled;
+	return uiMask;
 }
 
 void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
@@ -536,6 +574,15 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				for (uint32_t i = 1; i < kCascadeCount; i++)
 					if (!(uiLayers & (1u << i)))
 						kNew.kCascades[i] = StaticCache::Frozen(i);
+			// Vista do corte (v0.5, D65): a deste frame em todas as cascatas desenhadas (a congelada traz a câmera do
+			// desenho da camada); as guardadas ficam com a delas (kKept, abaixo).
+			const bool bCulling = Settings::bCasterCulling.Bool();
+			for (uint32_t i = 0; i < kCascadeCount; i++) {
+				if (!(uiMask & (1u << i)))
+					continue;
+				kNew.kCascades[i].kView         = kNew.kView;
+				kNew.kCascades[i].kView.bCulled = bCulling && kNew.kView.bValid;
+			}
 			CasterWalk::Options kOptions = {};
 			for (uint32_t i = 0; i < kCascadeCount; i++)
 				kOptions.fMinRadiusTexels[i] = Settings::fMinRadius[i].Float();
@@ -546,6 +593,7 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 			}
 			kOptions.uiLayerMask     = bCache ? StaticCache::kLayerMask : 0u;
 			kOptions.uiLayerDrawMask = uiLayers;
+			kOptions.bCulling        = bCulling;
 			if (kNew.bValid)
 				CasterWalk::Collect(kNew, kOptions, kCasters, kLayerCasters, kStats);
 			if (bCache)

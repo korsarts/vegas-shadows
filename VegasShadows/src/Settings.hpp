@@ -37,6 +37,8 @@ extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascata
 extern CustomGameSetting fCascadeLambda;   // fVSCascadeLambda: splits, 0 = uniformes, 1 = logarítmicos (cascatas 1-3 com fVSNearCascade > 0)
 extern CustomGameSetting fNearCascade;     // fVSNearCascade: fim da cascata 0 (unidades), fixo; 0 = só pelo λ (D36)
 extern CustomGameSetting uCascadeCenter;   // iVSCascadeCenter: centro das esferas das cascatas 1-3, 0 = à frente da câmera (D36), 1 = na câmera (v0.2, passo 3)
+extern CustomGameSetting bCasterCulling;   // iVSCasterCulling: casters cuja sombra não cai no frustum da câmera ficam de fora (v0.5, D64)
+extern CustomGameSetting fCasterMargin;    // fVSCasterMargin: margem angular dos planos do corte (graus, 0-30, D65)
 extern CustomGameSetting fHandoverBlend;   // fVSHandoverBlend: largura da transição entre cascatas (unidades)
 extern CustomGameSetting fDarkness;        // fVSDarkness: 0 = sem sombra, 1 = preto
 // Por cascata (v0.3 passo 2, D55; antes D39, D40, D41): índice = cascata.

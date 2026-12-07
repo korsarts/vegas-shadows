@@ -109,6 +109,9 @@ cascades = page1("PageCascades", [
     opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
     opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
+    hdr("HeaderCasterCulling"),
+    opt("CasterCulling", 5, "iVSCasterCulling", "Shadows:bCasterCulling", 1),
+    opt("CasterMargin", 2.5, "fVSCasterMargin", "Shadows:fCasterMargin", 10, scale=(0, 1, 0, 30)),
 ])
 
 # Um valor por cascata (v0.3 passo 2, D55): resolução, intervalo, tamanho mínimo e escuridão.

@@ -90,11 +90,15 @@ player's shadow. This only changes the shadow, never the body you see. **Arm Pos
 animation of those arms and the weapon: the third-person one, or the first-person one you see (reload, grip) with the shoulders kept
 on the body, aimed with the camera (default) or with the third-person torso.
 
-The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
+The cascade ends and the shadow strength per cascade stay outside the presets, and so do these options:
 
 - **Far Cascades Center** (`iVSCascadeCenter`, Cascades page): the three far cascades are centered on the camera
   by default, so turning the camera does not force them to redraw. Centering them ahead of the camera is slightly
   sharper and a little cheaper while standing still, but every camera turn redraws them.
+- **Skip Off-Screen Casters** (`iVSCasterCulling`, Cascades page, on by default): objects whose shadow cannot fall
+  inside the view (behind or beside you) are not drawn into the shadow map. **Culling Margin** (`fVSCasterMargin`,
+  degrees) widens the view for that test; a far cascade kept from an earlier frame is redrawn sooner when the
+  camera turns past it.
 - **Static Cache** (`iVSStaticCache`, General page, experimental, off by default): keeps the shadows of buildings,
   rocks, terrain and LOD from the second cascade on and redraws them only when the sun or the camera moves enough. It saves
   about 1 ms, but those shadows then move in small steps every few seconds.
