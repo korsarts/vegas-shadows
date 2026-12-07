@@ -1880,16 +1880,22 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		for (uint32_t i = 0; i < uiNodes; i++)
 			kWalker.WalkActor(apNodes[i], Settings::kObj_Npc);
 	}
-	// Dump do jogador (v0.4 passo 1): antes do WalkActor, que sai cedo com a raiz culled, e fora da máscara do tipo.
-	if (pPlayer && Settings::DumpPlayer()) {
+	// Dump do jogador: antes do WalkActor, que sai cedo com a raiz culled, e fora da máscara do tipo.
+	// 2 = pose de 1ª pessoa (passo 3a), depois do Update; outro valor ≠ 0 = árvore (v0.4 passo 1), aqui.
+	const uint32_t uiDumpPlayer = pPlayer ? Settings::DumpPlayer() : 0u;
+	if (uiDumpPlayer)
 		Settings::ClearDumpPlayer();
+	if (uiDumpPlayer && uiDumpPlayer != 2)
 		DumpPlayer(pPlayer);
-	}
 	// Esqueleto de sombra do jogador em 1ª pessoa (v0.4 passo 2): tabela do mundo restaurado, antes do WalkActor.
 	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer)
 		PlayerBody::Update(pPlayer, Settings::FirstPersonBody());
 	else
 		PlayerBody::Clear();
+	if (uiDumpPlayer == 2)
+		PlayerBody::DumpPose(pPlayer, arFrame.kCamPos);
+	else
+		PlayerBody::ProbeCollect(pPlayer, arFrame.kCamPos);
 	const PlayerBody::Stats& kBody = PlayerBody::GetStats();
 	for (uint32_t i = 0; i < 3; i++)
 		arStats.uiPlayerRoots[i] = kBody.uiRoots[i];

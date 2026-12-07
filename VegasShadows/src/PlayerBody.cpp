@@ -1,11 +1,17 @@
 #include "PlayerBody.hpp"
 
+#include "FrameStats.hpp"
+
 #include "Game/World.hpp"
 
+#include "Gamebryo/NiGeometry.hpp"
 #include "Gamebryo/NiNode.hpp"
+#include "Gamebryo/NiSkinData.hpp"
+#include "Gamebryo/NiSkinInstance.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -241,6 +247,674 @@ const NiTransform* Find(const NiAVObject* apObject) {
 
 const Stats& GetStats() {
 	return g_kStats;
+}
+
+// --- Pose de 1ª pessoa: dump de verificação (v0.4 passo 3a, D61) ----------------------------------------------
+// SetGS iVSDumpPlayer 2: casa os ossos do braço e os nós da arma do corpo com os do viewmodel, compara a pose local
+// e a de repouso (skin), simula as âncoras candidatas do retarget e arma uma sonda de atraso do viewmodel por
+// kProbeFrames frames. Só leitura (D13).
+
+namespace {
+
+constexpr uint32_t kPoseLines   = 400;
+constexpr uint32_t kProbeFrames = 120;
+constexpr float    kRadToDeg    = 57.2957795f;
+
+uint32_t g_uiPoseLines = 0;
+
+void PoseLine(const char* apFormat, ...) {
+	if (g_uiPoseLines >= kPoseLines)
+		return;
+	char szLine[768];
+	va_list kArgs;
+	va_start(kArgs, apFormat);
+	vsnprintf(szLine, sizeof(szLine), apFormat, kArgs);
+	va_end(kArgs);
+	_MESSAGE("[pose] %s", szLine);
+	if (++g_uiPoseLines == kPoseLines)
+		_MESSAGE("[pose] (dump cortado em %u linhas)", kPoseLines);
+}
+
+// o = a·bᵀ
+void MulRotT(const NiMatrix3& a, const NiMatrix3& b, NiMatrix3& o) {
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			o.m_pEntry[r][c] = a.m_pEntry[r][0] * b.m_pEntry[c][0] + a.m_pEntry[r][1] * b.m_pEntry[c][1] +
+			                   a.m_pEntry[r][2] * b.m_pEntry[c][2];
+}
+
+// Ângulo da rotação aᵀ·b, em graus.
+float RotAngle(const NiMatrix3& a, const NiMatrix3& b) {
+	float fTrace = 0.0f;
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			fTrace += a.m_pEntry[r][c] * b.m_pEntry[r][c];
+	if (!std::isfinite(fTrace))
+		return NAN;  // sai "nan" no log, não 180°
+	const float fCos = std::min(1.0f, std::max(-1.0f, (fTrace - 1.0f) * 0.5f));
+	return acosf(fCos) * kRadToDeg;
+}
+
+// Inversa de um NiTransform: R' = Rᵀ, s' = 1/s, t' = −s'·Rᵀ·t.
+void Invert(const NiTransform& x, NiTransform& o) {
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			o.m_Rotate.m_pEntry[r][c] = x.m_Rotate.m_pEntry[c][r];
+	o.m_fScale = x.m_fScale != 0.0f ? 1.0f / x.m_fScale : 0.0f;
+	const NiPoint3& t = x.m_Translate;
+	const NiMatrix3& m = o.m_Rotate;
+	o.m_Translate.x = -o.m_fScale * (m.m_pEntry[0][0] * t.x + m.m_pEntry[0][1] * t.y + m.m_pEntry[0][2] * t.z);
+	o.m_Translate.y = -o.m_fScale * (m.m_pEntry[1][0] * t.x + m.m_pEntry[1][1] * t.y + m.m_pEntry[1][2] * t.z);
+	o.m_Translate.z = -o.m_fScale * (m.m_pEntry[2][0] * t.x + m.m_pEntry[2][1] * t.y + m.m_pEntry[2][2] * t.z);
+}
+
+// Euler XYZ em graus (M = Rx·Ry·Rz), só para leitura no log.
+void Euler(const NiMatrix3& m, float o[3]) {
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			if (!std::isfinite(m.m_pEntry[r][c])) {
+				o[0] = o[1] = o[2] = NAN;
+				return;
+			}
+	const float fSy = std::min(1.0f, std::max(-1.0f, m.m_pEntry[0][2]));
+	o[1] = asinf(fSy);
+	if (fabsf(fSy) < 0.9999f) {
+		o[0] = atan2f(-m.m_pEntry[1][2], m.m_pEntry[2][2]);
+		o[2] = atan2f(-m.m_pEntry[0][1], m.m_pEntry[0][0]);
+	}
+	else {
+		o[0] = atan2f(m.m_pEntry[2][1], m.m_pEntry[1][1]);
+		o[2] = 0.0f;
+	}
+	for (int i = 0; i < 3; i++)
+		o[i] *= kRadToDeg;
+}
+
+float Dist(const NiPoint3& a, const NiPoint3& b) {
+	const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+	return sqrtf(x * x + y * y + z * z);
+}
+
+bool IsBnB(const NiAVObject* apObject) {
+	return strncmp(SafeName(apObject), "B42BnB", 6) == 0;
+}
+
+const char* RttiName(const NiAVObject* apObject) {
+	const char* pName = apObject->GetRTTIName();
+	return pName ? pName : "?";
+}
+
+// Primeiro objeto com o nome na subárvore (pré-ordem, sem descer em B42BnB*); aruiCount soma os de mesmo nome.
+NiAVObject* FindInSubtree(NiAVObject* apRoot, const char* apName, uint32_t& aruiCount, uint32_t auiDepth = 0) {
+	if (!World::IsGameObject(apRoot) || auiDepth > kMaxDepth || IsBnB(apRoot))
+		return nullptr;
+	NiAVObject* pFound = nullptr;
+	if (!strcmp(SafeName(apRoot), apName)) {
+		pFound = apRoot;
+		aruiCount++;
+	}
+	if (NiNode* pNode = apRoot->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++) {
+			NiAVObject* p = FindInSubtree(pNode->m_kChildren.m_pBase[i], apName, aruiCount, auiDepth + 1);
+			if (!pFound)
+				pFound = p;
+		}
+	return pFound;
+}
+
+NiAVObject* FindInSubtree(NiAVObject* apRoot, const char* apName) {
+	uint32_t uiCount = 0;
+	return FindInSubtree(apRoot, apName, uiCount);
+}
+
+// Mundo de um nó do corpo pelos locais desde a raiz: igual ao mundo restaurado sob o colapso e ao m_kWorld fora dele.
+bool WorldByLocals(NiAVObject* apRoot, NiAVObject* apObject, NiTransform& arOut) {
+	NiAVObject* pPath[kMaxDepth + 1];
+	uint32_t uiPath = 0;
+	for (NiAVObject* p = apObject; p != apRoot; p = p->m_pkParent) {
+		if (!World::IsGameObject(p) || uiPath > kMaxDepth)
+			return false;
+		pPath[uiPath++] = p;
+	}
+	arOut = apRoot->m_kWorld;
+	while (uiPath) {
+		NiTransform kNext;
+		Compose(arOut, pPath[--uiPath]->m_kLocal, kNext);
+		arOut = kNext;
+	}
+	return IsFiniteTransform(arOut);
+}
+
+// Rotação de repouso (SkinToBone) dos ossos das geometrias skinned de uma árvore.
+struct BindEntry {
+	const NiAVObject* pBone;
+	NiMatrix3         kSkinToBone;
+};
+std::vector<BindEntry> g_kBindBody;
+std::vector<BindEntry> g_kBindVM;
+
+const NiMatrix3* FindBind(const std::vector<BindEntry>& arBind, const NiAVObject* apBone) {
+	for (const BindEntry& e : arBind)
+		if (e.pBone == apBone)
+			return &e.kSkinToBone;
+	return nullptr;
+}
+
+void CollectBind(NiAVObject* apObject, std::vector<BindEntry>& arBind, uint32_t auiDepth) {
+	if (!World::IsGameObject(apObject) || auiDepth > kMaxDepth || IsBnB(apObject))
+		return;
+	if (NiGeometry* pGeo = apObject->IsGeometry()) {
+		NiSkinInstance* pSkin = pGeo->GetSkinInstance();
+		NiSkinData* pData = pSkin ? pSkin->m_spSkinData.m_pObject : nullptr;
+		if (!pData || !pSkin->m_ppkBones || !pData->m_pkBoneData)
+			return;
+		for (uint32_t i = 0; i < pData->m_uiBones && i < 256; i++) {
+			const NiAVObject* pBone = pSkin->m_ppkBones[i];
+			if (!World::IsGameObject(pBone) || FindBind(arBind, pBone))
+				continue;
+			BindEntry e;
+			e.pBone       = pBone;
+			e.kSkinToBone = pData->m_pkBoneData[i].m_kSkinToBone.m_Rotate;
+			arBind.push_back(e);
+		}
+		return;
+	}
+	if (NiNode* pNode = apObject->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			CollectBind(pNode->m_kChildren.m_pBase[i], arBind, auiDepth + 1);
+}
+
+// Rotação de repouso do osso relativa ao ancestral mais próximo que também está no skin:
+// R_bind(anc)ᵀ·R_bind(osso) = R_s2b(anc)·R_s2b(osso)ᵀ. Devolve o ancestral (ou nullptr).
+const NiAVObject* BindLocal(const std::vector<BindEntry>& arBind, const NiAVObject* apBone, NiMatrix3& arOut) {
+	const NiMatrix3* pSelf = FindBind(arBind, apBone);
+	if (!pSelf)
+		return nullptr;
+	uint32_t i = 0;
+	for (const NiAVObject* p = apBone->m_pkParent; World::IsGameObject(p) && i < kMaxDepth; p = p->m_pkParent, i++)
+		if (const NiMatrix3* pAnc = FindBind(arBind, p)) {
+			MulRotT(*pAnc, *pSelf, arOut);
+			return p;
+		}
+	return nullptr;
+}
+
+// Δ do repouso entre o osso do corpo e o de mesmo nome do viewmodel, em texto ("-" sem dados nos dois skins).
+void BindDelta(const NiAVObject* apBody, NiAVObject* apVMRoot, const NiAVObject* apVM, char* apOut, size_t auiSize) {
+	NiMatrix3 kBody, kVM;
+	const NiAVObject* pAncBody = BindLocal(g_kBindBody, apBody, kBody);
+	if (!pAncBody) {
+		snprintf(apOut, auiSize, "- (fora do skin do corpo)");
+		return;
+	}
+	NiAVObject* pAncVM = FindInSubtree(apVMRoot, SafeName(pAncBody));
+	const NiMatrix3* pSelfVM = FindBind(g_kBindVM, apVM);
+	const NiMatrix3* pAncBindVM = pAncVM ? FindBind(g_kBindVM, pAncVM) : nullptr;
+	if (!pSelfVM || !pAncBindVM) {
+		snprintf(apOut, auiSize, "- (fora do skin do viewmodel)");
+		return;
+	}
+	MulRotT(*pAncBindVM, *pSelfVM, kVM);
+	const bool bParent = pAncBody == apBody->m_pkParent;
+	snprintf(apOut, auiSize, "%.1f°%s%s%s", RotAngle(kBody, kVM), bParent ? "" : " (rel. a ", bParent ? "" : SafeName(pAncBody),
+	         bParent ? "" : ")");
+}
+
+void FormatLocal(const NiTransform& arLocal, char* apOut, size_t auiSize) {
+	float e[3];
+	Euler(arLocal.m_Rotate, e);
+	snprintf(apOut, auiSize, "rot (%.0f, %.0f, %.0f) t (%.2f, %.2f, %.2f) s %.2f", e[0], e[1], e[2], arLocal.m_Translate.x,
+	         arLocal.m_Translate.y, arLocal.m_Translate.z, arLocal.m_fScale);
+}
+
+struct PairCount {
+	uint32_t uiPairs   = 0;
+	uint32_t uiMissing = 0;
+	uint32_t uiDup     = 0;
+	uint32_t uiBnB     = 0;
+};
+
+// Pares da subárvore do corpo (apBody) com os nós de mesmo nome na subárvore do viewmodel (apVMScope).
+void DumpPairs(NiAVObject* apBody, NiAVObject* apVMScope, NiAVObject* apVMRoot, uint32_t auiDepth, PairCount& arCount) {
+	if (!World::IsGameObject(apBody) || auiDepth > kMaxDepth)
+		return;
+	if (IsBnB(apBody)) {
+		arCount.uiBnB++;
+		return;
+	}
+	const char* pName = SafeName(apBody);
+	const char* pGeo  = apBody->IsGeometry() ? " [geo]" : "";
+	char szBody[160], szVM[160], szBind[96];
+	FormatLocal(apBody->m_kLocal, szBody, sizeof(szBody));
+	uint32_t uiCount = 0;
+	NiAVObject* pVM = strcmp(pName, "-") ? FindInSubtree(apVMScope, pName, uiCount) : nullptr;
+	if (!pVM) {
+		arCount.uiMissing++;
+		PoseLine("%*s%s%s | 3ª %s | sem par no viewmodel", int(auiDepth * 2), "", pName, pGeo, szBody);
+	}
+	else {
+		arCount.uiPairs++;
+		arCount.uiDup += uiCount > 1;
+		FormatLocal(pVM->m_kLocal, szVM, sizeof(szVM));
+		BindDelta(apBody, apVMRoot, pVM, szBind, sizeof(szBind));
+		char szDup[32] = "";
+		if (uiCount > 1)
+			snprintf(szDup, sizeof(szDup), " (%u no viewmodel)", uiCount);
+		PoseLine("%*s%s%s%s | 3ª %s | 1ª %s | Δrot %.1f° |Δt| %.2f | repouso %s", int(auiDepth * 2), "", pName, pGeo, szDup,
+		         szBody, szVM, RotAngle(apBody->m_kLocal.m_Rotate, pVM->m_kLocal.m_Rotate),
+		         Dist(apBody->m_kLocal.m_Translate, pVM->m_kLocal.m_Translate), szBind);
+	}
+	if (NiNode* pNode = apBody->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			DumpPairs(pNode->m_kChildren.m_pBase[i], apVMScope, apVMRoot, auiDepth + 1, arCount);
+}
+
+// Nós da subárvore do viewmodel sem nome igual na subárvore do corpo.
+void DumpVMOnly(NiAVObject* apVM, NiAVObject* apBodyScope, uint32_t auiDepth, uint32_t& aruiCount) {
+	if (!World::IsGameObject(apVM) || auiDepth > kMaxDepth || IsBnB(apVM))
+		return;
+	const char* pName = SafeName(apVM);
+	if (!strcmp(pName, "-") || !FindInSubtree(apBodyScope, pName)) {
+		aruiCount++;
+		char szVM[160];
+		FormatLocal(apVM->m_kLocal, szVM, sizeof(szVM));
+		PoseLine("%*ssó no viewmodel: %s (%s) %s", int(auiDepth * 2), "", pName, RttiName(apVM), szVM);
+	}
+	if (NiNode* pNode = apVM->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			DumpVMOnly(pNode->m_kChildren.m_pBase[i], apBodyScope, auiDepth + 1, aruiCount);
+}
+
+// Caminho raiz → apEnd, de cima para baixo, com o mundo (do corpo: pelos locais, ou seja, restaurado).
+void DumpChain(const char* apTag, NiAVObject* apRoot, NiAVObject* apEnd, bool abBody) {
+	NiAVObject* pPath[kMaxDepth + 1];
+	uint32_t uiPath = 0;
+	for (NiAVObject* p = apEnd; World::IsGameObject(p) && uiPath <= kMaxDepth; p = p->m_pkParent) {
+		pPath[uiPath++] = p;
+		if (p == apRoot)
+			break;
+	}
+	PoseLine("cadeia %s (%u nós):", apTag, uiPath);
+	for (uint32_t i = uiPath; i-- > 0;) {
+		NiAVObject* p = pPath[i];
+		NiTransform kWorld = p->m_kWorld;
+		const bool bValid = !abBody || WorldByLocals(apRoot, p, kWorld);
+		float e[3];
+		Euler(kWorld.m_Rotate, e);
+		PoseLine("  %s (%s) mundo (%.1f, %.1f, %.1f) rot (%.0f, %.0f, %.0f) escala %.3f%s%s", SafeName(p), RttiName(p),
+		         kWorld.m_Translate.x, kWorld.m_Translate.y, kWorld.m_Translate.z, e[0], e[1], e[2], kWorld.m_fScale,
+		         abBody && IsCollapsed(p) ? " (colapsado no jogo)" : "", bValid ? "" : " (mundo pelos locais inválido)");
+	}
+}
+
+// Alvos das âncoras: o que precisa acompanhar a pose de 1ª pessoa.
+const char* const kTargets[] = { "Bip01 R Hand", "Bip01 L Hand", "Weapon" };
+
+// Alvo no corpo e no viewmodel: a arma é procurada sob a clavícula direita (há outras "Weapon" nos coldres do BnB).
+bool FindTarget(NiAVObject* apBodyRoot, NiAVObject* apVMRoot, const char* apName, NiAVObject*& arBody, NiAVObject*& arVM) {
+	const bool bWeapon = !strcmp(apName, "Weapon");
+	NiAVObject* pBodyScope = bWeapon ? FindInSubtree(apBodyRoot, "Bip01 R Clavicle") : apBodyRoot;
+	NiAVObject* pVMScope   = bWeapon ? FindInSubtree(apVMRoot, "Bip01 R Clavicle") : apVMRoot;
+	arBody = pBodyScope ? FindInSubtree(pBodyScope, apName) : nullptr;
+	arVM   = pVMScope ? FindInSubtree(pVMScope, apName) : nullptr;
+	return arBody && arVM;
+}
+
+// Uma linha por âncora e alvo: distância do alvo previsto à pose de 3ª pessoa e à âncora (alcance; no viewmodel
+// o mesmo alcance é afVMReach) e Δmira = rotação prevista × a do alvo no viewmodel (o que se vê na tela).
+void AnchorLine(const char* apAnchor, const char* apTarget, const NiTransform& arPred, const NiTransform& arBody3rd,
+                const NiTransform& arAnchor, const NiTransform& arVMTarget, float afVMReach) {
+	PoseLine("  %-28s → %-13s | à de 3ª %.1f | à âncora %.1f (no VM %.1f) | Δmira %.1f° (Δ à de 3ª %.1f°)", apAnchor,
+	         apTarget, Dist(arPred.m_Translate, arBody3rd.m_Translate), Dist(arPred.m_Translate, arAnchor.m_Translate),
+	         afVMReach, RotAngle(arPred.m_Rotate, arVMTarget.m_Rotate), RotAngle(arPred.m_Rotate, arBody3rd.m_Rotate));
+}
+
+// Âncora rígida: o alvo fica, relativo ao nó âncora do corpo, onde está relativo ao nó de mesmo nome no viewmodel.
+void DumpRigidAnchor(NiAVObject* apBodyRoot, NiAVObject* apVMRoot, const char* apAnchor) {
+	NiAVObject* pBodyA = FindInSubtree(apBodyRoot, apAnchor);
+	NiAVObject* pVMA   = FindInSubtree(apVMRoot, apAnchor);
+	NiTransform kBodyA;
+	if (!pBodyA || !pVMA || !WorldByLocals(apBodyRoot, pBodyA, kBodyA))
+		return;
+	NiTransform kInvVMA, kDelta;
+	Invert(pVMA->m_kWorld, kInvVMA);
+	Compose(kBodyA, kInvVMA, kDelta);
+	for (const char* pTarget : kTargets) {
+		NiAVObject *pBodyT, *pVMT;
+		NiTransform kBodyT, kPred;
+		if (!FindTarget(apBodyRoot, apVMRoot, pTarget, pBodyT, pVMT) || !WorldByLocals(apBodyRoot, pBodyT, kBodyT))
+			continue;
+		Compose(kDelta, pVMT->m_kWorld, kPred);
+		AnchorLine(apAnchor, pTarget, kPred, kBodyT, kBodyA, pVMT->m_kWorld,
+		           Dist(pVMT->m_kWorld.m_Translate, pVMA->m_kWorld.m_Translate));
+	}
+}
+
+// Âncora na clavícula: da clavícula até o alvo, rotação local do viewmodel e translação local de 3ª pessoa
+// (o retarget do D61); abWithClavicle = a própria clavícula também usa a rotação do viewmodel.
+void DumpClavicleAnchor(NiAVObject* apBodyRoot, NiAVObject* apVMRoot, bool abWithClavicle) {
+	for (const char* pTarget : kTargets) {
+		NiAVObject *pBodyT, *pVMT;
+		if (!FindTarget(apBodyRoot, apVMRoot, pTarget, pBodyT, pVMT))
+			continue;
+		const char* pClavName = !strcmp(pTarget, "Bip01 L Hand") ? "Bip01 L Clavicle" : "Bip01 R Clavicle";
+		NiAVObject* pVMClav = FindInSubtree(apVMRoot, pClavName);
+		NiAVObject* pPath[kMaxDepth + 1];
+		uint32_t uiPath = 0;
+		NiAVObject* p = pBodyT;
+		for (; World::IsGameObject(p) && uiPath <= kMaxDepth; p = p->m_pkParent) {
+			pPath[uiPath++] = p;
+			if (!strcmp(SafeName(p), pClavName))
+				break;
+		}
+		NiTransform kWorld;
+		if (!pVMClav || !World::IsGameObject(p) || strcmp(SafeName(p), pClavName) ||
+		    !WorldByLocals(apBodyRoot, p->m_pkParent, kWorld))
+			continue;
+		NiTransform kClav;
+		uint32_t uiMissing = 0;
+		for (uint32_t i = uiPath; i-- > 0;) {
+			NiTransform kLocal = pPath[i]->m_kLocal;
+			NiAVObject* pVM = FindInSubtree(pVMClav, SafeName(pPath[i]));
+			if (!pVM)
+				uiMissing++;
+			else if (i + 1 < uiPath || abWithClavicle)
+				kLocal.m_Rotate = pVM->m_kLocal.m_Rotate;
+			NiTransform kNext;
+			Compose(kWorld, kLocal, kNext);
+			kWorld = kNext;
+			if (i + 1 == uiPath)
+				kClav = kWorld;
+		}
+		NiTransform kBodyT;
+		if (!WorldByLocals(apBodyRoot, pBodyT, kBodyT))
+			continue;
+		char szAnchor[48];
+		snprintf(szAnchor, sizeof(szAnchor), "clavícula%s%s", abWithClavicle ? " (rot. do VM)" : " (rot. de 3ª)",
+		         uiMissing ? " *" : "");
+		AnchorLine(szAnchor, pTarget, kWorld, kBodyT, kClav, pVMT->m_kWorld,
+		           Dist(pVMT->m_kWorld.m_Translate, pVMClav->m_kWorld.m_Translate));
+	}
+}
+
+__declspec(noinline) void DumpPoseImpl(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos) {
+	NiNode* pBodyRoot = apPlayer->GetNode();
+	NiNode* pVMRoot   = apPlayer->pFirstPersonNode;
+	if (!World::IsGameObject(pBodyRoot) || !World::IsGameObject(pVMRoot)) {
+		PoseLine("dump: sem corpo (%p) ou sem viewmodel (%p).", pBodyRoot, pVMRoot);
+		return;
+	}
+	const Stats& kStats = g_kStats;
+	PoseLine("dump: isActuallyThirdPerson %u, partes ligadas %u, raízes restauradas: cabeça %u, braços %u, arma %u;"
+	         " viewmodel %p \"%s\" culled %s; câmera (%.1f, %.1f, %.1f), raiz do VM (%.1f, %.1f, %.1f) a %.2f da câmera",
+	         uint32_t(apPlayer->ucIsActuallyThirdPerson), g_uiParts, kStats.uiRoots[0], kStats.uiRoots[1], kStats.uiRoots[2],
+	         pVMRoot, SafeName(pVMRoot), (pVMRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não",
+	         arCamPos.x, arCamPos.y, arCamPos.z, pVMRoot->m_kWorld.m_Translate.x, pVMRoot->m_kWorld.m_Translate.y,
+	         pVMRoot->m_kWorld.m_Translate.z, Dist(pVMRoot->m_kWorld.m_Translate, arCamPos));
+
+	g_kBindBody.clear();
+	g_kBindVM.clear();
+	CollectBind(pBodyRoot, g_kBindBody, 0);
+	CollectBind(pVMRoot, g_kBindVM, 0);
+	PoseLine("ossos com repouso (skin): corpo %u, viewmodel %u", uint32_t(g_kBindBody.size()), uint32_t(g_kBindVM.size()));
+
+	// Cadeias até a clavícula direita: as âncoras candidatas saem daqui.
+	NiAVObject* pBodyClav = FindInSubtree(pBodyRoot, "Bip01 R Clavicle");
+	NiAVObject* pVMClav   = FindInSubtree(pVMRoot, "Bip01 R Clavicle");
+	if (apPlayer->ucIsActuallyThirdPerson || !pBodyClav || !IsCollapsed(pBodyClav))
+		PoseLine("aviso: fora da 1ª pessoa com a arma empunhada (clavícula direita não colapsada): os pares valem, as"
+		         " âncoras comparam com a pose de 3ª pessoa visível.");
+	if (!g_bActive)
+		PoseLine("aviso: tabela do mundo restaurado vazia neste frame (iVSFirstPersonBody 0 ou tipo Jogador desligado);"
+		         " o dump não depende dela.");
+	if (pBodyClav)
+		DumpChain("do corpo (mundo restaurado)", pBodyRoot, pBodyClav, true);
+	if (pVMClav)
+		DumpChain("do viewmodel", pVMRoot, pVMClav, false);
+
+	// Pares por escopo.
+	const char* const kScopes[] = { "Bip01 L Clavicle", "Bip01 R Clavicle" };
+	for (uint32_t s = 0; s < 3; s++) {
+		const bool bWeapon = s == 2;
+		const char* pScope = bWeapon ? "Weapon" : kScopes[s];
+		NiAVObject *pBody = nullptr, *pVM = nullptr;
+		uint32_t uiBodyCount = 0, uiVMCount = 0;
+		if (bWeapon) {
+			if (pBodyClav)
+				pBody = FindInSubtree(pBodyClav, pScope, uiBodyCount);
+			if (pVMClav)
+				pVM = FindInSubtree(pVMClav, pScope, uiVMCount);
+		}
+		else {
+			pBody = FindInSubtree(pBodyRoot, pScope, uiBodyCount);
+			pVM   = FindInSubtree(pVMRoot, pScope, uiVMCount);
+		}
+		PoseLine("--- pares sob \"%s\": corpo %p (%u com o nome), viewmodel %p (%u com o nome) ---", pScope, pBody, uiBodyCount,
+		         pVM, uiVMCount);
+		if (!pBody || !pVM)
+			continue;
+		PairCount kCount;
+		DumpPairs(pBody, pVM, pVMRoot, 1, kCount);
+		uint32_t uiVMOnly = 0;
+		DumpVMOnly(pVM, pBody, 1, uiVMOnly);
+		PoseLine("resumo \"%s\": %u pares, %u sem par no viewmodel, %u só no viewmodel, %u com nome repetido no viewmodel,"
+		         " %u subárvores BnB omitidas", pScope, kCount.uiPairs, kCount.uiMissing, uiVMOnly, kCount.uiDup, kCount.uiBnB);
+	}
+
+	// Âncoras: cada nó da cadeia do viewmodel com par no corpo, mais a cabeça; e as duas variantes de clavícula.
+	PoseLine("--- âncoras: alvo previsto | distância à pose de 3ª pessoa | à âncora (no VM) | Δmira = rotação prevista ×"
+	         " a do viewmodel ---");
+	if (pVMClav) {
+		NiAVObject* pChain[kMaxDepth + 1];
+		uint32_t uiChain = 0;
+		for (NiAVObject* p = pVMClav->m_pkParent; World::IsGameObject(p) && uiChain <= kMaxDepth; p = p->m_pkParent) {
+			pChain[uiChain++] = p;
+			if (p == pVMRoot)
+				break;
+		}
+		bool bHead = false;
+		for (uint32_t i = uiChain; i-- > 0;) {
+			const char* pName = SafeName(pChain[i]);
+			if (strcmp(pName, "-") && FindInSubtree(pBodyRoot, pName)) {
+				DumpRigidAnchor(pBodyRoot, pVMRoot, pName);
+				bHead = bHead || !strcmp(pName, "Bip01 Head");
+			}
+		}
+		if (!bHead)
+			DumpRigidAnchor(pBodyRoot, pVMRoot, "Bip01 Head");
+	}
+	DumpClavicleAnchor(pBodyRoot, pVMRoot, true);
+	DumpClavicleAnchor(pBodyRoot, pVMRoot, false);
+	PoseLine("(* = osso sem par no viewmodel no caminho, ficou com a rotação de 3ª pessoa)");
+}
+
+bool RunDumpPose(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos) {
+	__try {
+		DumpPoseImpl(apPlayer, arCamPos);
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		return false;
+	}
+}
+
+// --- Sonda de atraso do viewmodel ---
+// Dois sinais: (1) o mundo da raiz e da mão direita do viewmodel muda entre o Collect e o apply do mesmo frame;
+// (2) a câmera do frame no referencial da raiz do viewmodel: se a raiz segue a câmera do frame, Rᵀ·(câmera(N) − raiz)
+// é constante; se está um frame atrás, constante é Rᵀ·(câmera(N−1) − raiz). Mede-se a dispersão de cada um ao longo
+// da sonda (o jogador precisa andar, parar e mudar de direção). O sinal 1 não vê uma atualização feita depois do
+// efeito do DR (no passe de 1ª pessoa); o 2 vê.
+constexpr float kProbeJump = 300.0f;  // deslocamento da câmera num frame acima disto (porta, load) reinicia o par
+
+struct Accum {
+	double dSum[3], dSq[3];
+	uint32_t uiCount;
+	void Add(const NiPoint3& v) {
+		const float f[3] = { v.x, v.y, v.z };
+		for (int i = 0; i < 3; i++) {
+			dSum[i] += f[i];
+			dSq[i]  += double(f[i]) * f[i];
+		}
+		uiCount++;
+	}
+	// Desvio padrão (raiz da soma das variâncias dos 3 eixos).
+	float Spread() const {
+		if (uiCount < 2)
+			return NAN;
+		double d = 0.0;
+		for (int i = 0; i < 3; i++) {
+			const double dMean = dSum[i] / uiCount;
+			d += std::max(0.0, dSq[i] / uiCount - dMean * dMean);
+		}
+		return float(sqrt(d));
+	}
+};
+
+struct Probe {
+	uint32_t    uiLeft;          // frames restantes; 0 = desligada
+	bool        bPending;        // o apply deste frame ainda não comparou
+	uint32_t    uiCollectFrame;  // FrameStats::CurrentFrameID do último Collect medido
+	NiAVObject* pRoot;
+	NiAVObject* pHand;
+	NiTransform kRootAtCollect;
+	NiTransform kHandAtCollect;
+	bool        bHavePrev;       // kCamPrev é do frame imediatamente anterior
+	NiPoint3    kCamPrev;
+	NiMatrix3   kRootRotPrev;
+	Accum       kNow, kPrev;     // Rᵀ·(câmera(N) − raiz) e Rᵀ·(câmera(N−1) − raiz)
+	// Resultados.
+	uint32_t uiFrames, uiLateFrames, uiLateChanged;
+	float    fLatePos, fLateAng;
+	float    fCamMoved, fRootTurned;
+	float    fIncoherPos, fIncoherAng;  // mundo × pai∘local na cadeia do braço direito do viewmodel
+};
+Probe g_kProbe = {};
+
+// Rᵀ·(a − b)
+NiPoint3 ToLocal(const NiMatrix3& r, const NiPoint3& a, const NiPoint3& b) {
+	const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+	NiPoint3 o;
+	o.x = r.m_pEntry[0][0] * x + r.m_pEntry[1][0] * y + r.m_pEntry[2][0] * z;
+	o.y = r.m_pEntry[0][1] * x + r.m_pEntry[1][1] * y + r.m_pEntry[2][1] * z;
+	o.z = r.m_pEntry[0][2] * x + r.m_pEntry[1][2] * y + r.m_pEntry[2][2] * z;
+	return o;
+}
+
+void FinishProbe() {
+	const Probe& p = g_kProbe;
+	const float fNow = p.kNow.Spread(), fPrev = p.kPrev.Spread();
+	const char* pCam = p.kNow.uiCount < 30 || p.fCamMoved < 100.0f ? "inconclusiva (câmera quase parada ou poucos frames)"
+	                 : fPrev < 0.5f * fNow                         ? "viewmodel UM FRAME ATRÁS da câmera no Collect"
+	                 : fNow < 0.5f * fPrev                         ? "viewmodel na câmera do frame no Collect"
+	                                                               : "indefinida (a raiz não segue a câmera?)";
+	_MESSAGE("[pose] sonda do viewmodel: %u frames medidos | câmera andou %.0f un., raiz girou %.0f° | câmera no"
+	         " referencial da raiz: dispersão %.2f com câmera(N), %.2f com câmera(N−1), %u pares → %s | apply do mesmo"
+	         " frame: %u vistos, %u com o mundo mudado depois do Collect (máx. %.2f un., %.2f°; não vê atualização feita"
+	         " depois do efeito) | coerência mundo × pai∘local no braço: até %.3f un., %.2f°",
+	         p.uiFrames, p.fCamMoved, p.fRootTurned, fNow, fPrev, p.kNow.uiCount, pCam, p.uiLateFrames, p.uiLateChanged,
+	         p.fLatePos, p.fLateAng, p.fIncoherPos, p.fIncoherAng);
+	g_kProbe.uiLeft = 0;
+}
+
+__declspec(noinline) void ProbeCollectImpl(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos) {
+	Probe& p = g_kProbe;
+	const uint32_t uiFrame = FrameStats::CurrentFrameID();
+	const bool bConsecutive = p.bHavePrev && uiFrame == p.uiCollectFrame + 1 && Dist(arCamPos, p.kCamPrev) < kProbeJump;
+	p.bPending       = false;
+	p.bHavePrev      = false;
+	p.uiCollectFrame = uiFrame;
+	NiNode* pRoot = apPlayer->pFirstPersonNode;
+	NiAVObject* pHand = World::IsGameObject(pRoot) ? FindInSubtree(pRoot, "Bip01 R Hand") : nullptr;
+	if (!pHand || !IsFiniteTransform(pRoot->m_kWorld))
+		return;
+	p.pRoot          = pRoot;
+	p.pHand          = pHand;
+	p.kRootAtCollect = pRoot->m_kWorld;
+	p.kHandAtCollect = pHand->m_kWorld;
+	p.bPending       = true;
+	p.uiFrames++;
+
+	const NiTransform& kRoot = pRoot->m_kWorld;
+	if (bConsecutive) {
+		p.kNow.Add(ToLocal(kRoot.m_Rotate, arCamPos, kRoot.m_Translate));
+		p.kPrev.Add(ToLocal(kRoot.m_Rotate, p.kCamPrev, kRoot.m_Translate));
+		p.fCamMoved   += Dist(arCamPos, p.kCamPrev);
+		p.fRootTurned += RotAngle(p.kRootRotPrev, kRoot.m_Rotate);
+	}
+	p.kCamPrev     = arCamPos;
+	p.kRootRotPrev = kRoot.m_Rotate;
+	p.bHavePrev    = true;
+
+	// Coerência: o mundo de cada osso da mão à clavícula já é pai∘local?
+	uint32_t i = 0;
+	for (NiAVObject* q = pHand; World::IsGameObject(q) && World::IsGameObject(q->m_pkParent) && i < kMaxDepth;
+	     q = q->m_pkParent, i++) {
+		NiTransform kExpected;
+		Compose(q->m_pkParent->m_kWorld, q->m_kLocal, kExpected);
+		p.fIncoherPos = std::max(p.fIncoherPos, Dist(kExpected.m_Translate, q->m_kWorld.m_Translate));
+		p.fIncoherAng = std::max(p.fIncoherAng, RotAngle(kExpected.m_Rotate, q->m_kWorld.m_Rotate));
+		if (!strcmp(SafeName(q), "Bip01 R Clavicle"))
+			break;
+	}
+}
+
+__declspec(noinline) void ProbeLateImpl() {
+	Probe& p = g_kProbe;
+	// Só no mesmo frame do Collect e com a mesma raiz do viewmodel: fora disso os ponteiros podem ser velhos.
+	World::PlayerCharacter* pPlayer = World::PlayerCharacter::Get();
+	if (FrameStats::CurrentFrameID() != p.uiCollectFrame || !pPlayer || pPlayer->pFirstPersonNode != p.pRoot)
+		return;
+	p.uiLateFrames++;
+	const float fPos = std::max(Dist(p.pHand->m_kWorld.m_Translate, p.kHandAtCollect.m_Translate),
+	                            Dist(p.pRoot->m_kWorld.m_Translate, p.kRootAtCollect.m_Translate));
+	const float fAng = std::max(RotAngle(p.pHand->m_kWorld.m_Rotate, p.kHandAtCollect.m_Rotate),
+	                            RotAngle(p.pRoot->m_kWorld.m_Rotate, p.kRootAtCollect.m_Rotate));
+	p.fLatePos = std::max(p.fLatePos, fPos);
+	p.fLateAng = std::max(p.fLateAng, fAng);
+	p.uiLateChanged += fPos > 0.01f || fAng > 0.05f;
+}
+
+} // namespace
+
+void DumpPose(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos) {
+	g_uiPoseLines = 0;
+	if (!apPlayer)
+		return;
+	if (!RunDumpPose(apPlayer, arCamPos))
+		_MESSAGE("[pose] ERRO: leitura das árvores do jogador falhou no meio do dump.");
+	g_kProbe        = {};
+	g_kProbe.uiLeft = kProbeFrames;
+	_MESSAGE("[pose] sonda do viewmodel ligada por %u frames: ande de lado e gire a câmera.", kProbeFrames);
+}
+
+void ProbeCollect(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos) {
+	if (!g_kProbe.uiLeft)
+		return;
+	if (g_kProbe.uiLeft == 1 || !apPlayer) {
+		FinishProbe();
+		return;
+	}
+	g_kProbe.uiLeft--;
+	__try {
+		ProbeCollectImpl(apPlayer, arCamPos);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		_MESSAGE("[pose] ERRO: sonda do viewmodel falhou no Collect; desligada.");
+		g_kProbe.uiLeft = 0;
+	}
+}
+
+void ProbeLate() {
+	if (!g_kProbe.uiLeft || !g_kProbe.bPending)
+		return;
+	g_kProbe.bPending = false;
+	__try {
+		ProbeLateImpl();
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		_MESSAGE("[pose] ERRO: sonda do viewmodel falhou no apply; desligada.");
+		g_kProbe.uiLeft = 0;
+	}
 }
 
 } // namespace PlayerBody

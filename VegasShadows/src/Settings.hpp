@@ -28,7 +28,7 @@ extern CustomGameSetting bEnabled;    // iVSEnabled
 extern CustomGameSetting uPreset;     // iVSPreset: 0 = personalizado, 1-4 = Low/Medium/High/Ultra (aplicado ao mudar)
 extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
-extern CustomGameSetting uDumpPlayer; // iVSDumpPlayer: 1 = logar a árvore do jogador no próximo frame (v0.4, só console)
+extern CustomGameSetting uDumpPlayer; // iVSDumpPlayer: no próximo frame, 1 = árvore do jogador (v0.4 passo 1), 2 = pose de 1ª pessoa e sonda (passo 3a); só console
 extern CustomGameSetting bFrameStats; // iVSFrameStats
 extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo
 
@@ -134,7 +134,7 @@ inline uint32_t DumpStage() { return uDump.UInt(); }
 inline void     SetDumpStage(uint32_t auiStage) { uDump.uValue.u = auiStage; }
 // Dump do jogador (v0.4 passo 1): de um disparo; a travessia loga e volta a opção para 0.
 inline uint32_t FirstPersonBody() { return uFirstPersonBody.UInt() & 7u; }
-inline bool DumpPlayer() { return uDumpPlayer.UInt() != 0; }
+inline uint32_t DumpPlayer() { return uDumpPlayer.UInt(); }
 inline void ClearDumpPlayer() { uDumpPlayer.uValue.u = 0; }
 
 } // namespace Settings

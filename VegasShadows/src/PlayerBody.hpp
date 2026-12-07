@@ -43,4 +43,11 @@ bool Active();
 const NiTransform* Find(const NiAVObject* apObject);
 const Stats& GetStats();
 
+// v0.4 passo 3a (D61), SetGS iVSDumpPlayer 2: pares de ossos e nós da arma corpo × viewmodel, repouso, âncoras
+// candidatas; depois do Update (usa as raízes deste frame). Liga a sonda de atraso do viewmodel por 120 frames.
+void DumpPose(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos);
+// Sonda: ProbeCollect no Collect de cada frame, ProbeLate no apply do mesmo frame. Não fazem nada com ela desligada.
+void ProbeCollect(World::PlayerCharacter* apPlayer, const NiPoint3& arCamPos);
+void ProbeLate();
+
 } // namespace PlayerBody
