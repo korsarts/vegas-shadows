@@ -2,6 +2,7 @@
 
 #include "CasterDraw.hpp"
 #include "FrameStats.hpp"
+#include "PlayerBody.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
 #include "Game/World.hpp"
@@ -361,8 +362,10 @@ IDirect3DBaseTexture9* DiffuseTexture(BSShaderProperty* apShade) {
 // -1 = aceita (arpAlphaTexture com a difusa se houver alpha test); senão o motivo do descarte.
 // Terreno: aceito pelo flag BSSP_LANDSCAPE, sem o teste de explodidos (VS isenta o land).
 // abBranches: troncos e galhos SpeedTree aceitos (como estáticos opacos, sem vento). arbBranch = é um.
+// abBlendAsTest: alpha blend sem alpha test vai com o alpha test (corte 0,5) se houver difusa; só nas peças
+// restauradas do jogador em 1ª pessoa (cabelo FaceGenHairHat, v0.4 passo 2, D60). arbBlendAsTest = foi o caso.
 int32_t TestGeometry(NiGeometry* apGeo, bool abLand, bool abBranches, IDirect3DBaseTexture9*& arpAlphaTexture,
-                     bool& arbBranch) {
+                     bool& arbBranch, bool abBlendAsTest = false, bool* apbBlendAsTest = nullptr) {
 	arpAlphaTexture = nullptr;
 	arbBranch       = false;
 	NiGeometryData* pData = apGeo->GetModelData();
@@ -400,10 +403,16 @@ int32_t TestGeometry(NiGeometry* apGeo, bool abLand, bool abBranches, IDirect3DB
 
 	// Alpha test: discard pela difusa. Blend puro (vidro, poeira) não faz sombra. Sem difusa, opaco (VS).
 	if (NiAlphaProperty* pAlpha = apGeo->GetAlphaProperty()) {
-		if (pAlpha->HasAlphaTest())
+		if (pAlpha->HasAlphaTest()) {
 			arpAlphaTexture = DiffuseTexture(pShade);
-		else if (pAlpha->GetAlphaBlending())
-			return kReject_Alpha;
+		}
+		else if (pAlpha->GetAlphaBlending()) {
+			arpAlphaTexture = abBlendAsTest ? DiffuseTexture(pShade) : nullptr;
+			if (!arpAlphaTexture)
+				return kReject_Alpha;
+			if (apbBlendAsTest)
+				*apbBlendAsTest = true;
+		}
 	}
 
 	// Atores explodidos e afins (VS core/ShadowManagerInternal.h:46-54).
@@ -724,6 +733,223 @@ void MaybeDumpLod(LodDumpState& arState, NiNode* apRoot, const LightBoxes& arBox
 	}
 }
 
+// --- Diagnóstico do jogador em 1ª pessoa (v0.4 passo 1) ---------------------------------------------
+// SetGS iVSDumpPlayer 1: loga o viewmodel (pFirstPersonNode) e a árvore do corpo de 3ª pessoa (GetNode), para
+// saber como o Enhanced Camera esconde cabeça e braços. Só leitura. 0.3.2: o EC colapsa a escala do MUNDO do
+// osso (41º teste), então o colapso é detectado por mundo < 0,5 × (mundo do pai × local); subárvores B42BnB*
+// e geometria rígida normal saem resumidas.
+constexpr uint32_t kPlayerDumpLines = 1500;
+constexpr uint32_t kPlayerDumpBones = 8;    // ossos colapsados listados por geometria skinned
+using PlayerBody::kCollapsedScale;
+using PlayerBody::ExpectedWorldScale;
+using PlayerBody::IsCollapsed;
+
+struct PlayerDumpState {
+	uint32_t uiLines     = 0;
+	uint32_t uiNodes     = 0;
+	uint32_t uiSkinned   = 0;
+	uint32_t uiRigid     = 0;
+	uint32_t uiCollapsed = 0;  // nós colapsados pelo mundo
+	uint32_t uiBnB       = 0;  // subárvores B42BnB* omitidas
+	bool Full() const { return uiLines >= kPlayerDumpLines; }
+};
+
+const char* SafeName(const NiAVObject* apObject) {
+	const char* pName = apObject ? apObject->GetName() : nullptr;
+	return pName && *pName ? pName : "-";
+}
+
+// Primeiro nó, do próprio objeto para cima, colapsado pelo mundo (ou nullptr).
+NiAVObject* FirstCollapsedAncestor(NiAVObject* apObject) {
+	for (uint32_t i = 0; World::IsGameObject(apObject) && i < 64; i++, apObject = apObject->m_pkParent)
+		if (IsCollapsed(apObject))
+			return apObject;
+	return nullptr;
+}
+
+// Nós, geometrias e colapsados pelo mundo de uma subárvore omitida (profundidade limitada).
+void CountSubtree(NiAVObject* apObject, uint32_t auiDepth, uint32_t& aruiNodes, uint32_t& aruiGeos,
+                  uint32_t& aruiCollapsed) {
+	if (!World::IsGameObject(apObject) || auiDepth > 40)
+		return;
+	aruiCollapsed += IsCollapsed(apObject);
+	if (apObject->IsGeometry()) {
+		aruiGeos++;
+		return;
+	}
+	aruiNodes++;
+	if (NiNode* pNode = apObject->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			CountSubtree(pNode->m_kChildren.m_pBase[i], auiDepth + 1, aruiNodes, aruiGeos, aruiCollapsed);
+}
+
+void DumpPlayerLine(PlayerDumpState& arState, NiAVObject* apObject, uint32_t auiDepth, const char* apSuffix) {
+	const NiPoint3& p = apObject->m_kWorld.m_Translate;
+	char szCollapsed[64] = "";
+	if (IsCollapsed(apObject))
+		snprintf(szCollapsed, sizeof(szCollapsed), " << colapsado pelo mundo (esperado %.3f)", ExpectedWorldScale(apObject));
+	_MESSAGE("[jogador] %*s%s \"%s\" %p culled %s escala local %.3f mundo %.3f pos (%.0f, %.0f, %.0f)%s%s",
+	         int(auiDepth * 2), "", apObject->GetRTTIName(), SafeName(apObject), apObject,
+	         (apObject->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não",
+	         apObject->m_kLocal.m_fScale, apObject->m_kWorld.m_fScale, p.x, p.y, p.z, szCollapsed, apSuffix);
+	arState.uiLines++;
+}
+
+void DumpPlayerGeometry(PlayerDumpState& arState, NiGeometry* apGeo, uint32_t auiDepth) {
+	auto* pShade = apGeo->GetShadeProperty<BSShaderProperty>();
+	NiSkinInstance* pSkin = apGeo->GetSkinInstance();
+	IDirect3DBaseTexture9* pAlpha;
+	bool bBranch = false;
+	const int32_t iReject = pSkin ? TestSkinned(apGeo, pAlpha) : TestGeometry(apGeo, false, false, pAlpha, bBranch);
+	_MESSAGE("[jogador] %*s  | %s shade %s tipo %u flags %08X %08X 1ª pessoa %s | %s", int(auiDepth * 2), "",
+	         pSkin ? "skinned" : "rígida", pShade ? pShade->GetRTTIName() : "-",
+	         pShade ? uint32_t(pShade->m_eShaderType) : 0u, pShade ? pShade->ulFlags[0].GetField() : 0u,
+	         pShade ? pShade->ulFlags[1].GetField() : 0u, pShade && HasFlag(pShade, BSSP_1ST_PERSON) ? "sim" : "não",
+	         RejectName(iReject));
+	arState.uiLines++;
+	if (!pSkin)
+		return;
+
+	if (!arState.Full() && pSkin->IsKindOf(*reinterpret_cast<const NiRTTI*>(World::BSDismemberSkinInstanceView::kRTTI))) {
+		auto* pDis = reinterpret_cast<World::BSDismemberSkinInstanceView*>(pSkin);
+		char szParts[256];
+		int iLen = 0;
+		const int32_t iCount = pDis->pPartitions ? pDis->iPartitions : 0;
+		for (int32_t i = 0; i < iCount && i < 24 && iLen < int(sizeof(szParts)) - 16; i++)
+			iLen += snprintf(szParts + iLen, sizeof(szParts) - iLen, " %u:%u", uint32_t(pDis->pPartitions[i].usBodyPart),
+			                 uint32_t(pDis->pPartitions[i].ucEnabled));
+		szParts[iLen] = 0;
+		_MESSAGE("[jogador] %*s  | desmembramento: visível %u, %d partições (parte:ligada)%s", int(auiDepth * 2), "",
+		         uint32_t(pDis->ucIsRenderable), pDis->iPartitions, iLen ? szParts : " -");
+		arState.uiLines++;
+	}
+
+	NiSkinData* pData = pSkin->m_spSkinData.m_pObject;
+	if (!pData || !pSkin->m_ppkBones)
+		return;
+	uint32_t uiCollapsed = 0;
+	for (uint32_t g = 0; g < pData->m_uiBones && g < 256; g++) {
+		NiAVObject* pBone = pSkin->m_ppkBones[g];
+		if (!World::IsGameObject(pBone) || !(pBone->m_kWorld.m_fScale < kCollapsedScale))
+			continue;
+		if (uiCollapsed++ >= kPlayerDumpBones || arState.Full())
+			continue;
+		NiAVObject* pAnc = FirstCollapsedAncestor(pBone);
+		_MESSAGE("[jogador] %*s  | osso %u %s: escala do mundo %.3f, colapsado em %s", int(auiDepth * 2), "", g,
+		         SafeName(pBone), pBone->m_kWorld.m_fScale, pAnc ? SafeName(pAnc) : "nenhum");
+		arState.uiLines++;
+	}
+	if (arState.Full())
+		return;
+	_MESSAGE("[jogador] %*s  | ossos: %u, com escala do mundo < %.1f: %u", int(auiDepth * 2), "", pData->m_uiBones,
+	         kCollapsedScale, uiCollapsed);
+	arState.uiLines++;
+}
+
+// abUnderCollapsed: algum ancestral já está colapsado pelo mundo (a geometria rígida então é detalhada).
+void DumpPlayerObject(PlayerDumpState& arState, NiAVObject* apObject, uint32_t auiDepth, bool abUnderCollapsed) {
+	if (!World::IsGameObject(apObject) || arState.Full() || auiDepth > 40)
+		return;
+	const bool bCollapsed = IsCollapsed(apObject);
+	arState.uiCollapsed += bCollapsed;
+	const bool bUnder = abUnderCollapsed || bCollapsed;
+
+	if (NiGeometry* pGeo = apObject->IsGeometry()) {
+		const bool bSkinned = pGeo->GetSkinInstance() != nullptr;
+		arState.uiSkinned += bSkinned;
+		arState.uiRigid   += !bSkinned;
+		if (!bSkinned && !bUnder && !(apObject->m_kWorld.m_fScale < kCollapsedScale))
+			return;  // rígida normal: só na contagem do pai
+		DumpPlayerLine(arState, apObject, auiDepth, "");
+		DumpPlayerGeometry(arState, pGeo, auiDepth);
+		return;
+	}
+	arState.uiNodes++;
+	const char* pName = SafeName(apObject);
+	if (strncmp(pName, "B42BnB", 6) == 0) {
+		uint32_t uiNodes = 0, uiGeos = 0, uiSubCollapsed = 0;
+		CountSubtree(apObject, 0, uiNodes, uiGeos, uiSubCollapsed);
+		uiSubCollapsed -= bCollapsed;  // o próprio nó já entrou no total acima
+		arState.uiCollapsed += uiSubCollapsed;
+		char szSuffix[112];
+		snprintf(szSuffix, sizeof(szSuffix), " | subárvore omitida: %u nós, %u geometrias, %u colapsados", uiNodes, uiGeos,
+		         uiSubCollapsed);
+		DumpPlayerLine(arState, apObject, auiDepth, szSuffix);
+		arState.uiBnB++;
+		return;
+	}
+	DumpPlayerLine(arState, apObject, auiDepth, "");
+	NiNode* pNode = apObject->IsNode();
+	if (!pNode)
+		return;
+	uint32_t uiRigidHidden = 0;
+	for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize && !arState.Full(); i++) {
+		NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
+		if (!World::IsGameObject(pChild))
+			continue;
+		NiGeometry* pGeo = pChild->IsGeometry();
+		if (pGeo && !pGeo->GetSkinInstance() && !bUnder && !IsCollapsed(pChild) &&
+		    !(pChild->m_kWorld.m_fScale < kCollapsedScale))
+			uiRigidHidden++;
+		DumpPlayerObject(arState, pChild, auiDepth + 1, bUnder);
+	}
+	if (uiRigidHidden && !arState.Full()) {
+		_MESSAGE("[jogador] %*s(+%u geometrias rígidas normais)", int((auiDepth + 1) * 2), "", uiRigidHidden);
+		arState.uiLines++;
+	}
+}
+
+__declspec(noinline) void DumpPlayerImpl(World::PlayerCharacter* apPlayer) {
+	NiNode* pRoot = apPlayer->GetNode();
+	NiNode* p1st  = apPlayer->pFirstPersonNode;
+	const bool b1st = World::IsGameObject(p1st);
+	_MESSAGE("[jogador] dump: jogador %p, isActuallyThirdPerson %u, isThirdPerson %u, raiz 3ª %p (culled %s),"
+	         " nó 1ª %p %s \"%s\" (culled %s)", apPlayer, uint32_t(apPlayer->ucIsActuallyThirdPerson),
+	         uint32_t(apPlayer->ucIsThirdPerson), pRoot,
+	         pRoot ? ((pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não") : "-", p1st,
+	         b1st ? p1st->GetRTTIName() : "?", b1st ? SafeName(p1st) : "-",
+	         b1st ? ((p1st->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não") : "-");
+	PlayerDumpState kState;
+	if (b1st) {
+		_MESSAGE("[jogador] --- viewmodel ---");
+		DumpPlayerObject(kState, p1st, 1, false);
+	}
+	if (!kState.Full()) {
+		_MESSAGE("[jogador] --- corpo de 3ª pessoa ---");
+		DumpPlayerObject(kState, pRoot, 1, false);
+	}
+	if (kState.Full())
+		_MESSAGE("[jogador] (dump cortado em %u linhas)", kPlayerDumpLines);
+	_MESSAGE("[jogador] fim do dump: %u nós, %u skinned, %u rígidas, %u colapsados pelo mundo, %u subárvores BnB omitidas",
+	         kState.uiNodes, kState.uiSkinned, kState.uiRigid, kState.uiCollapsed, kState.uiBnB);
+}
+
+void DumpPlayer(World::PlayerCharacter* apPlayer) {
+	__try {
+		DumpPlayerImpl(apPlayer);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		_MESSAGE("[jogador] ERRO: leitura da árvore do jogador falhou no meio do dump.");
+	}
+}
+
+// --- Fade node restaurado do jogador (0.3.4, 43º teste) ----------------------------------------------------------
+constexpr uint32_t kFadeLogMax = 32;
+const void* g_pFadeLogged[kFadeLogMax];
+uint32_t    g_uiFadeLogged = 0;
+
+// Fade node restaurado com alpha < 0,25 percorrido mesmo assim (uma linha por nó, até kFadeLogMax por sessão).
+void LogRestoredFade(NiAVObject* apNode) {
+	if (g_uiFadeLogged >= kFadeLogMax)
+		return;
+	for (uint32_t i = 0; i < g_uiFadeLogged; i++)
+		if (g_pFadeLogged[i] == apNode)
+			return;
+	g_pFadeLogged[g_uiFadeLogged++] = apNode;
+	_MESSAGE("[jogador] fade node restaurado \"%s\" com alpha %.2f: percorrido assim mesmo (a engine nunca o desenhou)",
+	         SafeName(apNode), static_cast<World::BSFadeNodeView*>(apNode)->fFadeAlpha);
+}
+
 // Área carregada (BSShaderManager::kLoadedRange) lida crua uma vez por frame; extensão <= 0 ou valor não finito
 // desliga o teste. VS IsLodInLoadedCells (core/ShadowManagerInternal.h:62-69): geometria pelo centro, nó pelo
 // bound inteiro.
@@ -808,9 +1034,11 @@ public:
 		const uint32_t uiBefore = rStats.uiSkinned;
 		uiActorType = auiType;
 		bActorParts = fTypeScale[auiType] > 0.0f;
+		bPlayerBody = auiType == Settings::kObj_Player && PlayerBody::Active();
 		bActor = true;
 		WalkTree(apRoot, uiMask, kSrc_Actor);
 		bActor = false;
+		bPlayerBody = false;
 		return rStats.uiSkinned - uiBefore;
 	}
 
@@ -1117,6 +1345,7 @@ private:
 	}
 	bool         bActor     = false;  // percorrendo um ator: nós herdam a máscara da raiz, peças passam pelo ActorChildMask
 	bool         bActorParts = false; // multiplicador do tipo do ator > 0: peças de ator testadas (D45, D56)
+	bool         bPlayerBody = false; // jogador em 1ª pessoa com ossos restaurados (PlayerBody, v0.4 passo 2)
 
 	// Terreno: filho kNode_Land do nó raiz da célula (VS core/ShadowSunCascades.cpp:109-120), que também
 	// passa a máscara direto para os filhos.
@@ -1251,6 +1480,24 @@ private:
 		return uiOut;
 	}
 
+	// Peça restaurada do jogador (v0.4 passo 2, D60): só o tamanho, pelo bound do modelo × escala restaurada (o do
+	// mundo está colapsado); a posição é a da raiz. Nós e bound sem conta passam com a máscara do pai.
+	uint32_t RestoredChildMask(NiAVObject* apObject, const NiTransform& arWorld, uint32_t auiParentMask) {
+		NiGeometry* pGeo = apObject->IsGeometry();
+		if (!pGeo || !bActorParts)
+			return auiParentMask;
+		NiGeometryData* pData = pGeo->GetModelData();
+		if (!pData || !(pData->m_kBound.m_fRadius > 1.0f))
+			return auiParentMask;
+		const uint32_t uiOut = kBoxes.SizeMask(pData->m_kBound.m_fRadius * fabsf(arWorld.m_fScale), auiParentMask,
+		                                       kBoxes.fMinRadius[uiActorType]);
+		const uint32_t uiPruned = auiParentMask & ~uiOut;
+		const uint32_t uiKind   = pGeo->GetSkinInstance() ? 1 : 0;
+		for (uint32_t i = 0; i < kCascadeCount; i++)
+			rStats.uiActorSmall[uiKind][i] += (uiPruned >> i) & 1u;
+		return uiOut;
+	}
+
 	// Tipo de objeto de uma geometria aceita (D56): o contexto da travessia (LOD, terreno, ator) vem antes; numa
 	// ref, folha e tronco pelo shader e o resto pela origem (estático ou dinâmico).
 	uint32_t GeometryType(CasterKind aeKind, CasterSource aeSource, bool abBranch) const {
@@ -1294,6 +1541,10 @@ private:
 				pLodStats->uiPrunedCulled++;
 			return 0;
 		}
+		// Peça sob osso restaurado do jogador: bound e escala do mundo colapsados, então sem caixa.
+		if (bPlayerBody)
+			if (const NiTransform* pRestored = PlayerBody::Find(apObject))
+				return RestoredChildMask(apObject, *pRestored, auiParentMask);
 		if (bActor)
 			return bActorParts ? ActorChildMask(apObject, auiParentMask) : auiParentMask;
 		if (bLodLand && IsDegenerate(apObject->m_pWorldBound)) {
@@ -1395,6 +1646,8 @@ private:
 				CasterKind             eKind         = kKind_Static;
 				bool                   bBranch       = false;
 				float                  fMorph        = 1.0f;
+				uint8_t                ucFlags       = 0;
+				bool                   bBlendAsTest  = false;
 				int32_t                iReject;
 				if (bLodLand) {
 					eKind   = kKind_LodLand;
@@ -1403,6 +1656,7 @@ private:
 				else if (bActor && pGeo->GetSkinInstance()) {
 					eKind   = kKind_Skinned;
 					iReject = TestSkinned(pGeo, pAlphaTexture);
+					ucFlags = bPlayerBody ? kCasterFlag_Restored : 0;
 				}
 				else if (!bLand && IsLeaf(pGeo)) {
 					eKind   = kKind_Leaf;
@@ -1411,8 +1665,12 @@ private:
 					              ? TestLeaf(pGeo, pAlphaTexture, pLeafBase) : kReject_ShaderType;
 				}
 				else {
+					ucFlags = bPlayerBody && PlayerBody::Find(pGeo) ? kCasterFlag_Restored : 0;
+					// Cabelo e acessórios FaceGen do jogador (alpha blend): com alpha test, em 1ª e 3ª pessoa (D60).
+					const bool bFaceGen = bActor && uiActorType == Settings::kObj_Player &&
+					                      !strncmp(SafeName(pGeo), "FaceGen", 7);
 					iReject = TestGeometry(pGeo, bLand, bLodObject || uiTypeMask[Settings::kObj_Trunk] != 0, pAlphaTexture,
-					                       bBranch);
+					                       bBranch, bFaceGen, &bBlendAsTest);
 				}
 				rStats.kLand.uiGeometry += bLand;
 				if (pLodStats)
@@ -1458,6 +1716,11 @@ private:
 					rStats.uiSkinned     += eKind == kKind_Skinned;
 					rStats.uiBranches    += bBranch;
 					rStats.uiLeaves      += eKind == kKind_Leaf;
+					if (ucFlags) {
+						rStats.uiPlayerSkinned += eKind == kKind_Skinned;
+						rStats.uiPlayerRigid   += eKind != kKind_Skinned;
+					}
+					rStats.uiPlayerBlend += bBlendAsTest;
 					NiGeometryData* pGeoData = eKind == kKind_Skinned ? nullptr : pGeo->GetModelData();
 					const void*     pBuffer  = pGeoData ? pGeoData->m_pkBuffData : nullptr;
 					if (pProbe) {
@@ -1471,7 +1734,7 @@ private:
 					for (uint32_t i = 0; i < kCascadeCount; i++) {
 						if (!(uiEmit & (1u << i)))
 							continue;
-						const Caster kCaster = { pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource };
+						const Caster kCaster = { pGeo, pAlphaTexture, pLeafBase, eKind, fMorph, pBuffer, eSource, ucFlags };
 						if (bStaticSrc && (uiLayerMask & (1u << i))) {
 							// Cache: a estática vai para a camada redesenhada, ou fica de fora (camada congelada).
 							if (!(uiLayerDrawMask & (1u << i)))
@@ -1512,10 +1775,17 @@ private:
 				if (!pChild)
 					continue;
 				if (pChild->IsFadeNode() && static_cast<World::BSFadeNodeView*>(pChild)->fFadeAlpha < 0.25f) {  // VS CasterFadeMin
-					rStats.kLand.uiPrunedFade += bLand;
-					if (pLodStats)
-						pLodStats->uiPrunedFade++;
-					continue;
+					// Fade node restaurado do jogador (a arma de 3ª pessoa, 0.3.4): a engine só sobe o alpha quando o
+					// desenha, e colapsado ela nunca o desenha. O fade do ator já foi testado na raiz (WalkActor).
+					if (bPlayerBody && PlayerBody::Find(pChild)) {
+						LogRestoredFade(pChild);
+					}
+					else {
+						rStats.kLand.uiPrunedFade += bLand;
+						if (pLodStats)
+							pLodStats->uiPrunedFade++;
+						continue;
+					}
 				}
 				if (SkipLoaded(pChild))
 					continue;
@@ -1610,14 +1880,39 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		for (uint32_t i = 0; i < uiNodes; i++)
 			kWalker.WalkActor(apNodes[i], Settings::kObj_Npc);
 	}
+	// Dump do jogador: antes do WalkActor, que sai cedo com a raiz culled, e fora da máscara do tipo.
+	// 2 = pose de 1ª pessoa (passo 3a), depois do Update; outro valor ≠ 0 = árvore (v0.4 passo 1), aqui.
+	const uint32_t uiDumpPlayer = pPlayer ? Settings::DumpPlayer() : 0u;
+	if (uiDumpPlayer)
+		Settings::ClearDumpPlayer();
+	if (uiDumpPlayer && uiDumpPlayer != 2)
+		DumpPlayer(pPlayer);
+	// Esqueleto de sombra do jogador em 1ª pessoa (v0.4 passo 2): tabela do mundo restaurado, antes do WalkActor.
+	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer)
+		PlayerBody::Update(pPlayer, Settings::FirstPersonBody(), Settings::FirstPersonPose());
+	else
+		PlayerBody::Clear();
+	if (uiDumpPlayer == 2)
+		PlayerBody::DumpPose(pPlayer, arFrame.kCamPos);
+	else
+		PlayerBody::ProbeCollect(pPlayer, arFrame.kCamPos);
+	const PlayerBody::Stats& kBody = PlayerBody::GetStats();
+	for (uint32_t i = 0; i < 3; i++)
+		arStats.uiPlayerRoots[i] = kBody.uiRoots[i];
+	arStats.uiPlayerUnknownRoots = kBody.uiUnknownRoots;
+	arStats.uiPlayerNodes        = kBody.uiNodes;
 	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer) {
 		NiNode* pNode = pPlayer->GetNode();
 		const uint32_t uiSkinned = kWalker.WalkActor(pNode, Settings::kObj_Player);
 		static bool bLogged = false;
 		if (!bLogged && pNode) {
 			bLogged = true;
-			_MESSAGE("Jogador: nó %p, raiz culled %s, %u geometrias skinned aceitas.", pNode,
-			         (pNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não", uiSkinned);
+			// Campos de 1ª/3ª pessoa (v0.4): esperado 1/1 em 3ª pessoa e 0/0 em 1ª (validação em runtime, D9).
+			_MESSAGE("Jogador: nó %p, raiz culled %s, %u geometrias skinned aceitas; isActuallyThirdPerson %u,"
+			         " isThirdPerson %u, nó de 1ª pessoa %p.", pNode,
+			         (pNode->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED) ? "sim" : "não", uiSkinned,
+			         uint32_t(pPlayer->ucIsActuallyThirdPerson), uint32_t(pPlayer->ucIsThirdPerson),
+			         pPlayer->pFirstPersonNode);
 		}
 	}
 	WalkWorld(kWalker, pTes, pPlayerCell);

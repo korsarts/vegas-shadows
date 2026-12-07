@@ -181,9 +181,21 @@ ASSERT_OFFSET(TES, pGridCells, 0x08);
 ASSERT_OFFSET(TES, pDirectionalLight, 0x1C);
 ASSERT_OFFSET(TES, pSky, 0x68);
 
+// Campos de 1ª/3ª pessoa (v0.4): VS NewVegas/nvse/Game.h:570-590, static_assert em LayoutCheck.h:538-543.
+// isActuallyThirdPerson = o que está desenhado; isThirdPerson = o "quer 3ª pessoa" (GetWant3rdPerson 0x5737E0);
+// pFirstPersonNode = nó do viewmodel (braços e arma). Validados em runtime pelo log do jogador (CasterWalk).
 struct PlayerCharacter : TESObjectREFR {
+	uint8_t pad68[0x64B - 0x68];
+	uint8_t ucIsActuallyThirdPerson;
+	uint8_t ucIsThirdPerson;
+	uint8_t pad64D[0x694 - 0x64D];
+	NiNode* pFirstPersonNode;
+
 	static PlayerCharacter* Get() { return *reinterpret_cast<PlayerCharacter**>(0x11DEA3C); }
 };
+ASSERT_OFFSET(PlayerCharacter, ucIsActuallyThirdPerson, 0x64B);
+ASSERT_OFFSET(PlayerCharacter, ucIsThirdPerson, 0x64C);
+ASSERT_OFFSET(PlayerCharacter, pFirstPersonNode, 0x694);
 
 // Listas de processamento dos atores (objeto estático em 0x11E0E80; VS ShadowCharacterAndRefl.cpp:38-58).
 // Nível n: ppActors[uiBegin[n] .. uiEnd[n]); 0 = high, 1 = middle-high, 2 = middle-low, 3 = low.

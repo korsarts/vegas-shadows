@@ -41,26 +41,53 @@ def page1(title, rows, active=False):
     # Uma coluna: chaves 1..N em sequência.
     return submenu(title, 1, {str(i + 1): o for i, o in enumerate(rows)}, active)
 
+# Guarda de largura: o MCM corta na lateral título, valor ou texto longo demais (visto no jogo em 0.3.7: About,
+# Cascades e Objects). Limites tirados dos MCMs instalados que aparecem inteiros. Também falha se faltar tradução.
+import os, re
+TRANSLATIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VegasShadows", "package", "MCM",
+                            "Translations", "VegasShadows.ini")
+# "line": título + maior valor de lista (dividem a mesma linha). Em 2 colunas, "Surfaces Facing Away" + "Shadow map"
+# (30) aparece inteiro e "Far Cascades Center" + "Ahead of the Camera" (38) sai cortado.
+LIMITS = {2: {"title": 20, "line": 30, "text": 32}, 1: {"title": 30, "line": 56, "text": 36}}
+def check_widths(pages):
+    tr = {}
+    for line in open(TRANSLATIONS, encoding="utf-8"):
+        m = re.match(r"(\$[^=]+)=(.*)", line.rstrip("\r\n"))
+        if m: tr[m.group(1)] = m.group(2)
+    def get(k):
+        if not k.startswith("$"): return k
+        assert k in tr, f"falta a tradução {k}"
+        return tr[k]
+    errors = []
+    for p in pages:
+        lim = LIMITS[p["columns"]]
+        get(p["listTitle"])
+        for o in p["options"].values():
+            t = get(o["title"])
+            if "mouse" in o: get(o["mouse"])
+            kind = "text" if o["type"] == 0 else "title"
+            if len(t) > lim[kind]: errors.append(f"{p['listTitle']}: {kind} '{t}' ({len(t)} > {lim[kind]})")
+            v = max((get(s) for s in o.get("strings", [])), key=len, default="")
+            if kind == "title" and len(t) + len(v) > lim["line"]:
+                errors.append(f"{p['listTitle']}: '{t}' + '{v}' ({len(t) + len(v)} > {lim['line']})")
+    assert not errors, "largura no MCM:\n  " + "\n  ".join(errors)
+
 version_str = f"Version {VERSION // 10000}.{VERSION // 100 % 100}.{VERSION % 100}"
 
 about = page1("PageAbout", [
     text("AboutDesc1"),
     text("AboutDesc2"),
+    text("AboutDesc3"),
     text(version_str, literal=True),
     hdr("HeaderRequirements"),
     text("AboutReqNVSE", indent=1),
     text("AboutReqDR", indent=1),
+    text("AboutReqLodFix", indent=1),
     text("AboutReqShaderLoader", indent=1),
-    hdr("HeaderPages"),
-    text("AboutPageGeneral", indent=1),
-    text("AboutPageCascades", indent=1),
-    text("AboutPageObjects", indent=1),
-    text("AboutPageAppearance", indent=1),
-    text("AboutPageSunBias", indent=1),
-    text("AboutPageDebug", indent=1),
     hdr("HeaderCredits"),
     text("AboutCredits1", indent=1),
     text("AboutCredits2", indent=1),
+    text("AboutCredits3", indent=1),
 ], active=True)
 
 general = page("PageGeneral", [
@@ -73,9 +100,8 @@ general = page("PageGeneral", [
     opt("StaticCache", 5, "iVSStaticCache", "Shadows:bStaticCache", 0),
 ])
 
-# Por cascata (v0.3 passo 2, D55): fim, resolução, tamanho mínimo, intervalo e escuridão.
-min_radius = [(2, (1, 0.5, 0.5, 10)), (4, (1, 0.5, 1, 20)), (30, (0, 5, 5, 100)), (30, (0, 5, 5, 100))]
-cascades = page("PageCascades", [
+# Onde as cascatas terminam (uma coluna: o valor "Ahead of the Camera" não cabe em meia tela).
+cascades = page1("PageCascades", [
     hdr("HeaderCascadeRange"),
     opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
     opt("Cascade1End", 2.5, "fVSCascade1End", "Shadows:fCascade1End", 0, scale=(0, 250, 0, 30000)),
@@ -83,37 +109,47 @@ cascades = page("PageCascades", [
     opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
     opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
-    hdr("HeaderIntervals"),
-] + [opt(f"Interval{i}", 2.5, f"iVSInterval{i}", f"Shadows:uInterval{i}", d, scale=(0, 1, 1, 4))
-     for i, d in ((1, 2), (2, 4), (3, 4))] + [
-    hdr("HeaderDarkness"),
-] + [opt(f"CascadeDarkness{i}", 2.5, f"fVSCascadeDarkness{i}", f"Shadows:fCascadeDarkness{i}", 1, scale=(2, 0.05, 0, 1))
-     for i in range(4)], [
+])
+
+# Um valor por cascata (v0.3 passo 2, D55): resolução, intervalo, tamanho mínimo e escuridão.
+min_radius = [(2, (1, 0.5, 0.5, 10)), (4, (1, 0.5, 1, 20)), (30, (0, 5, 5, 100)), (30, (0, 5, 5, 100))]
+percascade = page("PagePerCascade", [
     hdr("HeaderResolution"),
 ] + [opt(f"Resolution{i}", 2, f"iVSCascadeRes{i}", f"Shadows:uCascadeResolution{i}", 2048, scale=(0, 1024, 1024, 4096))
      for i in range(4)] + [
+    hdr("HeaderIntervals"),
+] + [opt(f"Interval{i}", 2.5, f"iVSInterval{i}", f"Shadows:uInterval{i}", d, scale=(0, 1, 1, 4))
+     for i, d in ((1, 2), (2, 4), (3, 4))], [
     hdr("HeaderMinSize"),
 ] + [opt(f"MinRadius{i}", 2.5, f"fVSMinRadius{i}", f"Shadows:fMinRadiusTexels{i}", d, scale=sc)
-     for i, (d, sc) in enumerate(min_radius)])
+     for i, (d, sc) in enumerate(min_radius)] + [
+    hdr("HeaderDarkness"),
+] + [opt(f"CascadeDarkness{i}", 2.5, f"fVSCascadeDarkness{i}", f"Shadows:fCascadeDarkness{i}", 1, scale=(2, 0.05, 0, 1))
+     for i in range(4)])
 
-# Por tipo de objeto (v0.3 passo 3, D56, D57): liga/desliga, última cascata (0-3, sempre a partir da 0) e multiplicador
-# do tamanho mínimo (terreno e LOD de terreno sem ele).
+# Por tipo de objeto (v0.3 passo 3, D56, D57): cabeçalho do tipo, liga/desliga, última cascata (0-3, sempre a partir
+# da 0) e multiplicador do tamanho mínimo (terreno e LOD de terreno sem ele). Títulos curtos: o tipo está no cabeçalho.
 def type_opts(t, scale_default=1, scale=True):
-    o = [opt(f"{t}Shadows", 5, f"iVS{t}Shadows", f"Objects:b{t}Shadows", 1),
+    o = [hdr(f"Header{t}"),
+         opt(f"{t}Shadows", 5, f"iVS{t}Shadows", f"Objects:b{t}Shadows", 1),
          opt(f"{t}LastCascade", 2, f"iVS{t}LastCascade", f"Objects:u{t}LastCascade", 3, scale=(0, 1, 0, 3))]
     if scale:
         o.append(opt(f"{t}MinRadiusScale", 2.5, f"fVS{t}MinRadiusScale", f"Objects:f{t}MinRadiusScale", scale_default,
                      scale=(2, 0.05, 0, 5)))
     return o
-objects = page("PageObjects", [
-    hdr("HeaderObjects"),
-] + type_opts("Static") + type_opts("Dynamic") + [
-    hdr("HeaderActors"),
-] + type_opts("Npc", 0.1) + type_opts("Player", 0.1), [
-    hdr("HeaderTrees"),
-] + type_opts("Trunk") + type_opts("Leaf") + [
-    hdr("HeaderTerrain"),
-] + type_opts("Land", scale=False) + type_opts("LodLand", scale=False) + type_opts("LodObject"))
+objects = page("PageObjects",
+    type_opts("Static") + type_opts("Dynamic") + type_opts("LodObject"),
+    type_opts("Trunk") + type_opts("Leaf") + type_opts("Land", scale=False) + type_opts("LodLand", scale=False))
+
+# Atores numa coluna: os valores de corpo e pose de 1ª pessoa são longos para meia tela.
+actors = page1("PageActors", type_opts("Npc", 0.1) + type_opts("Player", 0.1) + [
+    hdr("HeaderFirstPerson"),
+    opt("FirstPersonBody", 1, "iVSFirstPersonBody", "Objects:uFirstPersonBody", 7,
+        strings=["BodyNone", "BodyHead", "BodyArms", "BodyHeadArms", "BodyWeapon", "BodyHeadWeapon", "BodyArmsWeapon",
+                 "BodyAll"]),
+    opt("FirstPersonPose", 1, "iVSFirstPersonPose", "Objects:uFirstPersonPose", 1,
+        strings=["PoseThird", "PoseCamera", "PoseTorso"]),
+])
 
 appearance = page("PageAppearance", [
     hdr("HeaderLook"),
@@ -150,7 +186,8 @@ debug = page("PageDebug", [
     opt("FrameStats", 5, "iVSFrameStats", "Debug:bFrameStats", 1),
 ])
 
-pages = [about, general, cascades, objects, appearance, sunbias, debug]
+pages = [about, general, cascades, percascade, objects, actors, appearance, sunbias, debug]
+check_widths(pages)
 doc = {
     "modName": "VegasShadows",
     "displayName": "$modDisplayName",

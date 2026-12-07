@@ -4,6 +4,7 @@
 #include "FullscreenPass.hpp"
 #include "GpuTimer.hpp"
 #include "ImageSpaceShaderEx.hpp"
+#include "PlayerBody.hpp"
 #include "Settings.hpp"
 #include "ShadowFrame.hpp"
 #include "ShadowMaps.hpp"
@@ -250,6 +251,7 @@ public:
 		NiPoint3 kCamPos;
 		kCamPos.x = fViewCamPos[0]; kCamPos.y = fViewCamPos[1]; kCamPos.z = fViewCamPos[2];
 		FrameStats::OnEffectRender(kProj, kView, kCamPos, BSShaderManager::pCamera, bPerspective);
+		PlayerBody::ProbeLate();  // v0.4 passo 3a: o viewmodel mudou depois do Collect?
 
 		// Constantes regravadas aqui, com as matrizes deste frame, seja qual for a ordem em que
 		// o jogo chama UpdateParams e Render.

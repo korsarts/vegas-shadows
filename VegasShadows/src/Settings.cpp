@@ -6,6 +6,7 @@ CustomGameSetting bEnabled;
 CustomGameSetting uPreset;
 CustomGameSetting uDebugMode;
 CustomGameSetting uDump;
+CustomGameSetting uDumpPlayer;
 CustomGameSetting bFrameStats;
 CustomGameSetting uDebugSkip;
 CustomGameSetting fDistance;
@@ -24,6 +25,8 @@ CustomGameSetting fBlurSharpness;
 CustomGameSetting bTypeShadows[kObj_Count];
 CustomGameSetting uTypeLastCascade[kObj_Count];
 CustomGameSetting fTypeScale[kObj_Count];
+CustomGameSetting uFirstPersonBody;
+CustomGameSetting uFirstPersonPose;
 CustomGameSetting uBackFace;
 CustomGameSetting bQuantizeSun;
 CustomGameSetting fSunStep;
@@ -237,6 +240,7 @@ void Load() {
 	uiLastPreset = uPreset.UInt();  // na carga os valores já vêm do INI: não reaplica
 	uDebugMode.Initialize("iVSDebugMode", ReadUInt("Debug", "uDebugMode", kDebug_Off));
 	uDump.Initialize("iVSDump", 0u);
+	uDumpPlayer.Initialize("iVSDumpPlayer", 0u);  // só console, fora do INI (v0.4)
 	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
 	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
 
@@ -350,6 +354,8 @@ void Load() {
 	}
 	if (uiMigrated)
 		_MESSAGE("INI: %u chaves de [Objects] criadas a partir das antigas ou dos padrões (0.2.4, D56, D57).", uiMigrated);
+	uFirstPersonBody.Initialize("iVSFirstPersonBody", ReadUInt(kObjects, "uFirstPersonBody", 7));  // v0.4, D60
+	uFirstPersonPose.Initialize("iVSFirstPersonPose", ReadUInt(kObjects, "uFirstPersonPose", 1));  // v0.4, D62
 	uBackFace.Initialize("iVSBackFace", ReadUInt("Shadows", "uBackFace", 2));
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 0) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
@@ -387,6 +393,8 @@ void Load() {
 	         "%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f", fTypeScale[kObj_Static].Float(), fTypeScale[kObj_Dynamic].Float(),
 	         fTypeScale[kObj_Npc].Float(), fTypeScale[kObj_Player].Float(), fTypeScale[kObj_Trunk].Float(),
 	         fTypeScale[kObj_Leaf].Float(), fTypeScale[kObj_LodObject].Float());
+	_MESSAGE("  iVSFirstPersonBody=%u (1 cabeça, 2 braços, 4 arma) iVSFirstPersonPose=%u (0 3ª pessoa, 1 câmera, 2 tronco)",
+	         FirstPersonBody(), FirstPersonPose());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),
 	         fSunStep.Float(), fSunGlide.Float(), fTemporal.Float(), uBackFace.UInt());
 	_MESSAGE("  fVSDepthBias=%.5f fVSNormalOffset=%.2f iVSSlopeMode=%u fVSSlopeBias=%.2f fVSSlopeMin=%.2f",

@@ -60,6 +60,7 @@ add_library(VegasShadows SHARED
   src/Cascades.cpp
   src/CasterWalk.cpp
   src/CasterDraw.cpp
+  src/PlayerBody.cpp
   src/FullscreenPass.cpp
   src/FrameStats.cpp
   src/GpuTimer.cpp
