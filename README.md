@@ -83,7 +83,9 @@ animated parts), NPCs and creatures, the player, tree trunks, tree leaves, terra
 
 The player also has **First-Person Body** (`iVSFirstPersonBody`): in first person with Enhanced Camera, the head (with
 hair and hat), the arms and the third-person weapon that the camera hides still cast the player's shadow. This only
-changes the shadow, never the body you see; the arms follow the third-person pose.
+changes the shadow, never the body you see. **First-Person Arm Pose** (`iVSFirstPersonPose`) picks the animation of
+those arms and the weapon: the third-person one, or the first-person one you see (reload, grip) with the shoulders kept
+on the body, aimed with the camera (default) or with the third-person torso.
 
 The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
 

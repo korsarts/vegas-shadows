@@ -1889,7 +1889,7 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		DumpPlayer(pPlayer);
 	// Esqueleto de sombra do jogador em 1ª pessoa (v0.4 passo 2): tabela do mundo restaurado, antes do WalkActor.
 	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer)
-		PlayerBody::Update(pPlayer, Settings::FirstPersonBody());
+		PlayerBody::Update(pPlayer, Settings::FirstPersonBody(), Settings::FirstPersonPose());
 	else
 		PlayerBody::Clear();
 	if (uiDumpPlayer == 2)

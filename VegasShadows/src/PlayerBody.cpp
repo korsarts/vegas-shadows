@@ -36,6 +36,7 @@ struct StackItem {
 	int32_t     iParent;  // índice em g_kTable do pai restaurado; -1 = pai não restaurado
 	uint8_t     ucPart;
 	uint8_t     ucDepth;
+	uint8_t     ucSide;   // retarget: 0 = fora dos braços, 1 = sob Bip01 L Clavicle, 2 = sob Bip01 R Clavicle
 };
 
 // Estáticos: o Impl roda dentro de um __try e não pode depender de destrutores.
@@ -53,6 +54,18 @@ const NiAVObject* g_pLastRoots[kMaxRoots];
 uint32_t          g_uiLastRoots = 0;
 uint32_t          g_uiRootLogs  = 0;
 char              g_szRoots[512];
+uint32_t          g_uiLastPose = 0;
+
+// Retarget da pose de 1ª pessoa (D62), refeito por frame.
+struct NameEntry {
+	const char* pName;
+	NiAVObject* pNode;
+	uint32_t    uiOrder;  // pré-ordem: entre nomes iguais vale o primeiro
+};
+std::vector<NameEntry> g_kVMNames[2];   // nós sob a clavícula L/R do viewmodel, ordenados por nome
+uint32_t               g_uiPose = 0;     // iVSFirstPersonPose: 0 = 3ª pessoa, 1 = câmera, 2 = tronco
+bool                   g_bRetarget[2] = {};
+NiMatrix3              g_kClavRot[2];    // rotação do mundo da clavícula L/R na sombra
 
 const char* SafeName(const NiAVObject* apObject) {
 	const char* pName = apObject ? apObject->GetName() : nullptr;
@@ -84,195 +97,14 @@ void Compose(const NiTransform& arParent, const NiTransform& arLocal, NiTransfor
 	arOut.m_fScale = s * arLocal.m_fScale;
 }
 
-// Parte de uma raiz do colapso pelo nome; 0 = desconhecida.
-uint8_t RootPart(const NiAVObject* apObject) {
-	const char* pName = SafeName(apObject);
-	if (!strcmp(pName, "Bip01 Head"))
-		return kPart_Head;
-	if (!strcmp(pName, "Bip01 L Clavicle") || !strcmp(pName, "Bip01 R Clavicle"))
-		return kPart_Arms;
-	return 0;
-}
+constexpr float kRadToDeg = 57.2957795f;
 
-void NoteRoot(const NiAVObject* apObject) {
-	if (g_uiRoots < kMaxRoots)
-		g_pRoots[g_uiRoots++] = apObject;
-}
-
-// Percurso da árvore de 3ª pessoa: acha as raízes do colapso e refaz o mundo das subárvores delas.
-__declspec(noinline) void UpdateImpl(NiNode* apRoot) {
-	g_kStack.push_back({ apRoot, -1, 0, 0 });
-	while (!g_kStack.empty()) {
-		const StackItem kItem = g_kStack.back();
-		g_kStack.pop_back();
-		NiAVObject* pObject = kItem.pObject;
-		int32_t     iSelf   = -1;
-		uint8_t     ucPart  = kItem.ucPart;
-
-		if (kItem.iParent >= 0) {
-			// Dentro de uma subárvore restaurada: o nó Weapon sob os braços vira a parte arma.
-			if (ucPart == kPart_Arms && !strcmp(SafeName(pObject), "Weapon")) {
-				ucPart = kPart_Weapon;
-				g_kStats.uiRoots[2]++;
-				NoteRoot(pObject);
-			}
-			Entry e;
-			e.pObject = pObject;
-			e.ucPart  = ucPart;
-			Compose(g_kTable[kItem.iParent].kWorld, pObject->m_kLocal, e.kWorld);
-			if (IsFiniteTransform(e.kWorld) && g_kTable.size() < kMaxEntries) {
-				iSelf = int32_t(g_kTable.size());
-				g_kTable.push_back(e);
-			}
-		}
-		else if (kItem.ucDepth > 0 && IsCollapsed(pObject)) {
-			ucPart = RootPart(pObject);
-			NoteRoot(pObject);
-			if (!ucPart) {
-				g_kStats.uiUnknownRoots++;  // não sabemos quem o escondeu: fica como está
-			}
-			else {
-				g_kStats.uiRoots[ucPart == kPart_Head ? 0 : 1]++;
-				Entry e;
-				e.pObject = pObject;
-				e.ucPart  = ucPart;
-				Compose(pObject->m_pkParent->m_kWorld, pObject->m_kLocal, e.kWorld);
-				if (IsFiniteTransform(e.kWorld) && g_kTable.size() < kMaxEntries) {
-					iSelf = int32_t(g_kTable.size());
-					g_kTable.push_back(e);
-				}
-			}
-		}
-
-		NiNode* pNode = pObject->IsNode();
-		if (!pNode || kItem.ucDepth >= kMaxDepth)
-			continue;
-		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++) {
-			NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
-			if (World::IsGameObject(pChild))
-				g_kStack.push_back({ pChild, iSelf, iSelf >= 0 ? ucPart : uint8_t(0), uint8_t(kItem.ucDepth + 1) });
-		}
-	}
-}
-
-bool RunUpdate(NiNode* apRoot) {
-	__try {
-		UpdateImpl(apRoot);
-		return true;
-	}
-	__except (EXCEPTION_EXECUTE_HANDLER) {
-		return false;
-	}
-}
-
-// "[jogador]" quando o conjunto de raízes muda (no máximo kMaxRootLogs por sessão).
-void LogRootsIfChanged() {
-	bool bSame = g_uiRoots == g_uiLastRoots;
-	for (uint32_t i = 0; bSame && i < g_uiRoots; i++)
-		bSame = g_pRoots[i] == g_pLastRoots[i];
-	if (bSame)
-		return;
-	g_uiLastRoots = g_uiRoots;
-	std::copy(g_pRoots, g_pRoots + g_uiRoots, g_pLastRoots);
-	if (g_uiRootLogs >= kMaxRootLogs)
-		return;
-	g_uiRootLogs++;
-	int iLen = 0;
-	g_szRoots[0] = 0;
-	for (uint32_t i = 0; i < g_uiRoots && iLen < int(sizeof(g_szRoots)) - 64; i++) {
-		const uint8_t ucPart = RootPart(g_pRoots[i]);
-		const char* pKind = ucPart == kPart_Head ? "cabeça" : ucPart == kPart_Arms ? "braços"
-		                  : !strcmp(SafeName(g_pRoots[i]), "Weapon") ? "arma" : "desconhecida, não restaurada";
-		iLen += snprintf(g_szRoots + iLen, sizeof(g_szRoots) - iLen, "%s%s (%s)", i ? ", " : "", SafeName(g_pRoots[i]), pKind);
-	}
-	_MESSAGE("[jogador] raízes do colapso: %s | partes ligadas %u, nós restaurados %u%s", g_uiRoots ? g_szRoots : "nenhuma",
-	         g_uiParts, g_kStats.uiNodes, g_uiRootLogs == kMaxRootLogs ? " (última linha destas na sessão)" : "");
-}
-
-} // namespace
-
-float ExpectedWorldScale(const NiAVObject* apObject) {
-	const NiAVObject* pParent = apObject->m_pkParent;
-	return (World::IsGameObject(pParent) ? pParent->m_kWorld.m_fScale : 1.0f) * apObject->m_kLocal.m_fScale;
-}
-
-bool IsCollapsed(const NiAVObject* apObject) {
-	return apObject->m_kWorld.m_fScale < kCollapsedScale * ExpectedWorldScale(apObject);
-}
-
-void Clear() {
-	g_kTable.clear();
-	g_bActive = false;
-	g_kStats  = {};
-	g_uiRoots = 0;
-}
-
-void Update(World::PlayerCharacter* apPlayer, uint32_t auiParts) {
-	Clear();
-	g_uiParts = auiParts & kPart_All;
-	NiNode* pRoot = apPlayer ? apPlayer->GetNode() : nullptr;
-	if (g_uiParts && pRoot && !apPlayer->ucIsActuallyThirdPerson &&
-	    !(pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)) {
-		g_kStack.clear();
-		if (!RunUpdate(pRoot)) {
-			static bool bLogged = false;
-			if (!bLogged) {
-				bLogged = true;
-				_MESSAGE("[jogador] ERRO: leitura da árvore do jogador falhou ao restaurar os ossos (uma vez); sem restauração neste frame.");
-			}
-			Clear();
-		}
-		std::sort(g_kTable.begin(), g_kTable.end(),
-		          [](const Entry& a, const Entry& b) { return std::less<const void*>()(a.pObject, b.pObject); });
-		for (const Entry& e : g_kTable)
-			g_kStats.uiNodes += (e.ucPart & g_uiParts) != 0;
-		g_bActive = g_kStats.uiNodes != 0;
-	}
-	LogRootsIfChanged();
-}
-
-bool Active() {
-	return g_bActive;
-}
-
-const NiTransform* Find(const NiAVObject* apObject) {
-	if (!g_bActive)
-		return nullptr;
-	auto it = std::lower_bound(g_kTable.begin(), g_kTable.end(), apObject,
-	                           [](const Entry& e, const NiAVObject* p) { return std::less<const void*>()(e.pObject, p); });
-	if (it == g_kTable.end() || it->pObject != apObject || !(it->ucPart & g_uiParts))
-		return nullptr;
-	return &it->kWorld;
-}
-
-const Stats& GetStats() {
-	return g_kStats;
-}
-
-// --- Pose de 1ª pessoa: dump de verificação (v0.4 passo 3a, D61) ----------------------------------------------
-// SetGS iVSDumpPlayer 2: casa os ossos do braço e os nós da arma do corpo com os do viewmodel, compara a pose local
-// e a de repouso (skin), simula as âncoras candidatas do retarget e arma uma sonda de atraso do viewmodel por
-// kProbeFrames frames. Só leitura (D13).
-
-namespace {
-
-constexpr uint32_t kPoseLines   = 400;
-constexpr uint32_t kProbeFrames = 120;
-constexpr float    kRadToDeg    = 57.2957795f;
-
-uint32_t g_uiPoseLines = 0;
-
-void PoseLine(const char* apFormat, ...) {
-	if (g_uiPoseLines >= kPoseLines)
-		return;
-	char szLine[768];
-	va_list kArgs;
-	va_start(kArgs, apFormat);
-	vsnprintf(szLine, sizeof(szLine), apFormat, kArgs);
-	va_end(kArgs);
-	_MESSAGE("[pose] %s", szLine);
-	if (++g_uiPoseLines == kPoseLines)
-		_MESSAGE("[pose] (dump cortado em %u linhas)", kPoseLines);
+// o = a·b
+void MulRot(const NiMatrix3& a, const NiMatrix3& b, NiMatrix3& o) {
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			o.m_pEntry[r][c] = a.m_pEntry[r][0] * b.m_pEntry[0][c] + a.m_pEntry[r][1] * b.m_pEntry[1][c] +
+			                   a.m_pEntry[r][2] * b.m_pEntry[2][c];
 }
 
 // o = a·bᵀ
@@ -367,6 +199,19 @@ NiAVObject* FindInSubtree(NiAVObject* apRoot, const char* apName) {
 	return FindInSubtree(apRoot, apName, uiCount);
 }
 
+// Primeiro objeto com o nome (pré-ordem, sem B42BnB*), parando no achado: para o caminho por frame.
+NiAVObject* FindFirst(NiAVObject* apRoot, const char* apName, uint32_t auiDepth = 0) {
+	if (!World::IsGameObject(apRoot) || auiDepth > kMaxDepth || IsBnB(apRoot))
+		return nullptr;
+	if (!strcmp(SafeName(apRoot), apName))
+		return apRoot;
+	if (NiNode* pNode = apRoot->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			if (NiAVObject* p = FindFirst(pNode->m_kChildren.m_pBase[i], apName, auiDepth + 1))
+				return p;
+	return nullptr;
+}
+
 // Mundo de um nó do corpo pelos locais desde a raiz: igual ao mundo restaurado sob o colapso e ao m_kWorld fora dele.
 bool WorldByLocals(NiAVObject* apRoot, NiAVObject* apObject, NiTransform& arOut) {
 	NiAVObject* pPath[kMaxDepth + 1];
@@ -383,6 +228,286 @@ bool WorldByLocals(NiAVObject* apRoot, NiAVObject* apObject, NiTransform& arOut)
 		arOut = kNext;
 	}
 	return IsFiniteTransform(arOut);
+}
+
+// --- Retarget (D62) ---
+constexpr const char* kClavicles[2] = { "Bip01 L Clavicle", "Bip01 R Clavicle" };
+
+void BuildNames(NiAVObject* apObject, std::vector<NameEntry>& arNames, uint32_t auiDepth) {
+	if (!World::IsGameObject(apObject) || auiDepth > kMaxDepth || IsBnB(apObject))
+		return;
+	const char* pName = SafeName(apObject);
+	if (strcmp(pName, "-")) {
+		NameEntry e;
+		e.pName   = pName;
+		e.pNode   = apObject;
+		e.uiOrder = uint32_t(arNames.size());
+		arNames.push_back(e);
+	}
+	if (NiNode* pNode = apObject->IsNode())
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++)
+			BuildNames(pNode->m_kChildren.m_pBase[i], arNames, auiDepth + 1);
+}
+
+NiAVObject* FindName(const std::vector<NameEntry>& arNames, const char* apName) {
+	auto it = std::lower_bound(arNames.begin(), arNames.end(), apName,
+	                           [](const NameEntry& e, const char* p) { return strcmp(e.pName, p) < 0; });
+	return it != arNames.end() && !strcmp(it->pName, apName) ? it->pNode : nullptr;
+}
+
+// Âncora e mapas de nomes do frame. Clavícula na sombra: R_corpo(A)·R_vm(A)ᵀ·R_vm(clavícula), com A = a raiz
+// (câmera) ou Bip01 Spine2 (tronco); o mundo do viewmodel sai dos locais (o local da mão anda à frente do mundo
+// no Collect, 45º teste).
+void PrepareRetarget(NiNode* apBodyRoot, NiNode* apVMRoot) {
+	g_bRetarget[0] = g_bRetarget[1] = false;
+	if (!g_uiPose || !(g_uiParts & (kPart_Arms | kPart_Weapon)) || !World::IsGameObject(apVMRoot) ||
+	    (apVMRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
+		return;  // viewmodel oculto: a animação dele pode estar parada
+	NiAVObject* pBodyA = apBodyRoot;
+	NiAVObject* pVMA   = apVMRoot;
+	if (g_uiPose == 2) {
+		pBodyA = FindFirst(apBodyRoot, "Bip01 Spine2");
+		pVMA   = FindFirst(apVMRoot, "Bip01 Spine2");
+	}
+	NiTransform kBodyA, kVMA;
+	if (!pBodyA || !pVMA || !WorldByLocals(apBodyRoot, pBodyA, kBodyA) || !WorldByLocals(apVMRoot, pVMA, kVMA))
+		return;
+	NiMatrix3 kDelta;
+	MulRotT(kBodyA.m_Rotate, kVMA.m_Rotate, kDelta);
+	for (uint32_t s = 0; s < 2; s++) {
+		g_kVMNames[s].clear();
+		NiAVObject* pVMClav = FindFirst(apVMRoot, kClavicles[s]);
+		NiTransform kVMClav;
+		if (!pVMClav || !WorldByLocals(apVMRoot, pVMClav, kVMClav))
+			continue;
+		MulRot(kDelta, kVMClav.m_Rotate, g_kClavRot[s]);
+		BuildNames(pVMClav, g_kVMNames[s], 0);
+		std::sort(g_kVMNames[s].begin(), g_kVMNames[s].end(), [](const NameEntry& a, const NameEntry& b) {
+			const int i = strcmp(a.pName, b.pName);
+			return i ? i < 0 : a.uiOrder < b.uiOrder;
+		});
+		g_bRetarget[s] = true;
+	}
+}
+
+// Parte de uma raiz do colapso pelo nome; 0 = desconhecida.
+uint8_t RootPart(const NiAVObject* apObject) {
+	const char* pName = SafeName(apObject);
+	if (!strcmp(pName, "Bip01 Head"))
+		return kPart_Head;
+	if (!strcmp(pName, "Bip01 L Clavicle") || !strcmp(pName, "Bip01 R Clavicle"))
+		return kPart_Arms;
+	return 0;
+}
+
+void NoteRoot(const NiAVObject* apObject) {
+	if (g_uiRoots < kMaxRoots)
+		g_pRoots[g_uiRoots++] = apObject;
+}
+
+// Percurso da árvore de 3ª pessoa: acha as raízes do colapso e refaz o mundo das subárvores delas.
+__declspec(noinline) void UpdateImpl(NiNode* apRoot, NiNode* apVMRoot) {
+	PrepareRetarget(apRoot, apVMRoot);
+	g_kStack.push_back({ apRoot, -1, 0, 0, 0 });
+	while (!g_kStack.empty()) {
+		const StackItem kItem = g_kStack.back();
+		g_kStack.pop_back();
+		NiAVObject* pObject = kItem.pObject;
+		int32_t     iSelf   = -1;
+		uint8_t     ucPart  = kItem.ucPart;
+		uint8_t     ucSide  = kItem.ucSide;
+
+		if (kItem.iParent >= 0) {
+			// Dentro de uma subárvore restaurada: o nó Weapon sob os braços vira a parte arma.
+			if (ucPart == kPart_Arms && !strcmp(SafeName(pObject), "Weapon")) {
+				ucPart = kPart_Weapon;
+				g_kStats.uiRoots[2]++;
+				NoteRoot(pObject);
+			}
+			// Pose de 1ª pessoa: rotação local do nó de mesmo nome no viewmodel, translação e escala de 3ª pessoa.
+			NiTransform kLocal = pObject->m_kLocal;
+			if (ucSide && g_bRetarget[ucSide - 1]) {
+				const char* pName = SafeName(pObject);
+				NiAVObject* pVM = strcmp(pName, "-") ? FindName(g_kVMNames[ucSide - 1], pName) : nullptr;
+				if (pVM) {
+					kLocal.m_Rotate = pVM->m_kLocal.m_Rotate;
+					g_kStats.uiPosePaired++;
+				}
+				else {
+					g_kStats.uiPoseUnpaired++;
+				}
+			}
+			Entry e;
+			e.pObject = pObject;
+			e.ucPart  = ucPart;
+			Compose(g_kTable[kItem.iParent].kWorld, kLocal, e.kWorld);
+			if (IsFiniteTransform(e.kWorld) && g_kTable.size() < kMaxEntries) {
+				iSelf = int32_t(g_kTable.size());
+				g_kTable.push_back(e);
+			}
+		}
+		else if (kItem.ucDepth > 0 && IsCollapsed(pObject)) {
+			ucPart = RootPart(pObject);
+			NoteRoot(pObject);
+			if (!ucPart) {
+				g_kStats.uiUnknownRoots++;  // não sabemos quem o escondeu: fica como está
+			}
+			else {
+				g_kStats.uiRoots[ucPart == kPart_Head ? 0 : 1]++;
+				Entry e;
+				e.pObject = pObject;
+				e.ucPart  = ucPart;
+				Compose(pObject->m_pkParent->m_kWorld, pObject->m_kLocal, e.kWorld);
+				if (ucPart == kPart_Arms) {
+					// Clavícula: posição de 3ª pessoa (ombro no corpo), rotação do mundo pela âncora (D62).
+					ucSide = strcmp(SafeName(pObject), kClavicles[0]) ? 2 : 1;
+					if (g_bRetarget[ucSide - 1]) {
+						e.kWorld.m_Rotate = g_kClavRot[ucSide - 1];
+						g_kStats.uiPosePaired++;
+					}
+				}
+				if (IsFiniteTransform(e.kWorld) && g_kTable.size() < kMaxEntries) {
+					iSelf = int32_t(g_kTable.size());
+					g_kTable.push_back(e);
+				}
+			}
+		}
+
+		NiNode* pNode = pObject->IsNode();
+		if (!pNode || kItem.ucDepth >= kMaxDepth)
+			continue;
+		for (uint32_t i = 0; i < pNode->m_kChildren.m_usSize; i++) {
+			NiAVObject* pChild = pNode->m_kChildren.m_pBase[i];
+			if (World::IsGameObject(pChild))
+				g_kStack.push_back({ pChild, iSelf, iSelf >= 0 ? ucPart : uint8_t(0), uint8_t(kItem.ucDepth + 1),
+				                     iSelf >= 0 ? ucSide : uint8_t(0) });
+		}
+	}
+}
+
+bool RunUpdate(NiNode* apRoot, NiNode* apVMRoot) {
+	__try {
+		UpdateImpl(apRoot, apVMRoot);
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		return false;
+	}
+}
+
+// "[jogador]" quando o conjunto de raízes muda (no máximo kMaxRootLogs por sessão).
+void LogRootsIfChanged() {
+	// A pose só conta com raízes: trocar a pose sem colapso não gasta a cota de linhas.
+	bool bSame = g_uiRoots == g_uiLastRoots && (!g_uiRoots || g_uiPose == g_uiLastPose);
+	for (uint32_t i = 0; bSame && i < g_uiRoots; i++)
+		bSame = g_pRoots[i] == g_pLastRoots[i];
+	if (bSame)
+		return;
+	g_uiLastRoots = g_uiRoots;
+	g_uiLastPose  = g_uiPose;
+	std::copy(g_pRoots, g_pRoots + g_uiRoots, g_pLastRoots);
+	if (g_uiRootLogs >= kMaxRootLogs)
+		return;
+	g_uiRootLogs++;
+	int iLen = 0;
+	g_szRoots[0] = 0;
+	for (uint32_t i = 0; i < g_uiRoots && iLen < int(sizeof(g_szRoots)) - 64; i++) {
+		const uint8_t ucPart = RootPart(g_pRoots[i]);
+		const char* pKind = ucPart == kPart_Head ? "cabeça" : ucPart == kPart_Arms ? "braços"
+		                  : !strcmp(SafeName(g_pRoots[i]), "Weapon") ? "arma" : "desconhecida, não restaurada";
+		iLen += snprintf(g_szRoots + iLen, sizeof(g_szRoots) - iLen, "%s%s (%s)", i ? ", " : "", SafeName(g_pRoots[i]), pKind);
+	}
+	static const char* const kPoses[3] = { "3ª pessoa", "1ª pessoa, câmera", "1ª pessoa, tronco" };
+	_MESSAGE("[jogador] raízes do colapso: %s | partes ligadas %u, nós restaurados %u | pose %s: %u com par no viewmodel,"
+	         " %u sem par%s", g_uiRoots ? g_szRoots : "nenhuma", g_uiParts, g_kStats.uiNodes, kPoses[g_uiPose],
+	         g_kStats.uiPosePaired, g_kStats.uiPoseUnpaired,
+	         g_uiRootLogs == kMaxRootLogs ? " (última linha destas na sessão)" : "");
+}
+
+} // namespace
+
+float ExpectedWorldScale(const NiAVObject* apObject) {
+	const NiAVObject* pParent = apObject->m_pkParent;
+	return (World::IsGameObject(pParent) ? pParent->m_kWorld.m_fScale : 1.0f) * apObject->m_kLocal.m_fScale;
+}
+
+bool IsCollapsed(const NiAVObject* apObject) {
+	return apObject->m_kWorld.m_fScale < kCollapsedScale * ExpectedWorldScale(apObject);
+}
+
+void Clear() {
+	g_kTable.clear();
+	g_bActive = false;
+	g_kStats  = {};
+	g_uiRoots = 0;
+}
+
+void Update(World::PlayerCharacter* apPlayer, uint32_t auiParts, uint32_t auiPose) {
+	Clear();
+	g_uiParts = auiParts & kPart_All;
+	g_uiPose  = auiPose < 2 ? auiPose : 2;
+	NiNode* pRoot = apPlayer ? apPlayer->GetNode() : nullptr;
+	if (g_uiParts && pRoot && !apPlayer->ucIsActuallyThirdPerson &&
+	    !(pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)) {
+		g_kStack.clear();
+		if (!RunUpdate(pRoot, apPlayer->pFirstPersonNode)) {
+			static bool bLogged = false;
+			if (!bLogged) {
+				bLogged = true;
+				_MESSAGE("[jogador] ERRO: leitura da árvore do jogador falhou ao restaurar os ossos (uma vez); sem restauração neste frame.");
+			}
+			Clear();
+		}
+		std::sort(g_kTable.begin(), g_kTable.end(),
+		          [](const Entry& a, const Entry& b) { return std::less<const void*>()(a.pObject, b.pObject); });
+		for (const Entry& e : g_kTable)
+			g_kStats.uiNodes += (e.ucPart & g_uiParts) != 0;
+		g_bActive = g_kStats.uiNodes != 0;
+	}
+	LogRootsIfChanged();
+}
+
+bool Active() {
+	return g_bActive;
+}
+
+const NiTransform* Find(const NiAVObject* apObject) {
+	if (!g_bActive)
+		return nullptr;
+	auto it = std::lower_bound(g_kTable.begin(), g_kTable.end(), apObject,
+	                           [](const Entry& e, const NiAVObject* p) { return std::less<const void*>()(e.pObject, p); });
+	if (it == g_kTable.end() || it->pObject != apObject || !(it->ucPart & g_uiParts))
+		return nullptr;
+	return &it->kWorld;
+}
+
+const Stats& GetStats() {
+	return g_kStats;
+}
+
+// --- Pose de 1ª pessoa: dump de verificação (v0.4 passo 3a, D61) ----------------------------------------------
+// SetGS iVSDumpPlayer 2: casa os ossos do braço e os nós da arma do corpo com os do viewmodel, compara a pose local
+// e a de repouso (skin), simula as âncoras candidatas do retarget e arma uma sonda de atraso do viewmodel por
+// kProbeFrames frames. Só leitura (D13).
+
+namespace {
+
+constexpr uint32_t kPoseLines   = 400;
+constexpr uint32_t kProbeFrames = 120;
+
+uint32_t g_uiPoseLines = 0;
+
+void PoseLine(const char* apFormat, ...) {
+	if (g_uiPoseLines >= kPoseLines)
+		return;
+	char szLine[768];
+	va_list kArgs;
+	va_start(kArgs, apFormat);
+	vsnprintf(szLine, sizeof(szLine), apFormat, kArgs);
+	va_end(kArgs);
+	_MESSAGE("[pose] %s", szLine);
+	if (++g_uiPoseLines == kPoseLines)
+		_MESSAGE("[pose] (dump cortado em %u linhas)", kPoseLines);
 }
 
 // Rotação de repouso (SkinToBone) dos ossos das geometrias skinned de uma árvore.

@@ -113,6 +113,8 @@ objects = page("PageObjects", [
     opt("FirstPersonBody", 1, "iVSFirstPersonBody", "Objects:uFirstPersonBody", 7,
         strings=["BodyNone", "BodyHead", "BodyArms", "BodyHeadArms", "BodyWeapon", "BodyHeadWeapon", "BodyArmsWeapon",
                  "BodyAll"]),
+    opt("FirstPersonPose", 1, "iVSFirstPersonPose", "Objects:uFirstPersonPose", 1,
+        strings=["PoseThird", "PoseCamera", "PoseTorso"]),
 ], [
     hdr("HeaderTrees"),
 ] + type_opts("Trunk") + type_opts("Leaf") + [

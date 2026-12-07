@@ -32,11 +32,14 @@ struct Stats {
 	uint32_t uiRoots[3];      // raízes restauradas por parte (cabeça, braços, arma = nós Weapon)
 	uint32_t uiUnknownRoots;  // colapsados com nome desconhecido (não restaurados)
 	uint32_t uiNodes;         // entradas da tabela (nós e geometrias restaurados)
+	uint32_t uiPosePaired;    // pose de 1ª pessoa (D62): clavículas e nós com par no viewmodel
+	uint32_t uiPoseUnpaired;  // nós sob as clavículas sem par (ficam com o local de 3ª pessoa)
 };
 
 // Uma vez por frame, antes da travessia: refaz a tabela. Só age em 1ª pessoa, com auiParts != 0 e a raiz de
-// 3ª pessoa sem APP_CULLED (EC ativo); senão a tabela fica vazia.
-void Update(World::PlayerCharacter* apPlayer, uint32_t auiParts);
+// 3ª pessoa sem APP_CULLED (EC ativo); senão a tabela fica vazia. auiPose = iVSFirstPersonPose (D62): 0 = braços e
+// arma com a animação de 3ª pessoa; 1/2 = com a de 1ª pessoa (viewmodel), clavícula presa à câmera/ao tronco.
+void Update(World::PlayerCharacter* apPlayer, uint32_t auiParts, uint32_t auiPose);
 void Clear();
 bool Active();
 // Mundo restaurado do objeto neste frame, ou nullptr. Ponteiro válido até o próximo Update/Clear.
