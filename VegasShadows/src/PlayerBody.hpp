@@ -34,6 +34,7 @@ struct Stats {
 	uint32_t uiNodes;         // entradas da tabela (nós e geometrias restaurados)
 	uint32_t uiPosePaired;    // pose de 1ª pessoa (D62): clavículas e nós com par no viewmodel
 	uint32_t uiPoseUnpaired;  // nós sob as clavículas sem par (ficam com o local de 3ª pessoa)
+	float    fShoulderShift[2];  // D63: distância da clavícula L/R da sombra à do corpo (bloco do viewmodel)
 };
 
 // Uma vez por frame, antes da travessia: refaz a tabela. Só age em 1ª pessoa, com auiParts != 0 e a raiz de

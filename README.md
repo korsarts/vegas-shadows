@@ -113,7 +113,9 @@ The cascade ends and the shadow strength per cascade stay outside the presets, a
 - Exteriors only: interiors have no shadows from this mod.
 - The first-person weapon is not part of the depth buffer, so it is never shadowed.
 - Like every screen-space shadow, it also darkens the ambient light in shadowed areas.
-- The player's shadow in first person needs a first-person body, for example from Enhanced Camera.
+- The player's shadow in first person needs a first-person body, for example from Enhanced Camera. Keep
+  `bEnableHeadFirstPerson=0` in Enhanced Camera: `=1` is not supported (the camera clips into the clothes when looking
+  down), and First-Person Body already gives the head its shadow.
 - The shadows disappear while looking through a B42 Optics scope.
 - Tree branches cast their shadow without wind animation.
 

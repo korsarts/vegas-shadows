@@ -66,6 +66,7 @@ std::vector<NameEntry> g_kVMNames[2];   // nós sob a clavícula L/R do viewmode
 uint32_t               g_uiPose = 0;     // iVSFirstPersonPose: 0 = 3ª pessoa, 1 = câmera, 2 = tronco
 bool                   g_bRetarget[2] = {};
 NiMatrix3              g_kClavRot[2];    // rotação do mundo da clavícula L/R na sombra
+NiPoint3               g_kClavPos[2];    // posição do mundo da clavícula L/R na sombra (bloco do viewmodel, D63)
 
 const char* SafeName(const NiAVObject* apObject) {
 	const char* pName = apObject ? apObject->GetName() : nullptr;
@@ -255,9 +256,12 @@ NiAVObject* FindName(const std::vector<NameEntry>& arNames, const char* apName) 
 	return it != arNames.end() && !strcmp(it->pName, apName) ? it->pNode : nullptr;
 }
 
-// Âncora e mapas de nomes do frame. Clavícula na sombra: R_corpo(A)·R_vm(A)ᵀ·R_vm(clavícula), com A = a raiz
-// (câmera) ou Bip01 Spine2 (tronco); o mundo do viewmodel sai dos locais (o local da mão anda à frente do mundo
-// no Collect, 45º teste).
+// Âncora e mapas de nomes do frame (D62, D63). Os braços do viewmodel entram como um bloco:
+// - rotação do mundo de cada clavícula: Rδ·R_vm(clavícula), com Rδ = R_corpo(A)·R_vm(A)ᵀ e A = a raiz (câmera) ou
+//   Bip01 Spine2 (tronco);
+// - posição: M + s·Rδ·(clavVM − m), com M e m os pontos médios das clavículas do corpo (restauradas) e do viewmodel.
+// Assim as duas mãos e a arma ficam entre si como no viewmodel (a mão de apoio no grip) e o bloco fica centrado nos
+// ombros do corpo. O mundo do viewmodel sai dos locais (o local da mão anda à frente do mundo no Collect, 45º teste).
 void PrepareRetarget(NiNode* apBodyRoot, NiNode* apVMRoot) {
 	g_bRetarget[0] = g_bRetarget[1] = false;
 	if (!g_uiPose || !(g_uiParts & (kPart_Arms | kPart_Weapon)) || !World::IsGameObject(apVMRoot) ||
@@ -270,18 +274,53 @@ void PrepareRetarget(NiNode* apBodyRoot, NiNode* apVMRoot) {
 		pVMA   = FindFirst(apVMRoot, "Bip01 Spine2");
 	}
 	NiTransform kBodyA, kVMA;
-	if (!pBodyA || !pVMA || !WorldByLocals(apBodyRoot, pBodyA, kBodyA) || !WorldByLocals(apVMRoot, pVMA, kVMA))
+	if (!pBodyA || !pVMA || !WorldByLocals(apBodyRoot, pBodyA, kBodyA) || !WorldByLocals(apVMRoot, pVMA, kVMA) ||
+	    kVMA.m_fScale < 1e-3f)
 		return;
 	NiMatrix3 kDelta;
 	MulRotT(kBodyA.m_Rotate, kVMA.m_Rotate, kDelta);
+	const float fScale = kBodyA.m_fScale / kVMA.m_fScale;
+	if (!(fScale > 0.25f && fScale < 4.0f))
+		return;  // escala anômala (mod, transição): sem retarget a jogar os braços longe
+
+	// As duas clavículas nos dois esqueletos: o bloco precisa das duas. As do corpo pelo mundo real do pai, como no
+	// passo 2 e como o tronco é desenhado (os locais podem andar à frente do mundo no Collect).
+	NiAVObject* pVMClav[2];
+	NiTransform kVMClav[2], kBodyClav[2];
+	for (uint32_t s = 0; s < 2; s++) {
+		pVMClav[s] = FindFirst(apVMRoot, kClavicles[s]);
+		NiAVObject* pBodyClav = FindFirst(apBodyRoot, kClavicles[s]);
+		if (!pVMClav[s] || !pBodyClav || !World::IsGameObject(pBodyClav->m_pkParent) ||
+		    !WorldByLocals(apVMRoot, pVMClav[s], kVMClav[s]))
+			return;
+		Compose(pBodyClav->m_pkParent->m_kWorld, pBodyClav->m_kLocal, kBodyClav[s]);
+		if (!IsFiniteTransform(kBodyClav[s]))
+			return;
+	}
+	NiPoint3 kBodyMid, kVMMid;
+	kBodyMid.x = 0.5f * (kBodyClav[0].m_Translate.x + kBodyClav[1].m_Translate.x);
+	kBodyMid.y = 0.5f * (kBodyClav[0].m_Translate.y + kBodyClav[1].m_Translate.y);
+	kBodyMid.z = 0.5f * (kBodyClav[0].m_Translate.z + kBodyClav[1].m_Translate.z);
+	kVMMid.x = 0.5f * (kVMClav[0].m_Translate.x + kVMClav[1].m_Translate.x);
+	kVMMid.y = 0.5f * (kVMClav[0].m_Translate.y + kVMClav[1].m_Translate.y);
+	kVMMid.z = 0.5f * (kVMClav[0].m_Translate.z + kVMClav[1].m_Translate.z);
+
+	for (uint32_t s = 0; s < 2; s++) {
+		MulRot(kDelta, kVMClav[s].m_Rotate, g_kClavRot[s]);
+		const NiPoint3& v = kVMClav[s].m_Translate;
+		const float x = v.x - kVMMid.x, y = v.y - kVMMid.y, z = v.z - kVMMid.z;
+		const NiMatrix3& r = kDelta;
+		NiPoint3& p = g_kClavPos[s];
+		p.x = kBodyMid.x + fScale * (r.m_pEntry[0][0] * x + r.m_pEntry[0][1] * y + r.m_pEntry[0][2] * z);
+		p.y = kBodyMid.y + fScale * (r.m_pEntry[1][0] * x + r.m_pEntry[1][1] * y + r.m_pEntry[1][2] * z);
+		p.z = kBodyMid.z + fScale * (r.m_pEntry[2][0] * x + r.m_pEntry[2][1] * y + r.m_pEntry[2][2] * z);
+		if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+			return;
+		g_kStats.fShoulderShift[s] = Dist(p, kBodyClav[s].m_Translate);
+	}
 	for (uint32_t s = 0; s < 2; s++) {
 		g_kVMNames[s].clear();
-		NiAVObject* pVMClav = FindFirst(apVMRoot, kClavicles[s]);
-		NiTransform kVMClav;
-		if (!pVMClav || !WorldByLocals(apVMRoot, pVMClav, kVMClav))
-			continue;
-		MulRot(kDelta, kVMClav.m_Rotate, g_kClavRot[s]);
-		BuildNames(pVMClav, g_kVMNames[s], 0);
+		BuildNames(pVMClav[s], g_kVMNames[s], 0);
 		std::sort(g_kVMNames[s].begin(), g_kVMNames[s].end(), [](const NameEntry& a, const NameEntry& b) {
 			const int i = strcmp(a.pName, b.pName);
 			return i ? i < 0 : a.uiOrder < b.uiOrder;
@@ -359,10 +398,11 @@ __declspec(noinline) void UpdateImpl(NiNode* apRoot, NiNode* apVMRoot) {
 				e.ucPart  = ucPart;
 				Compose(pObject->m_pkParent->m_kWorld, pObject->m_kLocal, e.kWorld);
 				if (ucPart == kPart_Arms) {
-					// Clavícula: posição de 3ª pessoa (ombro no corpo), rotação do mundo pela âncora (D62).
+					// Clavícula: rotação e posição do bloco dos braços do viewmodel (D62, D63).
 					ucSide = strcmp(SafeName(pObject), kClavicles[0]) ? 2 : 1;
 					if (g_bRetarget[ucSide - 1]) {
-						e.kWorld.m_Rotate = g_kClavRot[ucSide - 1];
+						e.kWorld.m_Rotate    = g_kClavRot[ucSide - 1];
+						e.kWorld.m_Translate = g_kClavPos[ucSide - 1];
 						g_kStats.uiPosePaired++;
 					}
 				}
@@ -418,9 +458,12 @@ void LogRootsIfChanged() {
 		iLen += snprintf(g_szRoots + iLen, sizeof(g_szRoots) - iLen, "%s%s (%s)", i ? ", " : "", SafeName(g_pRoots[i]), pKind);
 	}
 	static const char* const kPoses[3] = { "3ª pessoa", "1ª pessoa, câmera", "1ª pessoa, tronco" };
+	char szShift[64] = "-";
+	if (g_bRetarget[0] && g_bRetarget[1])
+		snprintf(szShift, sizeof(szShift), "L %.1f / R %.1f un.", g_kStats.fShoulderShift[0], g_kStats.fShoulderShift[1]);
 	_MESSAGE("[jogador] raízes do colapso: %s | partes ligadas %u, nós restaurados %u | pose %s: %u com par no viewmodel,"
-	         " %u sem par%s", g_uiRoots ? g_szRoots : "nenhuma", g_uiParts, g_kStats.uiNodes, kPoses[g_uiPose],
-	         g_kStats.uiPosePaired, g_kStats.uiPoseUnpaired,
+	         " %u sem par, ombros deslocados %s%s", g_uiRoots ? g_szRoots : "nenhuma", g_uiParts,
+	         g_kStats.uiNodes, kPoses[g_uiPose], g_kStats.uiPosePaired, g_kStats.uiPoseUnpaired, szShift,
 	         g_uiRootLogs == kMaxRootLogs ? " (última linha destas na sessão)" : "");
 }
 
@@ -438,6 +481,7 @@ bool IsCollapsed(const NiAVObject* apObject) {
 void Clear() {
 	g_kTable.clear();
 	g_bActive = false;
+	g_bRetarget[0] = g_bRetarget[1] = false;
 	g_kStats  = {};
 	g_uiRoots = 0;
 }
