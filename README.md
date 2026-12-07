@@ -47,6 +47,8 @@ Every option can be changed while playing, in three ways:
 Upgrading from 0.2: version 0.3 renamed or split several options (per-cascade resolution, minimum size and interval;
 per-object-type shadows instead of the actor, tree, terrain and LOD options). If you keep your old INI, the plugin
 converts the old keys the first time it loads; the new INI from the archive starts from the High preset.
+Upgrading from 0.3: version 0.4 only adds options (`iVSFirstPersonBody`, `iVSFirstPersonPose`), so the old INI
+keeps working as it is.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
