@@ -80,6 +80,7 @@ struct Counters {
 	// Origem dos casters por cascata, refs dinâmicas por motivo, tipos das refs.
 	uint64_t ullPerSource[kCascadeCount][CasterWalk::kSrc_Count];
 	uint64_t ullActorSmall[2][kCascadeCount];  // peças de ator podadas por tamanho (rígidas, skinned; D45)
+	uint64_t ullViewCulled[kCascadeCount][CasterWalk::kCull_Count];  // cortados pela vista (v0.5, D64)
 	uint64_t ullDynamicRefs[CasterWalk::kDyn_Count];
 	uint64_t ullRefTypes[256];
 	// v0.2, passo 4: dinâmicas por motivo, estáticas da 0.1.10, controladores, Enable/Disable e fade.
@@ -207,6 +208,19 @@ void LogSources(const Counters& c, double an) {
 	}
 	_MESSAGE("[origem] peças de ator podadas por tamanho, média por redesenho (rígidas/skinned): %s", cBuf);
 
+	// Cortados pela vista da câmera (v0.5, D64).
+	static_assert(CasterWalk::kCull_Count == 7);
+	iLen = 0;
+	for (uint32_t i = 0; i < kCascadeCount && iLen < int(sizeof(cBuf)); i++) {
+		const double    r = c.uiCascadeUpdates[i] ? double(c.uiCascadeUpdates[i]) : 1.0;
+		const uint64_t* p = c.ullViewCulled[i];
+		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen, "%s%u: %.0f/%.0f/%.1f/%.0f/%.0f/%.0f/%.0f", i ? " | " : "", i,
+		                 p[0] / r, p[1] / r, p[2] / r, p[3] / r, p[4] / r, p[5] / r, p[6] / r);
+	}
+	_MESSAGE("[sombra] cortados pela vista (iVSCasterCulling %u, margem %.1f°), média por redesenho (refs paradas/"
+	         "dinâmicas/atores/nós de terreno/LOD terreno/LOD objetos/nós de ref): %s", Settings::bCasterCulling.Bool(),
+	         Settings::fCasterMargin.Float(), cBuf);
+
 	// Os 8 tipos de form mais comuns entre as refs percorridas.
 	uint32_t uiTop[8];
 	uint32_t uiTopCount = 0;
@@ -305,10 +319,10 @@ void LogAtlasDetail(const Counters& c, double an, double afSeconds) {
 		const uint32_t* v = c.uiStale[i];
 		const uint32_t* f = c.uiForced[i];
 		iLen += snprintf(cBuf + iLen, sizeof(cBuf) - iLen,
-		                 "%scascata %u: velha %.1f/s (raio %.1f, sol %.1f, deslocamento %.1f, giro %.1f), forçou %.1f/s"
-		                 " (%.1f, %.1f, %.1f, %.1f)", i > 1 ? " | " : "", i,
-		                 (v[1] + v[2] + v[3] + v[4]) / s, v[1] / s, v[2] / s, v[3] / s, v[4] / s,
-		                 (f[1] + f[2] + f[3] + f[4]) / s, f[1] / s, f[2] / s, f[3] / s, f[4] / s);
+		                 "%scascata %u: velha %.1f/s (raio %.1f, sol %.1f, deslocamento %.1f, giro %.1f, vista %.1f), forçou"
+		                 " %.1f/s (%.1f, %.1f, %.1f, %.1f, %.1f)", i > 1 ? " | " : "", i,
+		                 (v[1] + v[2] + v[3] + v[4] + v[5]) / s, v[1] / s, v[2] / s, v[3] / s, v[4] / s, v[5] / s,
+		                 (f[1] + f[2] + f[3] + f[4] + f[5]) / s, f[1] / s, f[2] / s, f[3] / s, f[4] / s, f[5] / s);
 	}
 	const uint32_t* u = c.uiFull;
 	_MESSAGE("[stale] intervalo %.1f s | %s | completos: sem anterior %u, buraco %u, resolução %u, sol %u, skip %u, cache %u",
@@ -503,6 +517,8 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 			c.ullPerSource[i][k] += arStats.uiPerSource[i][k];
 		for (uint32_t k = 0; k < 2; k++)
 			c.ullActorSmall[k][i] += arStats.uiActorSmall[k][i];
+		for (uint32_t k = 0; k < CasterWalk::kCull_Count; k++)
+			c.ullViewCulled[i][k] += arStats.uiViewCulled[i][k];
 		if (abFull || i == 0)
 			continue;  // no redesenho completo o motivo não é avaliado; a cascata 0 sai sempre
 		const uint8_t ucReason = arAtlas.ucStale[i] < kStale_Count ? arAtlas.ucStale[i] : uint8_t(kStale_None);

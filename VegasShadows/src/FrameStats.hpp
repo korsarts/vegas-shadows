@@ -19,6 +19,7 @@ enum StaleReason : uint8_t {
 	kStale_Sun,     // desenhada com um sol a mais de 0,5°
 	kStale_Move,    // a câmera sozinha andou mais que 0,1 r desde o desenho
 	kStale_Turn,    // o centro andou mais que 0,1 r, a câmera não: giro
+	kStale_View,    // cortada com uma vista que não cobre mais a atual: giro, zoom ou passo além da folga (v0.5, D65)
 	kStale_Count
 };
 

@@ -117,6 +117,19 @@ enum LayerEvent : uint32_t {
 	kEvt_Count
 };
 
+// O que o corte pela vista da câmera tirou de uma cascata (v0.5, D64): raízes de ref e de ator, nós de terreno e de LOD,
+// e nós dentro das refs.
+enum ViewCullKind : uint32_t {
+	kCull_StaticRef = 0,  // ref de célula parada (só nas cascatas sem camada)
+	kCull_DynamicRef,     // ref de célula dinâmica
+	kCull_Actor,          // raiz de ator ou do jogador
+	kCull_Land,           // nó do terreno das células
+	kCull_LodLand,        // nó do LOD de terreno
+	kCull_LodObject,      // nó do LOD de objetos
+	kCull_Node,           // nó ou geometria dentro de uma ref
+	kCull_Count
+};
+
 // Histograma dos controladores por nome do RTTI (ponteiro estático do jogo).
 constexpr uint32_t kCtlNameSlots = 24;
 struct ControllerName {
@@ -170,6 +183,8 @@ struct Stats {
 	uint32_t uiLayerEvents[kEvt_Count];               // eventos por tipo (só os que caíram em alguma camada)
 	uint32_t uiLayerRefs;                             // refs paradas no mapa do cache
 	uint32_t uiLayerRefsSkipped;                      // refs paradas com a árvore pulada (só estáticas, camada congelada)
+	// v0.5 (corte pela vista da câmera, D64): bits de cascata tirados, por cascata e tipo.
+	uint32_t uiViewCulled[kCascadeCount][kCull_Count];
 	uint32_t uiRejected[kReject_Count];
 	LandStats kLand;
 	LodStats  kLod;
@@ -217,6 +232,10 @@ struct Options {
 	// fora (a camada congelada já as tem). 0 = sem cache, como antes.
 	uint32_t uiLayerMask;
 	uint32_t uiLayerDrawMask;    // camadas redesenhadas neste frame (dentro de uiCascadeMask)
+	// Corte pela vista da câmera (v0.5, D64): casters cuja sombra não cai na vista com que cada cascata é desenhada
+	// (ShadowCascade::kView) ficam de fora. Nunca nas origens estáticas das cascatas de uiLayerMask (a camada guarda o
+	// entorno inteiro) nem na sonda.
+	bool     bCulling;
 };
 
 // Preenche arCasters e, com cache, arLayerCasters (estáticos das camadas redesenhadas); listas reaproveitadas

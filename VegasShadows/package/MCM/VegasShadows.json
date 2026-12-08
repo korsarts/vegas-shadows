@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 400
+			"version": 500
 		}
 	],
 	"submenus": {
@@ -36,7 +36,7 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "Version 0.4.0",
+					"title": "Version 0.5.0",
 					"type": 0,
 					"enable": 1
 				},
@@ -298,6 +298,43 @@
 						"valueIncrement": 10,
 						"valueMin": 0,
 						"valueMax": 500
+					}
+				},
+				"8": {
+					"title": "$HeaderCasterCulling",
+					"type": 0,
+					"enable": 1
+				},
+				"9": {
+					"title": "$CasterCulling",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$CasterCullingMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSCasterCulling",
+							"configINI": "Shadows:bCasterCulling",
+							"default": 1
+						}
+					]
+				},
+				"10": {
+					"title": "$CasterMargin",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$CasterMarginMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSCasterMargin",
+							"configINI": "Shadows:fCasterMargin",
+							"default": 10
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 0,
+						"valueMax": 30
 					}
 				}
 			}

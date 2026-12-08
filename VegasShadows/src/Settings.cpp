@@ -33,6 +33,8 @@ CustomGameSetting fSunStep;
 CustomGameSetting fTemporal;
 CustomGameSetting fNearCascade;
 CustomGameSetting uCascadeCenter;
+CustomGameSetting bCasterCulling;
+CustomGameSetting fCasterMargin;
 CustomGameSetting fSunGlide;
 CustomGameSetting fDepthBias;
 CustomGameSetting fNormalOffset;
@@ -250,6 +252,9 @@ void Load() {
 	fNearCascade.Initialize("fVSNearCascade", ReadFloat("Shadows", "fNearCascade", 1000.0f));
 	// Cascatas 1-3 centradas na câmera (0.1.10, v0.2 passo 3): fora dos presets; o padrão final sai do teste A/B.
 	uCascadeCenter.Initialize("iVSCascadeCenter", ReadUInt("Shadows", "uCascadeCenter", 1));
+	// Corte dos casters pelo frustum da câmera (0.4.1, v0.5, D64, D65): fora dos presets; o padrão final sai do A/B.
+	bCasterCulling.Initialize("iVSCasterCulling", static_cast<uint32_t>(ReadUInt("Shadows", "bCasterCulling", 1) != 0));
+	fCasterMargin.Initialize("fVSCasterMargin", ReadFloat("Shadows", "fCasterMargin", 10.0f));
 	fDarkness.Initialize("fVSDarkness", ReadFloat("Shadows", "fDarkness", 0.6f));
 	// Opções por cascata (0.2.2, D55). Num INI antigo sem as chaves novas, o padrão é o do preset gravado, para ele
 	// continuar valendo (senão o primeiro frame o trocaria para personalizado); no personalizado, a chave antiga:
@@ -373,6 +378,7 @@ void Load() {
 	         fDistance.Float(), fCascadeLambda.Float(), fNearCascade.Float(), fHandoverBlend.Float(), uCascadeCenter.UInt());
 	_MESSAGE("  fVSDarkness=%.2f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSStaticCache=%u", fDarkness.Float(),
 	         fSkyTint.Float(), fBlurSharpness.Float(), bStaticCache.Bool());
+	_MESSAGE("  iVSCasterCulling=%u fVSCasterMargin=%.1f", bCasterCulling.Bool(), fCasterMargin.Float());
 	_MESSAGE("  fVSCascade1End=%.0f fVSCascade2End=%.0f iVSCascadeRes0-3=%u/%u/%u/%u fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f",
 	         fCascade1End.Float(), fCascade2End.Float(), CascadeRes(0), CascadeRes(1), CascadeRes(2), CascadeRes(3),
 	         fMinRadius[0].Float(), fMinRadius[1].Float(), fMinRadius[2].Float(), fMinRadius[3].Float());

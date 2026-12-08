@@ -5,6 +5,7 @@ Real-time sun and moon shadows for Fallout: New Vegas, as a small xNVSE plugin b
 
 - Shadows from statics, terrain, distant LOD, trees (trunks and leaves), alpha-tested foliage and fences,
   NPCs, creatures and the player.
+- Objects whose shadow cannot reach the screen are skipped, which saves most with a low sun.
 - Four cascades up to a configurable distance, with temporal smoothing of the shadow mask so that shadows follow the sun without shimmering.
 - Applied in screen space right after the scene depth is resolved, so shadows never fall on water,
   glass or particles, and they run before Vanilla Plus AO.
@@ -49,6 +50,8 @@ per-object-type shadows instead of the actor, tree, terrain and LOD options). If
 converts the old keys the first time it loads; the new INI from the archive starts from the High preset.
 Upgrading from 0.3: version 0.4 only adds options (`iVSFirstPersonBody`, `iVSFirstPersonPose`), so the old INI
 keeps working as it is.
+Upgrading from 0.4: version 0.5 only adds options (`iVSCasterCulling`, `fVSCasterMargin`), so the old INI
+keeps working as it is.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
@@ -90,11 +93,15 @@ player's shadow. This only changes the shadow, never the body you see. **Arm Pos
 animation of those arms and the weapon: the third-person one, or the first-person one you see (reload, grip) with the shoulders kept
 on the body, aimed with the camera (default) or with the third-person torso.
 
-The cascade ends and the shadow strength per cascade stay outside the presets, and so do these two options:
+The cascade ends and the shadow strength per cascade stay outside the presets, and so do these options:
 
 - **Far Cascades Center** (`iVSCascadeCenter`, Cascades page): the three far cascades are centered on the camera
   by default, so turning the camera does not force them to redraw. Centering them ahead of the camera is slightly
   sharper and a little cheaper while standing still, but every camera turn redraws them.
+- **Skip Off-Screen Casters** (`iVSCasterCulling`, Cascades page, on by default): objects whose shadow cannot fall
+  inside the view (behind or beside you) are not drawn into the shadow map. **Culling Margin** (`fVSCasterMargin`,
+  degrees) widens the view for that test; a far cascade kept from an earlier frame is redrawn sooner when the
+  camera turns past it.
 - **Static Cache** (`iVSStaticCache`, General page, experimental, off by default): keeps the shadows of buildings,
   rocks, terrain and LOD from the second cascade on and redraws them only when the sun or the camera moves enough. It saves
   about 1 ms, but those shadows then move in small steps every few seconds.
