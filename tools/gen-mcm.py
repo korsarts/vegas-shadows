@@ -151,7 +151,7 @@ actors = page1("PageActors", type_opts("Npc", 0.1) + type_opts("Player", 0.1) + 
         strings=["BodyNone", "BodyHead", "BodyArms", "BodyHeadArms", "BodyWeapon", "BodyHeadWeapon", "BodyArmsWeapon",
                  "BodyAll"]),
     opt("FirstPersonPose", 1, "iVSFirstPersonPose", "Objects:uFirstPersonPose", 1,
-        strings=["PoseThird", "PoseCamera", "PoseTorso"]),
+        strings=["PoseThird", "PoseCamera"]),
 ])
 
 appearance = page("PageAppearance", [

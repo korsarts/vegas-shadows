@@ -34,12 +34,19 @@ struct Stats {
 	uint32_t uiNodes;         // entradas da tabela (nós e geometrias restaurados)
 	uint32_t uiPosePaired;    // pose de 1ª pessoa (D62): clavículas e nós com par no viewmodel
 	uint32_t uiPoseUnpaired;  // nós sob as clavículas sem par (ficam com o local de 3ª pessoa)
-	float    fShoulderShift[2];  // D63: distância da clavícula L/R da sombra à do corpo (bloco do viewmodel)
+	float    fShoulderShift[2];  // D63: distância da clavícula L/R do bloco do viewmodel à do corpo
+	// D67: IK dos braços (clavícula de 3ª pessoa, braço e antebraço até a mão do bloco).
+	uint32_t uiIKSides;          // clavículas restauradas com IK neste frame (0–2)
+	uint32_t uiIKFallbackSides;  // clavículas restauradas com o retarget que ficaram com o bloco (IK não fechou)
+	float    fArmWidth[3];    // distância entre os UpperArm L e R: corpo, bloco (D63), sombra publicada; 0 = sem dado
+	float    fReach[2];       // d/(L1+L2) do ombro do corpo à mão do bloco, L/R; > 1 = fora do alcance
+	float    fHandGap[2];     // quanto o braço esticado não alcança a mão: max(0, d − (L1+L2))
 };
 
 // Uma vez por frame, antes da travessia: refaz a tabela. Só age em 1ª pessoa, com auiParts != 0 e a raiz de
-// 3ª pessoa sem APP_CULLED (EC ativo); senão a tabela fica vazia. auiPose = iVSFirstPersonPose (D62): 0 = braços e
-// arma com a animação de 3ª pessoa; 1/2 = com a de 1ª pessoa (viewmodel), clavícula presa à câmera/ao tronco.
+// 3ª pessoa sem APP_CULLED (EC ativo); senão a tabela fica vazia. auiPose = iVSFirstPersonPose (D62, D68): 0 = braços
+// e arma com a animação de 3ª pessoa; 1 = mãos e arma com a de 1ª pessoa (viewmodel), presas à câmera, com
+// clavículas de 3ª pessoa e IK no braço e no antebraço (D67).
 void Update(World::PlayerCharacter* apPlayer, uint32_t auiParts, uint32_t auiPose);
 void Clear();
 bool Active();

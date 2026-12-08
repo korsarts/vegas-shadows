@@ -68,7 +68,7 @@ enum ObjectType : uint32_t {
 extern CustomGameSetting bTypeShadows[kObj_Count];     // iVS<Tipo>Shadows: 1 = o tipo faz sombra (D57)
 extern CustomGameSetting uTypeLastCascade[kObj_Count]; // iVS<Tipo>LastCascade: última cascata (0-3) em que o tipo faz sombra, sempre a partir da 0 (D57)
 extern CustomGameSetting fTypeScale[kObj_Count];    // fVS<Tipo>MinRadiusScale: multiplicador de fVSMinRadius0..3 (0 = sem teste); sem Initialize no terreno e no LOD de terreno
-extern CustomGameSetting uFirstPersonPose; // iVSFirstPersonPose: braços e arma restaurados: 0 animação de 3ª pessoa, 1 de 1ª presa à câmera, 2 de 1ª presa ao tronco (v0.4, D62)
+extern CustomGameSetting uFirstPersonPose; // iVSFirstPersonPose: braços e arma restaurados: 0 animação de 3ª pessoa, 1 de 1ª presa à câmera (v0.4, D62; o 2 = tronco saiu na 0.5.2, D68)
 extern CustomGameSetting uFirstPersonBody; // iVSFirstPersonBody: jogador em 1ª pessoa com o EC, partes restauradas na sombra: 1 cabeça, 2 braços, 4 arma de 3ª pessoa (v0.4, D60)
 extern CustomGameSetting uBackFace;        // iVSBackFace: face de costas para o sol, 0 = atlas, 1 = luz (D31), 2 = sombra (padrão, D33)
 extern CustomGameSetting bQuantizeSun;     // iVSQuantizeSun: direção do sol em passos, com glide entre eles (padrão 0, D34)
@@ -137,7 +137,7 @@ inline uint32_t DumpStage() { return uDump.UInt(); }
 inline void     SetDumpStage(uint32_t auiStage) { uDump.uValue.u = auiStage; }
 // Dump do jogador (v0.4 passo 1): de um disparo; a travessia loga e volta a opção para 0.
 inline uint32_t FirstPersonBody() { return uFirstPersonBody.UInt() & 7u; }
-inline uint32_t FirstPersonPose() { const uint32_t ui = uFirstPersonPose.UInt(); return ui < 2u ? ui : 2u; }
+inline uint32_t FirstPersonPose() { return uFirstPersonPose.UInt() ? 1u : 0u; }  // 2 (tronco, até a 0.5.1) vale 1 (D68)
 inline uint32_t DumpPlayer() { return uDumpPlayer.UInt(); }
 inline void ClearDumpPlayer() { uDumpPlayer.uValue.u = 0; }
 

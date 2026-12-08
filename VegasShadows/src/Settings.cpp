@@ -360,7 +360,15 @@ void Load() {
 	if (uiMigrated)
 		_MESSAGE("INI: %u chaves de [Objects] criadas a partir das antigas ou dos padrões (0.2.4, D56, D57).", uiMigrated);
 	uFirstPersonBody.Initialize("iVSFirstPersonBody", ReadUInt(kObjects, "uFirstPersonBody", 7));  // v0.4, D60
-	uFirstPersonPose.Initialize("iVSFirstPersonPose", ReadUInt(kObjects, "uFirstPersonPose", 1));  // v0.4, D62
+	// v0.4, D62. A pose 2 (1ª pessoa presa ao tronco) saiu na 0.5.2 (D68): um INI com 2 passa a 1 e é regravado,
+	// para o MCM não mostrar um índice que não existe mais.
+	uint32_t uiPose = ReadUInt(kObjects, "uFirstPersonPose", 1);
+	if (uiPose > 1) {
+		uiPose = 1;
+		WriteUInt(kObjects, "uFirstPersonPose", uiPose);
+		_MESSAGE("INI: uFirstPersonPose 2 (tronco) passou a 1 (câmera); a pose do tronco saiu na 0.5.2 (D68).");
+	}
+	uFirstPersonPose.Initialize("iVSFirstPersonPose", uiPose);
 	uBackFace.Initialize("iVSBackFace", ReadUInt("Shadows", "uBackFace", 2));
 	bQuantizeSun.Initialize("iVSQuantizeSun", static_cast<uint32_t>(ReadUInt("Shadows", "bQuantizeSun", 0) != 0));
 	fSunStep.Initialize("fVSSunStep", ReadFloat("Shadows", "fSunStep", 15.0f));
@@ -399,7 +407,7 @@ void Load() {
 	         "%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f", fTypeScale[kObj_Static].Float(), fTypeScale[kObj_Dynamic].Float(),
 	         fTypeScale[kObj_Npc].Float(), fTypeScale[kObj_Player].Float(), fTypeScale[kObj_Trunk].Float(),
 	         fTypeScale[kObj_Leaf].Float(), fTypeScale[kObj_LodObject].Float());
-	_MESSAGE("  iVSFirstPersonBody=%u (1 cabeça, 2 braços, 4 arma) iVSFirstPersonPose=%u (0 3ª pessoa, 1 câmera, 2 tronco)",
+	_MESSAGE("  iVSFirstPersonBody=%u (1 cabeça, 2 braços, 4 arma) iVSFirstPersonPose=%u (0 3ª pessoa, 1 câmera)",
 	         FirstPersonBody(), FirstPersonPose());
 	_MESSAGE("  iVSQuantizeSun=%u fVSSunStep=%.1f fVSSunGlide=%.1f fVSTemporal=%.2f iVSBackFace=%u", bQuantizeSun.Bool(),
 	         fSunStep.Float(), fSunGlide.Float(), fTemporal.Float(), uBackFace.UInt());
