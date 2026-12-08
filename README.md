@@ -5,6 +5,7 @@ Real-time sun and moon shadows for Fallout: New Vegas, as a small xNVSE plugin b
 
 - Shadows from statics, terrain, distant LOD, trees (trunks and leaves), alpha-tested foliage and fences,
   NPCs, creatures and the player.
+- Objects whose shadow cannot reach the screen are skipped, which saves most with a low sun.
 - Four cascades up to a configurable distance, with temporal smoothing of the shadow mask so that shadows follow the sun without shimmering.
 - Applied in screen space right after the scene depth is resolved, so shadows never fall on water,
   glass or particles, and they run before Vanilla Plus AO.
@@ -48,6 +49,8 @@ Upgrading from 0.2: version 0.3 renamed or split several options (per-cascade re
 per-object-type shadows instead of the actor, tree, terrain and LOD options). If you keep your old INI, the plugin
 converts the old keys the first time it loads; the new INI from the archive starts from the High preset.
 Upgrading from 0.3: version 0.4 only adds options (`iVSFirstPersonBody`, `iVSFirstPersonPose`), so the old INI
+keeps working as it is.
+Upgrading from 0.4: version 0.5 only adds options (`iVSCasterCulling`, `fVSCasterMargin`), so the old INI
 keeps working as it is.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
