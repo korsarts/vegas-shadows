@@ -52,6 +52,9 @@ Upgrading from 0.3: version 0.4 only adds options (`iVSFirstPersonBody`, `iVSFir
 keeps working as it is.
 Upgrading from 0.4: version 0.5 only adds options (`iVSCasterCulling`, `fVSCasterMargin`), so the old INI
 keeps working as it is.
+Upgrading from 0.5: version 0.6 removes the torso-aimed choice (2) of Arm Pose (`iVSFirstPersonPose`). An old INI
+with 2 is switched to 1 (camera aim) the first time the plugin loads. In first person, the arms of the shadow now
+keep the body's shoulder width while the hands and the weapon follow the first-person animation.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
