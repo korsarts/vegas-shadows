@@ -63,10 +63,22 @@ struct NameEntry {
 	uint32_t    uiOrder;  // pré-ordem: entre nomes iguais vale o primeiro
 };
 std::vector<NameEntry> g_kVMNames[2];   // nós sob a clavícula L/R do viewmodel, ordenados por nome
-uint32_t               g_uiPose = 0;     // iVSFirstPersonPose: 0 = 3ª pessoa, 1 = câmera, 2 = tronco
+uint32_t               g_uiPose = 0;     // iVSFirstPersonPose: 0 = 3ª pessoa, 1 = câmera (o 2 = tronco saiu, D68)
 bool                   g_bRetarget[2] = {};
 NiMatrix3              g_kClavRot[2];    // rotação do mundo da clavícula L/R na sombra
 NiPoint3               g_kClavPos[2];    // posição do mundo da clavícula L/R na sombra (bloco do viewmodel, D63)
+
+// IK dos braços (D67), por lado: com g_bIK a clavícula fica com o mundo de 3ª pessoa, o braço e o antebraço com
+// g_kIKRot e a mão com o mundo inteiro do bloco. Sem g_bIK o lado fica com o bloco do D63.
+enum { kBone_Upper, kBone_Fore, kBone_Hand, kBone_Count };
+bool              g_bIK[2] = {};
+const NiAVObject* g_pIKClav[2];               // clavícula do corpo achada no PrepareIK (só ela troca o bloco pelo IK)
+const NiAVObject* g_pIKBone[2][kBone_Count];  // UpperArm, Forearm e Hand do corpo
+NiMatrix3         g_kIKRot[2][2];             // rotação do mundo do UpperArm e do Forearm
+NiTransform       g_kIKHand[2];               // mundo da mão (o do bloco)
+const NiAVObject* g_pUpperArm[2];             // UpperArm do corpo, para medir a largura publicada (com ou sem IK)
+NiPoint3          g_kUpperArmPos[2];          // posição publicada do UpperArm L/R neste frame
+bool              g_bUpperArmPos[2] = {};
 
 const char* SafeName(const NiAVObject* apObject) {
 	const char* pName = apObject ? apObject->GetName() : nullptr;
@@ -168,6 +180,52 @@ float Dist(const NiPoint3& a, const NiPoint3& b) {
 	return sqrtf(x * x + y * y + z * z);
 }
 
+// --- Vetores do IK (D67) ---
+NiPoint3 Cross(const NiPoint3& a, const NiPoint3& b) {
+	return NiPoint3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+float Len(const NiPoint3& a) {
+	return sqrtf(a * a);
+}
+
+// Normaliza no lugar; false com comprimento ≤ afMin ou não finito (o vetor fica como estava).
+bool Normalize(NiPoint3& a, float afMin = 1e-4f) {
+	const float f = Len(a);
+	if (!(f > afMin) || !std::isfinite(f))
+		return false;
+	a = a * (1.0f / f);
+	return true;
+}
+
+// Base ortonormal: colunas [x, y⊥, x×y⊥], com x na direção de ax e y⊥ a parte de ay perpendicular a x.
+bool Frame(NiPoint3 x, NiPoint3 y, NiMatrix3& o) {
+	if (!Normalize(x))
+		return false;
+	y = y - (y * x) * x;
+	if (!Normalize(y))
+		return false;
+	const NiPoint3 z = Cross(x, y);
+	for (uint32_t r = 0; r < 3; r++) {
+		o.m_pEntry[r][0] = x[r];
+		o.m_pEntry[r][1] = y[r];
+		o.m_pEntry[r][2] = z[r];
+	}
+	return true;
+}
+
+// Rotação que leva o osso do bloco (eixo dirB, dobradiça nB) ao do IK (dirN, nN), aplicada à rotação do bloco:
+// Frame(dirN, nN)·Frame(dirB, nB)ᵀ·arBlock. O giro em torno do eixo do osso fica relativo à dobradiça.
+bool Reorient(const NiPoint3& dirB, const NiPoint3& nB, const NiPoint3& dirN, const NiPoint3& nN,
+              const NiMatrix3& arBlock, NiMatrix3& arOut) {
+	NiMatrix3 kFB, kFN, kQ;
+	if (!Frame(dirB, nB, kFB) || !Frame(dirN, nN, kFN))
+		return false;
+	MulRotT(kFN, kFB, kQ);
+	MulRot(kQ, arBlock, arOut);
+	return true;
+}
+
 bool IsBnB(const NiAVObject* apObject) {
 	return strncmp(SafeName(apObject), "B42BnB", 6) == 0;
 }
@@ -256,26 +314,157 @@ NiAVObject* FindName(const std::vector<NameEntry>& arNames, const char* apName) 
 	return it != arNames.end() && !strcmp(it->pName, apName) ? it->pNode : nullptr;
 }
 
+// Local de um nó sob a clavícula do lado auiSide na pose de 1ª pessoa (D62): rotação local do nó de mesmo nome no
+// viewmodel, translação e escala de 3ª pessoa. Sem par, o local de 3ª pessoa (abPaired = false).
+NiTransform RetargetLocal(const NiAVObject* apObject, uint32_t auiSide, bool& abPaired) {
+	NiTransform kLocal = apObject->m_kLocal;
+	const char* pName = SafeName(apObject);
+	NiAVObject* pVM = strcmp(pName, "-") ? FindName(g_kVMNames[auiSide], pName) : nullptr;
+	abPaired = pVM != nullptr;
+	if (pVM)
+		kLocal.m_Rotate = pVM->m_kLocal.m_Rotate;
+	return kLocal;
+}
+
+// --- IK dos braços (D67) ---
+constexpr const char* kUpperArms[2] = { "Bip01 L UpperArm", "Bip01 R UpperArm" };
+constexpr const char* kForearms[2]  = { "Bip01 L Forearm", "Bip01 R Forearm" };
+constexpr const char* kHands[2]     = { "Bip01 L Hand", "Bip01 R Hand" };
+constexpr uint32_t    kMaxForeToHand = 4;  // nós do Forearm (exclusive) à Hand (inclusive): no lado L há o "SC Hand"
+
+struct ArmChain {
+	bool     bChain;       // a cadeia fechou: kShoulder e kBlockUpper valem
+	NiPoint3 kShoulder;    // UpperArm do corpo (sob a clavícula de 3ª pessoa)
+	NiPoint3 kBlockUpper;  // UpperArm do bloco (D63)
+};
+
+// IK de um braço. A cadeia do bloco é o que o D63 publicaria (clavícula do bloco e locais do retarget até a mão);
+// o ombro é o UpperArm sob a clavícula de 3ª pessoa. Braço e antebraço vão do ombro até a mão do bloco, com o cotovelo
+// do bloco como polo; a mão fica com o mundo do bloco (fora do alcance o braço estica na direção dela).
+// false = o lado fica com o bloco (cadeia que não fecha ou conta degenerada).
+bool PrepareIK(uint32_t s, NiAVObject* apBodyClav, const NiTransform& arBodyClav, ArmChain& arChain) {
+	arChain.bChain = false;
+	NiAVObject* pUpper = FindFirst(apBodyClav, kUpperArms[s]);
+	if (!pUpper || pUpper->m_pkParent != apBodyClav)
+		return false;
+	g_pUpperArm[s] = pUpper;
+	NiAVObject* pFore = FindFirst(pUpper, kForearms[s]);
+	if (!pFore || pFore->m_pkParent != pUpper)
+		return false;
+	NiAVObject* pHand = FindFirst(pFore, kHands[s]);
+	NiAVObject* pPath[kMaxForeToHand];
+	uint32_t uiPath = 0;
+	NiAVObject* p = pHand;
+	while (p && p != pFore && uiPath < kMaxForeToHand) {
+		pPath[uiPath++] = p;
+		p = p->m_pkParent;
+	}
+	if (!pHand || p != pFore)
+		return false;
+
+	// Cadeia do bloco.
+	NiTransform kClavB;
+	kClavB.m_Rotate    = g_kClavRot[s];
+	kClavB.m_Translate = g_kClavPos[s];
+	kClavB.m_fScale    = arBodyClav.m_fScale;
+	bool bPaired;
+	NiTransform kUpperB, kForeB, kHandB;
+	Compose(kClavB, RetargetLocal(pUpper, s, bPaired), kUpperB);
+	Compose(kUpperB, RetargetLocal(pFore, s, bPaired), kForeB);
+	kHandB = kForeB;
+	for (uint32_t i = uiPath; i-- > 0;) {
+		NiTransform kNext;
+		Compose(kHandB, RetargetLocal(pPath[i], s, bPaired), kNext);
+		kHandB = kNext;
+	}
+	// Ombro do corpo como o UpdateImpl o publica (a translação não depende da rotação local).
+	NiTransform kUpperN;
+	Compose(arBodyClav, pUpper->m_kLocal, kUpperN);
+	if (!IsFiniteTransform(kUpperB) || !IsFiniteTransform(kForeB) || !IsFiniteTransform(kHandB) ||
+	    !IsFiniteTransform(kUpperN))
+		return false;
+	const NiPoint3 S  = kUpperN.m_Translate;
+	const NiPoint3 Ub = kUpperB.m_Translate;
+	const NiPoint3 Eb = kForeB.m_Translate;
+	const NiPoint3 T  = kHandB.m_Translate;
+	arChain.bChain      = true;
+	arChain.kShoulder   = S;
+	arChain.kBlockUpper = Ub;
+
+	// Dois ossos: comprimentos do corpo (as translações e escalas do bloco são as de 3ª pessoa).
+	const float L1 = Dist(Eb, Ub), L2 = Dist(T, Eb);
+	if (!(L1 > 1e-2f && L2 > 1e-2f))
+		return false;
+	NiPoint3 u = T - S;
+	const float d = Len(u);
+	if (!Normalize(u))
+		return false;
+	// Dobradiça do bloco pelas direções dos dois ossos: aceita com o cotovelo dobrado mais de ~1° (|sen| > kMinSin);
+	// abaixo disso ela é ruído numérico e trocaria o giro dos ossos de um frame para o outro.
+	constexpr float kMinSin = 0.02f;
+	NiPoint3 dU = Eb - Ub, dF = T - Eb;
+	NiPoint3 nB;
+	bool bBlockHinge = Normalize(dU) && Normalize(dF);
+	if (bBlockHinge) {
+		nB = Cross(dU, dF);
+		bBlockHinge = Len(nB) > kMinSin && Normalize(nB);
+	}
+	// Polo: o cotovelo dobra para o mesmo lado que no bloco. Com a dobradiça do bloco, v = u × nB, que dá
+	// v × u = nB sem a parte ao longo de u (o sentido não inverte com o ombro deslocado). Sem ela (braço do bloco
+	// quase reto), o cotovelo do bloco na parte perpendicular à reta ombro → mão; sem os dois, fica o bloco.
+	NiPoint3 v;
+	if (bBlockHinge) {
+		v = Cross(u, nB);
+		if (!Normalize(v))
+			return false;
+	}
+	else {
+		v = (Eb - S) - ((Eb - S) * u) * u;
+		if (Len(v) < kMinSin * L1 || !Normalize(v))
+			return false;
+	}
+	const NiPoint3 n = Cross(v, u);  // dobradiça do IK: v ⟂ u, unitária
+	if (!bBlockHinge)
+		nB = n;
+	const float dc = std::min(L1 + L2, std::max(fabsf(L1 - L2) + 1e-3f, d));
+	const float a  = (L1 * L1 - L2 * L2 + dc * dc) / (2.0f * dc);
+	const float h  = sqrtf(std::max(0.0f, L1 * L1 - a * a));
+	const NiPoint3 E = S + a * u + h * v;
+	if (!Reorient(Eb - Ub, nB, E - S, n, kUpperB.m_Rotate, g_kIKRot[s][0]) ||
+	    !Reorient(T - Eb, nB, T - E, n, kForeB.m_Rotate, g_kIKRot[s][1]))
+		return false;
+	for (uint32_t b = 0; b < 2; b++)
+		for (uint32_t r = 0; r < 3; r++)
+			for (uint32_t c = 0; c < 3; c++)
+				if (!std::isfinite(g_kIKRot[s][b].m_pEntry[r][c]))
+					return false;
+	g_pIKClav[s]              = apBodyClav;
+	g_pIKBone[s][kBone_Upper] = pUpper;
+	g_pIKBone[s][kBone_Fore]  = pFore;
+	g_pIKBone[s][kBone_Hand]  = pHand;
+	g_kIKHand[s] = kHandB;
+	g_kStats.fReach[s]   = d / (L1 + L2);
+	g_kStats.fHandGap[s] = std::max(0.0f, d - (L1 + L2));
+	return true;
+}
+
 // Âncora e mapas de nomes do frame (D62, D63). Os braços do viewmodel entram como um bloco:
-// - rotação do mundo de cada clavícula: Rδ·R_vm(clavícula), com Rδ = R_corpo(A)·R_vm(A)ᵀ e A = a raiz (câmera) ou
-//   Bip01 Spine2 (tronco);
+// - rotação do mundo de cada clavícula: Rδ·R_vm(clavícula), com Rδ = R_corpo(A)·R_vm(A)ᵀ e A = a raiz (câmera);
 // - posição: M + s·Rδ·(clavVM − m), com M e m os pontos médios das clavículas do corpo (restauradas) e do viewmodel.
 // Assim as duas mãos e a arma ficam entre si como no viewmodel (a mão de apoio no grip) e o bloco fica centrado nos
 // ombros do corpo. O mundo do viewmodel sai dos locais (o local da mão anda à frente do mundo no Collect, 45º teste).
+// Depois, por lado, o IK do D67 (PrepareIK): a sombra fica com a clavícula de 3ª pessoa e só a mão do bloco; o bloco
+// inteiro só vale no lado em que o IK não fecha.
 void PrepareRetarget(NiNode* apBodyRoot, NiNode* apVMRoot) {
 	g_bRetarget[0] = g_bRetarget[1] = false;
+	g_bIK[0] = g_bIK[1] = false;
 	if (!g_uiPose || !(g_uiParts & (kPart_Arms | kPart_Weapon)) || !World::IsGameObject(apVMRoot) ||
 	    (apVMRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED))
 		return;  // viewmodel oculto: a animação dele pode estar parada
-	NiAVObject* pBodyA = apBodyRoot;
-	NiAVObject* pVMA   = apVMRoot;
-	if (g_uiPose == 2) {
-		pBodyA = FindFirst(apBodyRoot, "Bip01 Spine2");
-		pVMA   = FindFirst(apVMRoot, "Bip01 Spine2");
-	}
-	NiTransform kBodyA, kVMA;
-	if (!pBodyA || !pVMA || !WorldByLocals(apBodyRoot, pBodyA, kBodyA) || !WorldByLocals(apVMRoot, pVMA, kVMA) ||
-	    kVMA.m_fScale < 1e-3f)
+	// Âncora: a raiz (câmera). A do tronco (Bip01 Spine2) saiu na 0.5.2 (D68).
+	const NiTransform& kBodyA = apBodyRoot->m_kWorld;
+	const NiTransform& kVMA   = apVMRoot->m_kWorld;
+	if (!IsFiniteTransform(kBodyA) || !IsFiniteTransform(kVMA) || kVMA.m_fScale < 1e-3f)
 		return;
 	NiMatrix3 kDelta;
 	MulRotT(kBodyA.m_Rotate, kVMA.m_Rotate, kDelta);
@@ -286,14 +475,15 @@ void PrepareRetarget(NiNode* apBodyRoot, NiNode* apVMRoot) {
 	// As duas clavículas nos dois esqueletos: o bloco precisa das duas. As do corpo pelo mundo real do pai, como no
 	// passo 2 e como o tronco é desenhado (os locais podem andar à frente do mundo no Collect).
 	NiAVObject* pVMClav[2];
+	NiAVObject* pBodyClav[2];
 	NiTransform kVMClav[2], kBodyClav[2];
 	for (uint32_t s = 0; s < 2; s++) {
-		pVMClav[s] = FindFirst(apVMRoot, kClavicles[s]);
-		NiAVObject* pBodyClav = FindFirst(apBodyRoot, kClavicles[s]);
-		if (!pVMClav[s] || !pBodyClav || !World::IsGameObject(pBodyClav->m_pkParent) ||
+		pVMClav[s]   = FindFirst(apVMRoot, kClavicles[s]);
+		pBodyClav[s] = FindFirst(apBodyRoot, kClavicles[s]);
+		if (!pVMClav[s] || !pBodyClav[s] || !World::IsGameObject(pBodyClav[s]->m_pkParent) ||
 		    !WorldByLocals(apVMRoot, pVMClav[s], kVMClav[s]))
 			return;
-		Compose(pBodyClav->m_pkParent->m_kWorld, pBodyClav->m_kLocal, kBodyClav[s]);
+		Compose(pBodyClav[s]->m_pkParent->m_kWorld, pBodyClav[s]->m_kLocal, kBodyClav[s]);
 		if (!IsFiniteTransform(kBodyClav[s]))
 			return;
 	}
@@ -326,6 +516,16 @@ void PrepareRetarget(NiNode* apBodyRoot, NiNode* apVMRoot) {
 			return i ? i < 0 : a.uiOrder < b.uiOrder;
 		});
 		g_bRetarget[s] = true;
+	}
+
+	// IK dos braços (D67): clavícula de 3ª pessoa, braço e antebraço até a mão do bloco. Sem IK, o lado fica com o bloco.
+	ArmChain kChain[2];
+	for (uint32_t s = 0; s < 2; s++) {
+		g_bIK[s] = PrepareIK(s, pBodyClav[s], kBodyClav[s], kChain[s]);
+	}
+	if (kChain[0].bChain && kChain[1].bChain) {
+		g_kStats.fArmWidth[0] = Dist(kChain[0].kShoulder, kChain[1].kShoulder);
+		g_kStats.fArmWidth[1] = Dist(kChain[0].kBlockUpper, kChain[1].kBlockUpper);
 	}
 }
 
@@ -366,20 +566,34 @@ __declspec(noinline) void UpdateImpl(NiNode* apRoot, NiNode* apVMRoot) {
 			// Pose de 1ª pessoa: rotação local do nó de mesmo nome no viewmodel, translação e escala de 3ª pessoa.
 			NiTransform kLocal = pObject->m_kLocal;
 			if (ucSide && g_bRetarget[ucSide - 1]) {
-				const char* pName = SafeName(pObject);
-				NiAVObject* pVM = strcmp(pName, "-") ? FindName(g_kVMNames[ucSide - 1], pName) : nullptr;
-				if (pVM) {
-					kLocal.m_Rotate = pVM->m_kLocal.m_Rotate;
+				bool bPaired;
+				kLocal = RetargetLocal(pObject, ucSide - 1, bPaired);
+				if (bPaired)
 					g_kStats.uiPosePaired++;
-				}
-				else {
+				else
 					g_kStats.uiPoseUnpaired++;
-				}
 			}
 			Entry e;
 			e.pObject = pObject;
 			e.ucPart  = ucPart;
 			Compose(g_kTable[kItem.iParent].kWorld, kLocal, e.kWorld);
+			if (ucSide) {
+				const uint32_t s = ucSide - 1u;
+				// IK (D67): braço e antebraço com a rotação do IK (a posição cai no ombro e no cotovelo pela composição);
+				// a mão com o mundo inteiro do bloco, e os dedos e a arma compõem a partir dela.
+				if (g_bIK[s]) {
+					if (pObject == g_pIKBone[s][kBone_Upper])
+						e.kWorld.m_Rotate = g_kIKRot[s][0];
+					else if (pObject == g_pIKBone[s][kBone_Fore])
+						e.kWorld.m_Rotate = g_kIKRot[s][1];
+					else if (pObject == g_pIKBone[s][kBone_Hand])
+						e.kWorld = g_kIKHand[s];
+				}
+				if (pObject == g_pUpperArm[s] && IsFiniteTransform(e.kWorld)) {
+					g_kUpperArmPos[s] = e.kWorld.m_Translate;
+					g_bUpperArmPos[s] = true;
+				}
+			}
 			if (IsFiniteTransform(e.kWorld) && g_kTable.size() < kMaxEntries) {
 				iSelf = int32_t(g_kTable.size());
 				g_kTable.push_back(e);
@@ -398,11 +612,21 @@ __declspec(noinline) void UpdateImpl(NiNode* apRoot, NiNode* apVMRoot) {
 				e.ucPart  = ucPart;
 				Compose(pObject->m_pkParent->m_kWorld, pObject->m_kLocal, e.kWorld);
 				if (ucPart == kPart_Arms) {
-					// Clavícula: rotação e posição do bloco dos braços do viewmodel (D62, D63).
+					// Clavícula: com IK (D67), o mundo de 3ª pessoa; sem IK, rotação e posição do bloco dos braços do
+					// viewmodel (D62, D63).
 					ucSide = strcmp(SafeName(pObject), kClavicles[0]) ? 2 : 1;
 					if (g_bRetarget[ucSide - 1]) {
-						e.kWorld.m_Rotate    = g_kClavRot[ucSide - 1];
-						e.kWorld.m_Translate = g_kClavPos[ucSide - 1];
+						// Uma clavícula colapsada que não é a do PrepareIK (nome repetido) fica sem IK: o lado volta ao bloco.
+						if (g_bIK[ucSide - 1] && pObject != g_pIKClav[ucSide - 1])
+							g_bIK[ucSide - 1] = false;
+						if (g_bIK[ucSide - 1]) {
+							g_kStats.uiIKSides++;
+						}
+						else {
+							e.kWorld.m_Rotate    = g_kClavRot[ucSide - 1];
+							e.kWorld.m_Translate = g_kClavPos[ucSide - 1];
+							g_kStats.uiIKFallbackSides++;
+						}
 						g_kStats.uiPosePaired++;
 					}
 				}
@@ -423,6 +647,8 @@ __declspec(noinline) void UpdateImpl(NiNode* apRoot, NiNode* apVMRoot) {
 				                     iSelf >= 0 ? ucSide : uint8_t(0) });
 		}
 	}
+	if (g_bUpperArmPos[0] && g_bUpperArmPos[1])
+		g_kStats.fArmWidth[2] = Dist(g_kUpperArmPos[0], g_kUpperArmPos[1]);
 }
 
 bool RunUpdate(NiNode* apRoot, NiNode* apVMRoot) {
@@ -457,13 +683,19 @@ void LogRootsIfChanged() {
 		                  : !strcmp(SafeName(g_pRoots[i]), "Weapon") ? "arma" : "desconhecida, não restaurada";
 		iLen += snprintf(g_szRoots + iLen, sizeof(g_szRoots) - iLen, "%s%s (%s)", i ? ", " : "", SafeName(g_pRoots[i]), pKind);
 	}
-	static const char* const kPoses[3] = { "3ª pessoa", "1ª pessoa, câmera", "1ª pessoa, tronco" };
+	static const char* const kPoses[2] = { "3ª pessoa", "1ª pessoa, câmera" };
 	char szShift[64] = "-";
-	if (g_bRetarget[0] && g_bRetarget[1])
-		snprintf(szShift, sizeof(szShift), "L %.1f / R %.1f un.", g_kStats.fShoulderShift[0], g_kStats.fShoulderShift[1]);
+	char szIK[192]   = "-";
+	if (g_bRetarget[0] && g_bRetarget[1]) {
+		const Stats& k = g_kStats;
+		snprintf(szShift, sizeof(szShift), "L %.1f / R %.1f un.", k.fShoulderShift[0], k.fShoulderShift[1]);
+		snprintf(szIK, sizeof(szIK), "L %s / R %s, alcance L %.0f%% / R %.0f%%, UpperArm L–R: corpo %.1f, bloco %.1f,"
+		         " sombra %.1f un.", g_bIK[0] ? "sim" : "não", g_bIK[1] ? "sim" : "não", 100.0f * k.fReach[0],
+		         100.0f * k.fReach[1], k.fArmWidth[0], k.fArmWidth[1], k.fArmWidth[2]);
+	}
 	_MESSAGE("[jogador] raízes do colapso: %s | partes ligadas %u, nós restaurados %u | pose %s: %u com par no viewmodel,"
-	         " %u sem par, ombros deslocados %s%s", g_uiRoots ? g_szRoots : "nenhuma", g_uiParts,
-	         g_kStats.uiNodes, kPoses[g_uiPose], g_kStats.uiPosePaired, g_kStats.uiPoseUnpaired, szShift,
+	         " %u sem par, ombros do bloco deslocados %s | IK dos braços %s%s", g_uiRoots ? g_szRoots : "nenhuma", g_uiParts,
+	         g_kStats.uiNodes, kPoses[g_uiPose], g_kStats.uiPosePaired, g_kStats.uiPoseUnpaired, szShift, szIK,
 	         g_uiRootLogs == kMaxRootLogs ? " (última linha destas na sessão)" : "");
 }
 
@@ -482,6 +714,9 @@ void Clear() {
 	g_kTable.clear();
 	g_bActive = false;
 	g_bRetarget[0] = g_bRetarget[1] = false;
+	g_bIK[0] = g_bIK[1] = false;
+	g_pUpperArm[0] = g_pUpperArm[1] = nullptr;
+	g_bUpperArmPos[0] = g_bUpperArmPos[1] = false;
 	g_kStats  = {};
 	g_uiRoots = 0;
 }
@@ -489,7 +724,7 @@ void Clear() {
 void Update(World::PlayerCharacter* apPlayer, uint32_t auiParts, uint32_t auiPose) {
 	Clear();
 	g_uiParts = auiParts & kPart_All;
-	g_uiPose  = auiPose < 2 ? auiPose : 2;
+	g_uiPose  = auiPose ? 1u : 0u;
 	NiNode* pRoot = apPlayer ? apPlayer->GetNode() : nullptr;
 	if (g_uiParts && pRoot && !apPlayer->ucIsActuallyThirdPerson &&
 	    !(pRoot->m_uiFlags.GetField() & NiAVObject::NiFlags::APP_CULLED)) {

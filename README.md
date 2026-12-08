@@ -90,8 +90,8 @@ creatures and the player on the Actors page.
 Under First Person, the Actors page also has **Body Parts** (`iVSFirstPersonBody`): in first person with Enhanced
 Camera, the head (with hair and hat), the arms and the third-person weapon that the camera hides still cast the
 player's shadow. This only changes the shadow, never the body you see. **Arm Pose** (`iVSFirstPersonPose`) picks the
-animation of those arms and the weapon: the third-person one, or the first-person one you see (reload, grip) with the shoulders kept
-on the body, aimed with the camera (default) or with the third-person torso.
+animation of those arms and the weapon: the third-person one, or the first-person one you see (reload, grip), aimed with the camera, with the shoulders kept
+on the body (default).
 
 The cascade ends and the shadow strength per cascade stay outside the presets, and so do these options:
 

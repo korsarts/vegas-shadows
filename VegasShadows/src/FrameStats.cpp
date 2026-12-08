@@ -42,6 +42,10 @@ struct Counters {
 	// Jogador em 1ª pessoa (v0.4 passo 2): frames com ossos restaurados e somas por frame.
 	uint32_t uiBodyFrames;
 	uint64_t ullBodyRoots[3], ullBodyUnknown, ullBodyNodes, ullBodyRigid, ullBodyBlend, ullBodySkinned;
+	// D67: IK dos braços. Larguras somadas só nos frames com as três (corpo, bloco, sombra).
+	uint32_t uiBodyIKFrames, uiBodyWidthFrames, uiBodyOutOfReach, uiBodyIKFallback;
+	double   dBodyWidth[3];
+	float    fBodyReachMax, fBodyGapMax;
 	uint64_t ullLandPath[12];  // LandStats sem o vetor de descartes, na ordem da struct
 	uint64_t ullLandRejected[CasterWalk::kReject_Count];
 	uint64_t ullLodPath[CasterWalk::kLodPathCount];  // LodStats sem o vetor de descartes, na ordem da struct
@@ -404,6 +408,13 @@ void FlushIfDue(uint32_t auiFrame) {
 			         " FaceGen com alpha test %.1f", c.uiBodyFrames, c.ullBodyRoots[0] / b, c.ullBodyRoots[1] / b,
 			         c.ullBodyRoots[2] / b, c.ullBodyUnknown / b, c.ullBodyNodes / b, c.ullBodyRigid / b, c.ullBodySkinned / b,
 			         c.ullBodyBlend / b);
+			if (c.uiBodyWidthFrames || c.uiBodyIKFrames || c.uiBodyIKFallback) {
+				const double w = double(c.uiBodyWidthFrames ? c.uiBodyWidthFrames : 1);
+				_MESSAGE("[sombra] jogador, braços (D67): %u frames com IK, %u com um lado no bloco (IK não fechou) | UpperArm L–R em %u frames, médias: corpo %.1f,"
+				         " bloco %.1f, sombra %.1f un. | alcance máx. %.0f%%, %u frames com a mão fora do alcance (até %.1f un.)",
+				         c.uiBodyIKFrames, c.uiBodyIKFallback, c.uiBodyWidthFrames, c.dBodyWidth[0] / w, c.dBodyWidth[1] / w,
+				         c.dBodyWidth[2] / w, 100.0f * c.fBodyReachMax, c.uiBodyOutOfReach, c.fBodyGapMax);
+			}
 		}
 		const uint64_t* l = c.ullLandPath;
 		const uint64_t* r = c.ullLandRejected;
@@ -635,6 +646,19 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 		c.ullBodyRigid   += arStats.uiPlayerRigid;
 		c.ullBodyBlend   += arStats.uiPlayerBlend;
 		c.ullBodySkinned += arStats.uiPlayerSkinned;
+		c.uiBodyIKFallback += arStats.uiPlayerIKFallback != 0;
+		if (arStats.uiPlayerIKSides) {
+			c.uiBodyIKFrames++;
+			c.uiBodyOutOfReach += arStats.fPlayerHandGap > 0.1f;  // folga acima do arredondamento
+			c.fBodyReachMax = fmaxf(c.fBodyReachMax, arStats.fPlayerReach);
+			c.fBodyGapMax   = fmaxf(c.fBodyGapMax, arStats.fPlayerHandGap);
+		}
+		const float* w = arStats.fPlayerArmWidth;
+		if (w[0] > 0.0f && w[1] > 0.0f && w[2] > 0.0f) {
+			c.uiBodyWidthFrames++;
+			for (uint32_t i = 0; i < 3; i++)
+				c.dBodyWidth[i] += w[i];
+		}
 	}
 	c.dWalkMs   += afWalkMs;
 	c.dDrawMs   += afDrawMs;

@@ -1982,6 +1982,12 @@ void Collect(const ShadowFrame& arFrame, const Options& arOptions, CasterLists& 
 		arStats.uiPlayerRoots[i] = kBody.uiRoots[i];
 	arStats.uiPlayerUnknownRoots = kBody.uiUnknownRoots;
 	arStats.uiPlayerNodes        = kBody.uiNodes;
+	arStats.uiPlayerIKSides      = kBody.uiIKSides;
+	arStats.uiPlayerIKFallback   = kBody.uiIKFallbackSides;
+	for (uint32_t i = 0; i < 3; i++)
+		arStats.fPlayerArmWidth[i] = kBody.fArmWidth[i];
+	arStats.fPlayerReach   = std::max(kBody.fReach[0], kBody.fReach[1]);
+	arStats.fPlayerHandGap = std::max(kBody.fHandGap[0], kBody.fHandGap[1]);
 	if ((arOptions.uiTypeMask[Settings::kObj_Player] & kAllCascades) && pPlayer) {
 		NiNode* pNode = pPlayer->GetNode();
 		const uint32_t uiSkinned = kWalker.WalkActor(pNode, Settings::kObj_Player);

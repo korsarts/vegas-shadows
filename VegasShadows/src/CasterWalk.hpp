@@ -163,6 +163,11 @@ struct Stats {
 	uint32_t uiPlayerRoots[3];                        // raízes restauradas: cabeça, braços, arma (PlayerBody)
 	uint32_t uiPlayerUnknownRoots;                    // colapsados de nome desconhecido (não restaurados)
 	uint32_t uiPlayerNodes;                           // nós e geometrias na tabela do PlayerBody
+	uint32_t uiPlayerIKSides;                         // D67: lados com IK nos braços (0–2)
+	uint32_t uiPlayerIKFallback;                      // D67: lados com retarget que ficaram com o bloco
+	float    fPlayerArmWidth[3];                      // D67: UpperArm L–R do corpo, do bloco e da sombra (0 = sem dado)
+	float    fPlayerReach;                            // D67: maior d/(L1+L2) dos dois braços
+	float    fPlayerHandGap;                          // D67: maior distância que o braço esticado não alcança
 	// v0.2, passo 4 (só com iVSFrameStats; zero na sonda).
 	uint32_t uiDynGeo[kCascadeCount][kDynGeo_Count];  // geometrias dinâmicas de refs de célula por motivo
 	uint32_t uiStaticOld[kCascadeCount];              // estáticas pelo critério da 0.1.10 (qualquer controlador = dinâmica)
