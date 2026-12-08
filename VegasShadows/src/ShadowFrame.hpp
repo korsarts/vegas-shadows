@@ -39,7 +39,7 @@ inline AtlasLayout MakeAtlasLayout(const uint32_t (&auiRes)[kCascadeCount]) {
 // Frustum da câmera para o corte dos casters (v0.5, D64, D65): os 4 planos laterais do frustum inteiro, abertos pela
 // margem angular (fVSCasterMargin) e empurrados kViewSlack para fora, relativos a kCamPos, normal para dentro. kRays:
 // os 4 cantos sem margem (distância 1), para saber se a vista de um frame posterior saiu desta (kStale_View).
-// bCulled: a cascata foi desenhada com o corte (só nela o kStale_View vale).
+// bCulled: o corte tirou algo da cascata no desenho (só nela o kStale_View vale; 0.4.2).
 constexpr float kViewSlack = 256.0f;  // folga de translação dos planos (unidades): a câmera andar menos que isso não deixa a cascata velha
 
 struct CasterView {

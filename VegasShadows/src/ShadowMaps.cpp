@@ -400,8 +400,8 @@ FrameStats::StaleReason IsStale(const ShadowCascade& arOld, const ShadowCascade&
 	return cx * cx + cy * cy + cz * cz <= fShift * fShift ? FrameStats::kStale_Turn : FrameStats::kStale_Move;
 }
 
-// A cascata guardada (arOld) foi cortada com uma vista que não cobre mais a deste frame (v0.5, D65)? Velha se foi desenhada
-// com o corte e: a opção foi desligada, a câmera andou mais que a folga dos planos ou algum canto do frustum novo saiu
+// A cascata guardada (arOld) foi cortada com uma vista que não cobre mais a deste frame (v0.5, D65)? Velha se o corte tirou
+// algo dela no desenho (bCulled, 0.4.2) e: a opção foi desligada, a câmera andou mais que a folga dos planos ou algum canto do frustum novo saiu
 // dos planos antigos (abertos pela margem): giro ou zoom para fora. Vista inválida no frame novo: velha.
 bool ViewStale(const ShadowCascade& arOld, const CasterView& arNew, bool abCulling) {
 	const CasterView& o = arOld.kView;
@@ -575,13 +575,13 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 					if (!(uiLayers & (1u << i)))
 						kNew.kCascades[i] = StaticCache::Frozen(i);
 			// Vista do corte (v0.5, D65): a deste frame em todas as cascatas desenhadas (a congelada traz a câmera do
-			// desenho da camada); as guardadas ficam com a delas (kKept, abaixo).
+			// desenho da camada); as guardadas ficam com a delas (kKept, abaixo). bCulled só depois da travessia.
 			const bool bCulling = Settings::bCasterCulling.Bool();
 			for (uint32_t i = 0; i < kCascadeCount; i++) {
 				if (!(uiMask & (1u << i)))
 					continue;
 				kNew.kCascades[i].kView         = kNew.kView;
-				kNew.kCascades[i].kView.bCulled = bCulling && kNew.kView.bValid;
+				kNew.kCascades[i].kView.bCulled = false;
 			}
 			CasterWalk::Options kOptions = {};
 			for (uint32_t i = 0; i < kCascadeCount; i++)
@@ -598,6 +598,17 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				CasterWalk::Collect(kNew, kOptions, kCasters, kLayerCasters, kStats);
 			if (bCache)
 				StaticCache::MarkEvents(kStats.uiLayerEventMask, uiFrame);
+			// Cortada só a cascata desenhada em que o corte tirou algo (0.4.2, D65): sem nenhum corte ela é igual à desenhada
+			// sem a opção, e o giro não a deixa velha (48º teste: recomposições forçadas nas cascatas 2-3, sem corte).
+			if (bCulling && kNew.bValid && kNew.kView.bValid)
+				for (uint32_t i = 0; i < kCascadeCount; i++) {
+					if (!(uiMask & (1u << i)))
+						continue;
+					uint32_t uiCut = 0;
+					for (uint32_t k = 0; k < CasterWalk::kCull_Count; k++)
+						uiCut += kStats.uiViewCulled[i][k];
+					kNew.kCascades[i].kView.bCulled = uiCut > 0;
+				}
 			ShadowCascade kKept[kCascadeCount];
 			for (uint32_t i = 0; i < kCascadeCount; i++)
 				kKept[i] = g_kShadowFrame.kCascades[i];
