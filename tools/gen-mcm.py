@@ -163,9 +163,13 @@ appearance = page("PageAppearance", [
     hdr("HeaderFiltering"),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),
     opt("SoftShadows", 5, "iVSSoftShadows", "Shadows:bSoftShadows", 1),
-    opt("PenumbraAngle", 2.5, "fVSPenumbraAngle", "Shadows:fPenumbraAngle", 1, scale=(2, 0.05, 0, 5)),
-    opt("PenumbraMaxPx", 2.5, "fVSPenumbraMaxPx", "Shadows:fPenumbraMaxPx", 24, scale=(0, 1, 4, 64)),
+    opt("PenumbraAngle", 2.5, "fVSPenumbraAngle", "Shadows:fPenumbraAngle", 0.53, scale=(2, 0.05, 0, 5)),
+    opt("PenumbraMaxPx", 2.5, "fVSPenumbraMaxPx", "Shadows:fPenumbraMaxPx", 48, scale=(0, 1, 4, 64)),
     opt("PenumbraMinPx", 2.5, "fVSPenumbraMinPx", "Shadows:fPenumbraMinPx", 1.5, scale=(1, 0.1, 0.5, 4)),
+    opt("BlurDilTaps", 2.5, "iVSBlurDilTaps", "Shadows:uBlurDilTaps", 8, scale=(0, 1, 2, 16)),
+    opt("BlurDilCurve", 2.5, "fVSBlurDilCurve", "Shadows:fBlurDilCurve", 1, scale=(1, 0.1, 1, 3)),
+    opt("BlurGaussTaps", 2.5, "iVSBlurGaussTaps", "Shadows:uBlurGaussTaps", 6, scale=(0, 1, 2, 12)),
+    opt("BlurDepthTol", 2.5, "fVSBlurDepthTol", "Shadows:fBlurDepthTol", 0.001, scale=(3, 0.001, 0, 0.05)),
     opt("Temporal", 2.5, "fVSTemporal", "Shadows:fTemporal", 0.9, scale=(2, 0.05, 0, 0.95)),
 ])
 

@@ -60,7 +60,7 @@ constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
 constexpr uint32_t kMaskConsts     = 40;
 constexpr uint32_t kTemporalConsts = 11;
-constexpr uint32_t kBlurConsts     = 4;
+constexpr uint32_t kBlurConsts     = 5;
 constexpr uint32_t kApplyConsts = 10;
 
 // Acúmulo temporal (D34): histórico inválido depois de uma pausa, de um salto da câmera ou com
@@ -540,6 +540,9 @@ public:
 		for (float* b : { kConsts.fBlurH, kConsts.fBlurV }) {
 			SetReg(b, 2, fSoft, Settings::PenumbraMinPx(), fMaxPx, fFar);
 			SetReg(b, 3, fTanX, fTanY, 2.0f * fTanY / float(uiHeight ? uiHeight : 1), fLitDilate);
+			// Ajuste (Fase 5): c4 = (taps da dilatação, taps da gaussiana, tolerância de profundidade, curva da dilatação).
+			SetReg(b, 4, float(Settings::BlurDilTaps()), float(Settings::BlurGaussTaps()), Settings::BlurDepthTol(),
+			       Settings::BlurDilCurve());
 		}
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.

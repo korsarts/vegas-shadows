@@ -57,6 +57,11 @@ extern CustomGameSetting fPenumbraAngle;   // fVSPenumbraAngle: diâmetro angula
 extern CustomGameSetting fPenumbraMaxPx;   // fVSPenumbraMaxPx: teto do raio da penumbra na tela (px, 4-64, D76)
 extern CustomGameSetting fPenumbraMinPx;   // fVSPenumbraMinPx: piso do raio do blur na tela (px, 0,5-4, D76)
 extern CustomGameSetting bSoftShadows;     // iVSSoftShadows: penumbra variável (0 = blur antigo e sem a divisão 0/1, D76)
+// Ajuste do blur de raio variável (v0.7, Fase 5, D80).
+extern CustomGameSetting uBlurDilTaps;     // iVSBlurDilTaps: taps da dilatação por lado (2-16)
+extern CustomGameSetting uBlurGaussTaps;   // iVSBlurGaussTaps: taps da gaussiana por lado (2-12)
+extern CustomGameSetting fBlurDepthTol;    // fVSBlurDepthTol: tolerância de profundidade do peso em mundo, fração de z (0-0,05)
+extern CustomGameSetting fBlurDilCurve;    // fVSBlurDilCurve: expoente do espaçamento dos taps da dilatação (1 = linear, o padrão; 2 = quadrático; 1-3)
 // Por tipo de objeto (v0.3 passo 3, D56): índice = ObjectType. Seção [Objects] do INI.
 enum ObjectType : uint32_t {
 	kObj_Static    = 0,  // refs de tipo parado (sem controlador nem movimento recente)
@@ -141,10 +146,21 @@ inline float PenumbraMinPx() {
 	const float f = fPenumbraMinPx.Float();
 	return f >= 0.5f ? (f <= 4.0f ? f : 4.0f) : (f < 0.5f ? 0.5f : 1.5f);
 }
-// Raio máximo da penumbra em px, 4-64 (NaN vira 24).
+// Raio máximo da penumbra em px, 4-64 (NaN vira 48).
 inline float PenumbraMaxPx() {
 	const float f = fPenumbraMaxPx.Float();
-	return f >= 4.0f ? (f <= 64.0f ? f : 64.0f) : (f < 4.0f ? 4.0f : 24.0f);
+	return f >= 4.0f ? (f <= 64.0f ? f : 64.0f) : (f < 4.0f ? 4.0f : 48.0f);
+}
+// Ajuste do blur (Fase 5): presos à faixa; NaN vira o padrão.
+inline uint32_t BlurDilTaps() { const uint32_t u = uBlurDilTaps.UInt(); return u < 2 ? 2 : (u > 16 ? 16 : u); }
+inline uint32_t BlurGaussTaps() { const uint32_t u = uBlurGaussTaps.UInt(); return u < 2 ? 2 : (u > 12 ? 12 : u); }
+inline float BlurDepthTol() {
+	const float f = fBlurDepthTol.Float();
+	return f >= 0.0f ? (f <= 0.05f ? f : 0.05f) : (f < 0.0f ? 0.0f : 1.0f / 1024.0f);
+}
+inline float BlurDilCurve() {
+	const float f = fBlurDilCurve.Float();
+	return f >= 1.0f ? (f <= 3.0f ? f : 3.0f) : 1.0f;
 }
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 // Lado da cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.

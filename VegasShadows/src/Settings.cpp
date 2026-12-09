@@ -26,6 +26,10 @@ CustomGameSetting fPenumbraAngle;
 CustomGameSetting fPenumbraMaxPx;
 CustomGameSetting fPenumbraMinPx;
 CustomGameSetting bSoftShadows;
+CustomGameSetting uBlurDilTaps;
+CustomGameSetting uBlurGaussTaps;
+CustomGameSetting fBlurDepthTol;
+CustomGameSetting fBlurDilCurve;
 CustomGameSetting bTypeShadows[kObj_Count];
 CustomGameSetting uTypeLastCascade[kObj_Count];
 CustomGameSetting fTypeScale[kObj_Count];
@@ -293,11 +297,16 @@ void Load() {
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
 	// Penumbra variável (0.6.11, v0.7, D76): fora dos presets por enquanto.
-	fPenumbraAngle.Initialize("fVSPenumbraAngle", ReadFloat("Shadows", "fPenumbraAngle", 1.0f));
-	fPenumbraMaxPx.Initialize("fVSPenumbraMaxPx", ReadFloat("Shadows", "fPenumbraMaxPx", 24.0f));
+	fPenumbraAngle.Initialize("fVSPenumbraAngle", ReadFloat("Shadows", "fPenumbraAngle", 0.53f));
+	fPenumbraMaxPx.Initialize("fVSPenumbraMaxPx", ReadFloat("Shadows", "fPenumbraMaxPx", 48.0f));
 	// Blur de raio variável (0.6.13, v0.7 Fase 4).
 	fPenumbraMinPx.Initialize("fVSPenumbraMinPx", ReadFloat("Shadows", "fPenumbraMinPx", 1.5f));
 	bSoftShadows.Initialize("iVSSoftShadows", ReadUInt("Shadows", "bSoftShadows", 1));
+	// Ajuste do blur (v0.7, Fase 5; padrões do 63º teste, D80).
+	uBlurDilTaps.Initialize("iVSBlurDilTaps", ReadUInt("Shadows", "uBlurDilTaps", 8));
+	uBlurGaussTaps.Initialize("iVSBlurGaussTaps", ReadUInt("Shadows", "uBlurGaussTaps", 6));
+	fBlurDepthTol.Initialize("fVSBlurDepthTol", ReadFloat("Shadows", "fBlurDepthTol", 0.001f));
+	fBlurDilCurve.Initialize("fVSBlurDilCurve", ReadFloat("Shadows", "fBlurDilCurve", 1.0f));
 	// Por tipo de objeto (0.2.3, D56), na seção [Objects]. Sem as chaves novas: com preset gravado, os valores dele;
 	// no personalizado, as chaves antigas de [Shadows], convertidas: contagem "N da última" (uTerrainCascades,
 	// uLodTerrainCascades, uLodObjectCascades) → máscara das N últimas; bits de uActorShadows (1 = NPCs, 2 = jogador)
@@ -399,6 +408,8 @@ void Load() {
 	_MESSAGE("  iVSCasterCulling=%u fVSCasterMargin=%.1f", bCasterCulling.Bool(), fCasterMargin.Float());
 	_MESSAGE("  iVSSoftShadows=%u fVSPenumbraAngle=%.2f fVSPenumbraMinPx=%.1f fVSPenumbraMaxPx=%.1f", bSoftShadows.Bool(),
 	         fPenumbraAngle.Float(), fPenumbraMinPx.Float(), fPenumbraMaxPx.Float());
+	_MESSAGE("  iVSBlurDilTaps=%u fVSBlurDilCurve=%.2f iVSBlurGaussTaps=%u fVSBlurDepthTol=%.4f",
+	         BlurDilTaps(), BlurDilCurve(), BlurGaussTaps(), BlurDepthTol());
 	_MESSAGE("  fVSCascade1End=%.0f fVSCascade2End=%.0f iVSCascadeRes0-3=%u/%u/%u/%u fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f",
 	         fCascade1End.Float(), fCascade2End.Float(), CascadeRes(0), CascadeRes(1), CascadeRes(2), CascadeRes(3),
 	         fMinRadius[0].Float(), fMinRadius[1].Float(), fMinRadius[2].Float(), fMinRadius[3].Float());

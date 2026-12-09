@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 614
+			"version": 616
 		}
 	],
 	"submenus": {
@@ -36,7 +36,7 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "Version 0.6.14",
+					"title": "Version 0.6.16",
 					"type": 0,
 					"enable": 1
 				},
@@ -1292,7 +1292,7 @@
 						{
 							"gameSetting": "fVSPenumbraAngle",
 							"configINI": "Shadows:fPenumbraAngle",
-							"default": 1
+							"default": 0.53
 						}
 					],
 					"scale": {
@@ -1311,7 +1311,7 @@
 						{
 							"gameSetting": "fVSPenumbraMaxPx",
 							"configINI": "Shadows:fPenumbraMaxPx",
-							"default": 24
+							"default": 48
 						}
 					],
 					"scale": {
@@ -1341,6 +1341,82 @@
 					}
 				},
 				"14": {
+					"title": "$BlurDilTaps",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurDilTapsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSBlurDilTaps",
+							"configINI": "Shadows:uBlurDilTaps",
+							"default": 8
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 2,
+						"valueMax": 16
+					}
+				},
+				"16": {
+					"title": "$BlurDilCurve",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurDilCurveMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSBlurDilCurve",
+							"configINI": "Shadows:fBlurDilCurve",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.1,
+						"valueMin": 1,
+						"valueMax": 3
+					}
+				},
+				"18": {
+					"title": "$BlurGaussTaps",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurGaussTapsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSBlurGaussTaps",
+							"configINI": "Shadows:uBlurGaussTaps",
+							"default": 6
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 2,
+						"valueMax": 12
+					}
+				},
+				"20": {
+					"title": "$BlurDepthTol",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurDepthTolMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSBlurDepthTol",
+							"configINI": "Shadows:fBlurDepthTol",
+							"default": 0.001
+						}
+					],
+					"scale": {
+						"valueDecimal": 3,
+						"valueIncrement": 0.001,
+						"valueMin": 0,
+						"valueMax": 0.05
+					}
+				},
+				"22": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,

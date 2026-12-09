@@ -8,6 +8,9 @@
 // profundidade relativa do caminho antigo. Sem ele, no chão em ângulo rasante a distância em mundo entre vizinhos na
 // vertical passa de R, e a borda perto do caster ficava sem suavização (degraus do PCF, halos de MSAA).
 // Os passos são arredondados a texels inteiros (sampler POINT), para a posição reconstruída ser a do texel lido.
+// Ajuste ao vivo (Fase 5, c4 BlurTune): número de taps da dilatação e da gaussiana, tolerância de profundidade e a
+// curva do espaçamento da dilatação: o tap j fica a MaxPx·(j/n)^curva px (1 = linear, o padrão desde o 63º teste,
+// com menos cintilação; 2 = quadrático: taps densos perto da borda e esparsos no alcance máximo).
 // Dilatação só no lado aceso (ViewParams.w = 1, o padrão desde o 62º teste): o pixel em sombra (luz < 0,5) usa o
 // próprio raio e só o aceso herda o do vizinho, então a sombra perto continua nítida dentro de uma penumbra larga.
 // Com iVSDebugSkip 8 (ViewParams.w = 0), todo pixel dilata pelo máximo. O teste usa a luz antes do blur nos dois
@@ -30,10 +33,11 @@ float4 BlurParams : register(c0);  // xy = passo (1 texel em x OU em y), z = nit
 float4 DebugParams : register(c1); // x = modo debug, y = aspecto da tela (w/h) × altura/largura do atlas, z = limiar de rejeição, w = 1 se há atlas
 float4 PenumbraParams : register(c2); // x = 1 se o blur de raio variável está ligado, y = raio mínimo (px), z = raio máximo (px), w = far
 float4 ViewParams : register(c3);     // x = tan(fovX/2), y = tan(fovY/2), z = mundo por px a 1 unidade de distância, w = 1 na dilatação só no lado aceso
+float4 BlurTune : register(c4);       // x = taps da dilatação por lado (2-16), y = taps da gaussiana por lado (2-12), z = tolerância de profundidade (fração de z), w = curva da dilatação
 
 static const float Weights[4] = { 0.3125f, 0.234375f, 0.09375f, 0.015625f };
-static const int   kDilTaps   = 8;      // taps da dilatação por lado
-static const int   kGaussTaps = 6;      // taps da gaussiana por lado
+static const int   kMaxDilTaps   = 16; // teto dos taps da dilatação por lado (BlurTune.x)
+static const int   kMaxGaussTaps = 12; // teto dos taps da gaussiana por lado (BlurTune.y)
 static const float kLitLimit  = 0.5f;   // variante do lado aceso: abaixo disto o pixel conta como em sombra
 
 // Espaço de vista sem rotação: só serve para distâncias.
@@ -42,10 +46,10 @@ float3 ViewPos(float2 uv, float z) {
 }
 
 // Distância ao quadrado com tolerância de profundidade: G é fp16 (erro relativo ~2^-11), então diferenças de z
-// abaixo de z·2^-10 contam como 0 (senão o peso fica ruidoso no chão distante).
+// abaixo de z·BlurTune.z (padrão 2^-10) contam como 0 (senão o peso fica ruidoso no chão distante).
 float Dist2(float3 a, float3 b, float z) {
     float3 d = a - b;
-    float dz = max(abs(d.z) - z * (1.0f / 1024.0f), 0.0f);
+    float dz = max(abs(d.z) - z * BlurTune.z, 0.0f);
     return dot(d.xy, d.xy) + dz * dz;
 }
 
@@ -86,9 +90,13 @@ PixelOutput Main(PixelInput input) {
         float R   = center.b;
         float raw = final ? centerA.a : center.r;  // luz antes do blur (o H grava em A)
         if (!(ViewParams.w > 0.5f && raw < kLitLimit)) {
-            float dilStepPx = PenumbraParams.z / kDilTaps;
-            [loop] for (int j = 1; j <= kDilTaps; j++) {
-                float2 offj = BlurParams.xy * max(round(dilStepPx * j), (float)j);
+            float dilN = BlurTune.x;
+            [loop] for (int j = 1; j <= kMaxDilTaps; j++) {
+                if ((float)j > dilN)
+                    break;
+                float  tj   = j / dilN;
+                tj = BlurTune.w == 1.0f ? tj : pow(tj, BlurTune.w);  // curva 1 sem o pow aproximado: offsets da 0.6.14
+                float2 offj = BlurParams.xy * max(round(PenumbraParams.z * tj), (float)j);
                 [unroll] for (int side = -1; side <= 1; side += 2) {
                     float2 uvj = input.uv + offj * side;
                     float3 s   = tex2Dlod(MaskBuffer, float4(uvj, 0, 0)).rgb;
@@ -102,10 +110,13 @@ PixelOutput Main(PixelInput input) {
         // 2) Gaussiana em mundo (σ = R/2).
         float invR2       = 2.0f / (R * R);
         float invMin2     = 2.0f / max(PenumbraParams.y * PenumbraParams.y, 1e-4f);  // piso em px²
-        float gaussStepPx = max(R / (wpp * kGaussTaps), 1.0f);
+        float gaussN      = BlurTune.y;
+        float gaussStepPx = max(R / (wpp * gaussN), 1.0f);
         float sum         = center.r;
         float weightSum   = 1.0f;
-        [loop] for (int k = 1; k <= kGaussTaps; k++) {
+        [loop] for (int k = 1; k <= kMaxGaussTaps; k++) {
+            if ((float)k > gaussN)
+                break;
             float offPx = max(round(gaussStepPx * k), (float)k);
             float wFloor = exp(-offPx * offPx * invMin2);
             [unroll] for (int side = -1; side <= 1; side += 2) {

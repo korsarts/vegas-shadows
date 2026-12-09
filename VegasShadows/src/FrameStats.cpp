@@ -157,6 +157,12 @@ void LogGpu(const Counters& c) {
 	         " | total nos %u frames com atlas e apply %.3f (máx %.3f)",
 	         c.uiGpuFrames, d[GpuTimer::kDrop_Late], d[GpuTimer::kDrop_Disjoint], d[GpuTimer::kDrop_Repeat],
 	         d[GpuTimer::kDrop_Error], cSegs, uiFull, uiFull ? c.dGpuTotalMs / uiFull : 0.0, c.fGpuMaxTotalMs);
+	// Blur no fim do intervalo (v0.7, Fase 5): o custo do segmento Blur depende destes valores.
+	_MESSAGE("[gpu] blur no fim do intervalo: penumbra %s (α %.2f), MinPx %.1f, MaxPx %.0f, dilatação %u taps curva %.2f%s,"
+	         " gaussiana %u taps, tolerância %.4f", Settings::PenumbraAngle() > 0.0f ? "ligada" : "desligada",
+	         Settings::PenumbraAngle(), Settings::PenumbraMinPx(), Settings::PenumbraMaxPx(), Settings::BlurDilTaps(),
+	         Settings::BlurDilCurve(), Settings::Skip(Settings::kSkip_LitDilate) ? " pelo máximo" : " só no lado aceso",
+	         Settings::BlurGaussTaps(), Settings::BlurDepthTol());
 
 	// Partes do atlas, resto e regressão (v0.2, passo 1).
 	iLen = 0;
