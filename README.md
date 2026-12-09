@@ -60,22 +60,29 @@ keep the body's shoulder width while the hands and the weapon follow the first-p
 Upgrading from 0.6: version 0.7 only adds options (`iVSSoftShadows`, `fVSPenumbraAngle`, `fVSPenumbraMinPx`,
 `fVSPenumbraMaxPx`, `iVSBlurDilTaps`, `fVSBlurDilCurve`, `iVSBlurGaussTaps`, `fVSBlurDepthTol`), so the old INI
 keeps working as it is.
+Version 0.7.1 rebuilds the presets (table below): an INI saved with a preset gets the new values of that preset the
+first time it loads; a Custom INI is left as it is. Log statistics (`iVSFrameStats`) are now off by default.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
-| Preset | Resolution, all 4 cascades | Distance | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | Interval, cascades 1 / 2 / 3 | LOD objects | LOD terrain | Tree leaves | Actor parts minimum size |
-|---|---|---|---|---|---|---|---|---|
-| Low | 1024 | 6000 | 4 / 8 / 60 / 60 | 2 / 4 / 4 | off | on | off | 0.1 |
-| Medium | 2048 | 8000 | 3 / 6 / 45 / 45 | 2 / 4 / 4 | on | on | on | 0.1 |
-| High | 2048 | 10000 | 2 / 4 / 30 / 30 | 2 / 4 / 4 | on | on | on | 0.1 |
-| Ultra | 4096 | 14000 | 1.5 / 3 / 20 / 20 | 1 / 2 / 2 | on | on | on | 0.1 |
+| Preset | Resolution, cascades 0 / 1 / 2 / 3 | Distance | Objects and actors up to cascade | Minimum size, cascades 0 / 1 / 2 / 3 (texels) | LOD objects | Tree leaves | Soft shadows (dilation samples) |
+|---|---|---|---|---|---|---|---|
+| Low | 2048 / 1024 / 1024 / 1024 | 12000 | 1 | 4 / 8 / 60 / 60 | off | off | off |
+| Medium | 2048 / 2048 / 1024 / 1024 | 20000 | 1 | 3 / 6 / 45 / 45 | on | on | on (6) |
+| High | 4096 / 2048 / 1024 / 1024 | 30000 | 1 | 2 / 4 / 30 / 30 | on | on | on (8) |
+| Ultra | 4096 / 4096 / 2048 / 2048 | 30000 | 2 | 1.5 / 3 / 20 / 20 | on | on | on (8) |
 
-Tree trunks are on in every preset. A preset that turns LOD objects, LOD terrain, trunks or leaves on also sets
+Every preset uses cascade spacing 1 (`fVSCascadeLambda`), redraw intervals 2 / 4 / 4 for cascades 1 / 2 / 3, LOD
+terrain and tree trunks on, and an actor parts minimum size of 0.1. "Objects and actors up to cascade" is the last
+cascade of static objects, moving objects, NPCs and the player: the far cascades then hold only terrain, LOD and
+trees, which is what keeps a long distance cheap. Tree trunks are on in every preset. A preset that turns LOD objects, LOD terrain, trunks or leaves on also sets
 their last cascade to 3 (all four). The actor parts minimum size multiplies the minimum size of each cascade, for
 NPCs and for the player.
 
 Changing one of these options afterwards switches the preset back to Custom. Most of the cost is the number of
-objects drawn into the shadow map, so long distances and small minimum sizes cost the most, in CPU and GPU time.
+objects drawn into the shadow map, so taking objects and actors to the far cascades costs the most, in CPU and GPU
+time; with them stopping at cascade 1 a long distance stays cheap. The screen-space passes (mask, soft shadow blur,
+apply) cost about the same in every preset and grow with the screen resolution.
 Only the nearest cascade is redrawn every frame: the second one every other frame and the two far ones every few
 frames, taking turns (the Interval options on the Per Cascade page).
 

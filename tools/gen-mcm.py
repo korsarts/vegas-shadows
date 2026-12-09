@@ -96,7 +96,7 @@ general = page("PageGeneral", [
     opt("Preset", 1, "iVSPreset", "General:uPreset", 3, strings=["Custom", "Low", "Medium", "High", "Ultra"]),
 ], [
     hdr("HeaderQuality"),
-    opt("Distance", 2.5, "fVSDistance", "Shadows:fDistance", 10000, scale=(0, 500, 3000, 30000)),
+    opt("Distance", 2.5, "fVSDistance", "Shadows:fDistance", 30000, scale=(0, 500, 3000, 30000)),
     opt("StaticCache", 5, "iVSStaticCache", "Shadows:bStaticCache", 0),
 ])
 
@@ -106,7 +106,7 @@ cascades = page1("PageCascades", [
     opt("NearCascade", 2.5, "fVSNearCascade", "Shadows:fNearCascade", 1000, scale=(0, 100, 0, 3000)),
     opt("Cascade1End", 2.5, "fVSCascade1End", "Shadows:fCascade1End", 0, scale=(0, 250, 0, 30000)),
     opt("Cascade2End", 2.5, "fVSCascade2End", "Shadows:fCascade2End", 0, scale=(0, 250, 0, 30000)),
-    opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 0.5, scale=(2, 0.05, 0, 1)),
+    opt("Lambda", 2.5, "fVSCascadeLambda", "Shadows:fCascadeLambda", 1, scale=(2, 0.05, 0, 1)),
     opt("CascadeCenter", 1, "iVSCascadeCenter", "Shadows:uCascadeCenter", 1, strings=["CenterAhead", "CenterCamera"]),
     opt("Handover", 2.5, "fVSHandoverBlend", "Shadows:fHandoverBlend", 70, scale=(0, 10, 0, 500)),
     hdr("HeaderCasterCulling"),
@@ -118,8 +118,8 @@ cascades = page1("PageCascades", [
 min_radius = [(2, (1, 0.5, 0.5, 10)), (4, (1, 0.5, 1, 20)), (30, (0, 5, 5, 100)), (30, (0, 5, 5, 100))]
 percascade = page("PagePerCascade", [
     hdr("HeaderResolution"),
-] + [opt(f"Resolution{i}", 2, f"iVSCascadeRes{i}", f"Shadows:uCascadeResolution{i}", 2048, scale=(0, 1024, 1024, 4096))
-     for i in range(4)] + [
+] + [opt(f"Resolution{i}", 2, f"iVSCascadeRes{i}", f"Shadows:uCascadeResolution{i}", d, scale=(0, 1024, 1024, 4096))
+     for i, d in enumerate((4096, 2048, 1024, 1024))] + [
     hdr("HeaderIntervals"),
 ] + [opt(f"Interval{i}", 2.5, f"iVSInterval{i}", f"Shadows:uInterval{i}", d, scale=(0, 1, 1, 4))
      for i, d in ((1, 2), (2, 4), (3, 4))], [
@@ -132,10 +132,13 @@ percascade = page("PagePerCascade", [
 
 # Por tipo de objeto (v0.3 passo 3, D56, D57): cabeçalho do tipo, liga/desliga, última cascata (0-3, sempre a partir
 # da 0) e multiplicador do tamanho mínimo (terreno e LOD de terreno sem ele). Títulos curtos: o tipo está no cabeçalho.
+# Estáticos, dinâmicos e atores param na cascata 1 no High (D81).
+LAST_CASCADE_1 = {"Static", "Dynamic", "Npc", "Player"}
 def type_opts(t, scale_default=1, scale=True):
+    last = 1 if t in LAST_CASCADE_1 else 3
     o = [hdr(f"Header{t}"),
          opt(f"{t}Shadows", 5, f"iVS{t}Shadows", f"Objects:b{t}Shadows", 1),
-         opt(f"{t}LastCascade", 2, f"iVS{t}LastCascade", f"Objects:u{t}LastCascade", 3, scale=(0, 1, 0, 3))]
+         opt(f"{t}LastCascade", 2, f"iVS{t}LastCascade", f"Objects:u{t}LastCascade", last, scale=(0, 1, 0, 3))]
     if scale:
         o.append(opt(f"{t}MinRadiusScale", 2.5, f"fVS{t}MinRadiusScale", f"Objects:f{t}MinRadiusScale", scale_default,
                      scale=(2, 0.05, 0, 5)))
@@ -194,7 +197,7 @@ debug = page("PageDebug", [
                  "DbgEngineInput", "DbgNdotL", "DbgCascadesOnly", "DbgTemporal", "DbgPenumbra"]),
 ], [
     hdr("HeaderLog"),
-    opt("FrameStats", 5, "iVSFrameStats", "Debug:bFrameStats", 1),
+    opt("FrameStats", 5, "iVSFrameStats", "Debug:bFrameStats", 0),
 ])
 
 pages = [about, general, cascades, percascade, objects, actors, appearance, sunbias, debug]

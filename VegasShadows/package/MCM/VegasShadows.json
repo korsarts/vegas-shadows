@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 700
+			"version": 701
 		}
 	],
 	"submenus": {
@@ -36,7 +36,7 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "Version 0.7.0",
+					"title": "Version 0.7.1",
 					"type": 0,
 					"enable": 1
 				},
@@ -152,7 +152,7 @@
 						{
 							"gameSetting": "fVSDistance",
 							"configINI": "Shadows:fDistance",
-							"default": 10000
+							"default": 30000
 						}
 					],
 					"scale": {
@@ -254,7 +254,7 @@
 						{
 							"gameSetting": "fVSCascadeLambda",
 							"configINI": "Shadows:fCascadeLambda",
-							"default": 0.5
+							"default": 1
 						}
 					],
 					"scale": {
@@ -359,7 +359,7 @@
 						{
 							"gameSetting": "iVSCascadeRes0",
 							"configINI": "Shadows:uCascadeResolution0",
-							"default": 2048
+							"default": 4096
 						}
 					],
 					"scale": {
@@ -397,7 +397,7 @@
 						{
 							"gameSetting": "iVSCascadeRes2",
 							"configINI": "Shadows:uCascadeResolution2",
-							"default": 2048
+							"default": 1024
 						}
 					],
 					"scale": {
@@ -416,7 +416,7 @@
 						{
 							"gameSetting": "iVSCascadeRes3",
 							"configINI": "Shadows:uCascadeResolution3",
-							"default": 2048
+							"default": 1024
 						}
 					],
 					"scale": {
@@ -685,7 +685,7 @@
 						{
 							"gameSetting": "iVSStaticLastCascade",
 							"configINI": "Objects:uStaticLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -741,7 +741,7 @@
 						{
 							"gameSetting": "iVSDynamicLastCascade",
 							"configINI": "Objects:uDynamicLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -1047,7 +1047,7 @@
 						{
 							"gameSetting": "iVSNpcLastCascade",
 							"configINI": "Objects:uNpcLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -1103,7 +1103,7 @@
 						{
 							"gameSetting": "iVSPlayerLastCascade",
 							"configINI": "Objects:uPlayerLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -1652,7 +1652,7 @@
 						{
 							"gameSetting": "iVSFrameStats",
 							"configINI": "Debug:bFrameStats",
-							"default": 1
+							"default": 0
 						}
 					]
 				}
