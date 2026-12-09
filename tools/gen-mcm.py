@@ -162,6 +162,8 @@ appearance = page("PageAppearance", [
 ], [
     hdr("HeaderFiltering"),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),
+    opt("PenumbraAngle", 2.5, "fVSPenumbraAngle", "Shadows:fPenumbraAngle", 1, scale=(2, 0.05, 0, 5)),
+    opt("PenumbraMaxPx", 2.5, "fVSPenumbraMaxPx", "Shadows:fPenumbraMaxPx", 24, scale=(0, 1, 4, 64)),
     opt("Temporal", 2.5, "fVSTemporal", "Shadows:fTemporal", 0.9, scale=(2, 0.05, 0, 0.95)),
 ])
 
@@ -183,7 +185,7 @@ debug = page("PageDebug", [
     hdr("HeaderDebug"),
     opt("DebugMode", 1, "iVSDebugMode", "Debug:uDebugMode", 0,
         strings=["DbgOff", "DbgDepth", "DbgGrid", "DbgBlend", "DbgAtlas", "DbgRawMask", "DbgMask", "DbgCascades",
-                 "DbgEngineInput", "DbgNdotL", "DbgCascadesOnly", "DbgTemporal"]),
+                 "DbgEngineInput", "DbgNdotL", "DbgCascadesOnly", "DbgTemporal", "DbgPenumbra"]),
 ], [
     hdr("HeaderLog"),
     opt("FrameStats", 5, "iVSFrameStats", "Debug:bFrameStats", 1),

@@ -58,9 +58,9 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts     = 37;
+constexpr uint32_t kMaskConsts     = 39;
 constexpr uint32_t kTemporalConsts = 11;
-constexpr uint32_t kBlurConsts     = 2;
+constexpr uint32_t kBlurConsts     = 4;
 constexpr uint32_t kApplyConsts = 10;
 
 // Acúmulo temporal (D34): histórico inválido depois de uma pausa, de um salto da câmera ou com
@@ -68,6 +68,11 @@ constexpr uint32_t kApplyConsts = 10;
 constexpr float kTemporalMaxGapSeconds = 0.25f;
 constexpr float kTemporalMaxCamJump    = 300.0f;  // unidades por frame
 constexpr float kTemporalRejectDepth   = 0.03f;
+
+// Penumbra variável (D76): teto da distância receptor→oclusor (~2 km; a torre a 500 m dá d ≈ 35000) e raio mínimo do
+// blur em px (opção só na Fase 4 da v0.7).
+constexpr float kPenumbraMaxDist  = 150000.0f;
+constexpr float kPenumbraMinPx    = 1.5f;
 
 using ShaderApply = ShaderEx::ImageSpaceShaderEx<sVSApply, 2>;
 
@@ -356,7 +361,7 @@ public:
 		const uint32_t uiMode    = Settings::DebugMode();
 		const bool     bShadowMode = uiMode == Settings::kDebug_Off || uiMode == Settings::kDebug_RawMask ||
 		                             uiMode == Settings::kDebug_Mask || uiMode == Settings::kDebug_Cascade ||
-		                             uiMode == Settings::kDebug_Temporal;
+		                             uiMode == Settings::kDebug_Temporal || uiMode == Settings::kDebug_Penumbra;
 		const float    fWeight = fminf(Settings::fTemporal.Float(), 0.98f);
 		const bool     bRun    = fWeight > 0.0f && bShadowMode && HasHistory() && kTemporalShader.IsValid();
 
@@ -503,6 +508,11 @@ public:
 		for (uint32_t i = 0; i < kCascadeCount; i++)  // c33-c36
 			SetReg(m, 33 + i, float(kLayout.uiX[i]) * fInvW, float(kLayout.uiY[i]) * fInvH, float(kLayout.uiRes[i]) * fInvW,
 			       float(kLayout.uiRes[i]) * fInvH);
+		// Penumbra (D76): faixa de z da ortográfica de cada cascata (0 a 2R, Cascades.cpp) e r = d · tan(α/2).
+		SetReg(m, 37, 2.0f * kFrame.kCascades[0].fRadius, 2.0f * kFrame.kCascades[1].fRadius,
+		       2.0f * kFrame.kCascades[2].fRadius, 2.0f * kFrame.kCascades[3].fRadius);
+		const float fTanHalf = bShadow ? tanf(Settings::PenumbraAngle() * 0.5f * (3.14159265f / 180.0f)) : 0.0f;
+		SetReg(m, 38, fTanHalf, kPenumbraMaxDist, 0.0f, 0.0f);
 
 		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
 		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).
@@ -514,6 +524,15 @@ public:
 		SetReg(kConsts.fBlurH, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
 		SetReg(kConsts.fBlurV, 0, 0.0f, 1.0f / uiHeight, fSharp, 1.0f);
 		SetReg(kConsts.fBlurV, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
+		// Penumbra (D76): c2 = (ligado, raio mín. px, raio máx. px, far), c3 = (tan fovX/2, tan fovY/2, mundo por px a
+		// 1 unidade, 0). O blur de raio variável fica desligado até a Fase 4; o modo 12 já usa MaxPx e c3.
+		const float fTanX = kProj._11 != 0.0f ? 1.0f / kProj._11 : 1.0f;
+		const float fTanY = kProj._22 != 0.0f ? 1.0f / kProj._22 : 1.0f;
+		const float fMaxPx = Settings::PenumbraMaxPx();
+		for (float* b : { kConsts.fBlurH, kConsts.fBlurV }) {
+			SetReg(b, 2, 0.0f, kPenumbraMinPx, fMaxPx, fFar);
+			SetReg(b, 3, fTanX, fTanY, 2.0f * fTanY / float(uiHeight ? uiHeight : 1), 0.0f);
+		}
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.
 		float fFogStart = 500000.0f, fFogEnd = 600000.0f, fFogPower = 1.0f;

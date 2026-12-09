@@ -41,7 +41,7 @@ PixelOutput Main(PixelInput input) {
     output.color = float4(center.r, center.g, center.b, 1.0f);
 
     float mode = TemporalParams.z;
-    bool shadowMode = mode == 0.0f || mode == 5.0f || mode == 6.0f || mode == 7.0f || mode == 11.0f;
+    bool shadowMode = mode == 0.0f || mode == 5.0f || mode == 6.0f || mode == 7.0f || mode == 11.0f || mode == 12.0f;
     if (!shadowMode)
         return output;
     if (center.g > 0.999f || TemporalParams.w < 0.5f) {

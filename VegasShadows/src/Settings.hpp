@@ -21,6 +21,7 @@ enum DebugMode : uint32_t {
 	kDebug_NdotL      = 9,  // N·L da normal reconstruída (sem sombra)
 	kDebug_CascadeOnly = 10, // tom por cascata sem a sombra; 1,0 na faixa de transição
 	kDebug_Temporal   = 11, // acúmulo temporal: 1 = histórico aceito, 0,5 = cortado pelo clamp, 0 = rejeitado
+	kDebug_Penumbra   = 12, // raio da penumbra em px / fVSPenumbraMaxPx (D76; sem dilatação até a Fase 4 da v0.7)
 	kDebug_Count
 };
 
@@ -52,6 +53,8 @@ extern CustomGameSetting fCascadeDarkness[kCascades]; // fVSCascadeDarkness0..3:
 extern CustomGameSetting bStaticCache;     // iVSStaticCache: camada estática cacheada nas cascatas 1-3 (v0.2, passo 5; D48, D49)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
+extern CustomGameSetting fPenumbraAngle;   // fVSPenumbraAngle: diâmetro angular do sol para a penumbra (graus, 0-5; 0 = desligado, D76)
+extern CustomGameSetting fPenumbraMaxPx;   // fVSPenumbraMaxPx: teto do raio da penumbra na tela (px, 4-64, D76)
 // Por tipo de objeto (v0.3 passo 3, D56): índice = ObjectType. Seção [Objects] do INI.
 enum ObjectType : uint32_t {
 	kObj_Static    = 0,  // refs de tipo parado (sem controlador nem movimento recente)
@@ -122,6 +125,13 @@ inline float TypeScale(uint32_t auiType) {
 		return 0.0f;
 	const float f = fTypeScale[auiType].Float();
 	return f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
+}
+// Ângulo do sol em graus, 0-5 (NaN vira 0).
+inline float PenumbraAngle() { const float f = fPenumbraAngle.Float(); return f > 0.0f ? (f < 5.0f ? f : 5.0f) : 0.0f; }
+// Raio máximo da penumbra em px, 4-64 (NaN vira 24).
+inline float PenumbraMaxPx() {
+	const float f = fPenumbraMaxPx.Float();
+	return f >= 4.0f ? (f <= 64.0f ? f : 64.0f) : (f < 4.0f ? 4.0f : 24.0f);
 }
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 // Lado da cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.

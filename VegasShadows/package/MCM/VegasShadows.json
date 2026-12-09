@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 600
+			"version": 611
 		}
 	],
 	"submenus": {
@@ -36,7 +36,7 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "Version 0.6.0",
+					"title": "Version 0.6.11",
 					"type": 0,
 					"enable": 1
 				},
@@ -1271,6 +1271,44 @@
 					}
 				},
 				"6": {
+					"title": "$PenumbraAngle",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$PenumbraAngleMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSPenumbraAngle",
+							"configINI": "Shadows:fPenumbraAngle",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 5
+					}
+				},
+				"8": {
+					"title": "$PenumbraMaxPx",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$PenumbraMaxPxMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSPenumbraMaxPx",
+							"configINI": "Shadows:fPenumbraMaxPx",
+							"default": 24
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 4,
+						"valueMax": 64
+					}
+				},
+				"10": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,
@@ -1488,7 +1526,8 @@
 						"$DbgEngineInput",
 						"$DbgNdotL",
 						"$DbgCascadesOnly",
-						"$DbgTemporal"
+						"$DbgTemporal",
+						"$DbgPenumbra"
 					]
 				},
 				"2": {

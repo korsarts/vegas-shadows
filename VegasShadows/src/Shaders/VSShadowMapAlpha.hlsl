@@ -13,6 +13,8 @@ struct VertexOutput {
     float2 uv : TEXCOORD1;
 };
 
+#include "ShadowDepth.hlsli"
+
 #ifdef VS
 
 row_major float4x4 World : register(c0);     // mundo relativo à câmera
@@ -22,9 +24,9 @@ VertexOutput Main(VertexData vertex) {
     VertexOutput output;
     float4 pos = mul(float4(vertex.position.xyz, 1.0f), World);
     pos = mul(pos, ViewProj);
-    pos.z = max(pos.z, 0.0f);  // pancaking
+    output.depth = pos.zw;   // z verdadeiro (D77)
+    pos.z = RasterZ(pos.z);  // como em VSShadowMap.hlsl
     output.position = pos;
-    output.depth = pos.zw;
     output.uv = vertex.uv;
     return output;
 }

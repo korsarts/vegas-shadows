@@ -1,4 +1,4 @@
-// Mapa de sombra (atlas R32F): grava z/w da projeção ortográfica da luz.
+// Mapa de sombra (atlas R32F): grava z/w da projeção ortográfica da luz, sem clamp (D77, ShadowDepth.hlsli).
 // Fase 2: só geometria estática opaca (sem skinning, SpeedTree, morph de LOD nem alpha test).
 // Porte do caminho essencial de VS Shaders/Shadows/ShadowMap.vso/.pso.
 
@@ -11,6 +11,8 @@ struct VertexOutput {
     float2 depth : TEXCOORD0;  // z, w
 };
 
+#include "ShadowDepth.hlsli"
+
 #ifdef VS
 
 row_major float4x4 World : register(c0);     // mundo relativo à câmera
@@ -20,9 +22,9 @@ VertexOutput Main(VertexData vertex) {
     VertexOutput output;
     float4 pos = mul(float4(vertex.position.xyz, 1.0f), World);
     pos = mul(pos, ViewProj);
-    pos.z = max(pos.z, 0.0f);  // pancaking: casters entre o sol e o olho ficam no plano near
+    output.depth = pos.zw;     // z verdadeiro: negativo entre o sol e o plano near (D77)
+    pos.z = RasterZ(pos.z);    // o D24 recebe o z comprimido (antes: pancaking em 0)
     output.position = pos;
-    output.depth = pos.zw;
     return output;
 }
 
