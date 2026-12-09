@@ -6,6 +6,8 @@ Real-time sun and moon shadows for Fallout: New Vegas, as a small xNVSE plugin b
 - Shadows from statics, terrain, distant LOD, trees (trunks and leaves), alpha-tested foliage and fences,
   NPCs, creatures and the player.
 - Objects whose shadow cannot reach the screen are skipped, which saves most with a low sun.
+- Contact-hardening soft shadows: sharp where the shadow touches the object that casts it and softer farther away,
+  with the width set by the angular size of the sun.
 - Four cascades up to a configurable distance, with temporal smoothing of the shadow mask so that shadows follow the sun without shimmering.
 - Applied in screen space right after the scene depth is resolved, so shadows never fall on water,
   glass or particles, and they run before Vanilla Plus AO.
@@ -55,6 +57,9 @@ keeps working as it is.
 Upgrading from 0.5: version 0.6 removes the torso-aimed choice (2) of Arm Pose (`iVSFirstPersonPose`). An old INI
 with 2 is switched to 1 (camera aim) the first time the plugin loads. In first person, the arms of the shadow now
 keep the body's shoulder width while the hands and the weapon follow the first-person animation.
+Upgrading from 0.6: version 0.7 only adds options (`iVSSoftShadows`, `fVSPenumbraAngle`, `fVSPenumbraMinPx`,
+`fVSPenumbraMaxPx`, `iVSBlurDilTaps`, `fVSBlurDilCurve`, `iVSBlurGaussTaps`, `fVSBlurDepthTol`), so the old INI
+keeps working as it is.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
 
@@ -108,6 +113,17 @@ The cascade ends and the shadow strength per cascade stay outside the presets, a
 - **Static Cache** (`iVSStaticCache`, General page, experimental, off by default): keeps the shadows of buildings,
   rocks, terrain and LOD from the second cascade on and redraws them only when the sun or the camera moves enough. It saves
   about 1 ms, but those shadows then move in small steps every few seconds.
+- **Soft Shadows** (`iVSSoftShadows`, Appearance page, on by default): the shadow is sharp at the contact and gets
+  softer with the distance to the object casting it. Off gives the plain blur of version 0.6.
+  - **Sun Angular Size** (`fVSPenumbraAngle`, degrees): how fast the shadow softens with distance. 0.53 (default) is
+    the real sun; higher is softer.
+  - **Max Penumbra Width** (`fVSPenumbraMaxPx`, pixels, default 48): caps the soft edge on screen. Higher reaches
+    the wide penumbra of tall or distant objects and costs a little more GPU time. **Min Penumbra Width**
+    (`fVSPenumbraMinPx`) is the softness of even the sharpest edge.
+  - Fine tuning, best left at the defaults: **Penumbra Samples** and **Penumbra Spacing** (`iVSBlurDilTaps`,
+    `fVSBlurDilCurve`) control how far each pixel looks for a wider penumbra nearby; **Soft Blur Samples**
+    (`iVSBlurGaussTaps`) smooths wide penumbras; **Blur Depth Tolerance** (`fVSBlurDepthTol`) hides noise on distant
+    ground, but too high lets shadows bleed across depth edges.
 
 ## Compatibility
 
@@ -131,6 +147,8 @@ The cascade ends and the shadow strength per cascade stay outside the presets, a
   down), and Body Parts already gives the head its shadow.
 - The shadows disappear while looking through a B42 Optics scope.
 - Tree branches cast their shadow without wind animation.
+- Soft shadows: a near shadow that falls inside the shadow of a much more distant object can get a little too soft
+  beyond the nearest cascade, and the widest penumbras are capped by Max Penumbra Width.
 
 ## Building from source
 
