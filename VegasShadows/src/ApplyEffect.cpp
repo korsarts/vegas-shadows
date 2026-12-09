@@ -69,10 +69,8 @@ constexpr float kTemporalMaxGapSeconds = 0.25f;
 constexpr float kTemporalMaxCamJump    = 300.0f;  // unidades por frame
 constexpr float kTemporalRejectDepth   = 0.03f;
 
-// Penumbra variável (D76): teto da distância receptor→oclusor (~2 km; a torre a 500 m dá d ≈ 35000) e raio mínimo do
-// blur em px (opção só na Fase 4 da v0.7).
+// Penumbra variável (D76): teto da distância receptor→oclusor (~2 km; a torre a 500 m dá d ≈ 35000).
 constexpr float kPenumbraMaxDist  = 150000.0f;
-constexpr float kPenumbraMinPx    = 1.5f;
 
 using ShaderApply = ShaderEx::ImageSpaceShaderEx<sVSApply, 2>;
 
@@ -532,13 +530,16 @@ public:
 		SetReg(kConsts.fBlurV, 0, 0.0f, 1.0f / uiHeight, fSharp, 1.0f);
 		SetReg(kConsts.fBlurV, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
 		// Penumbra (D76): c2 = (ligado, raio mín. px, raio máx. px, far), c3 = (tan fovX/2, tan fovY/2, mundo por px a
-		// 1 unidade, 0). O blur de raio variável fica desligado até a Fase 4; o modo 12 já usa MaxPx e c3.
+		// 1 unidade, 1 = dilatação só no lado aceso, o padrão). Ligado com α > 0 e sombra no modo (fTanHalf já é 0 sem eles, e
+		// com iVSSoftShadows 0, que zera o α).
 		const float fTanX = kProj._11 != 0.0f ? 1.0f / kProj._11 : 1.0f;
 		const float fTanY = kProj._22 != 0.0f ? 1.0f / kProj._22 : 1.0f;
 		const float fMaxPx = Settings::PenumbraMaxPx();
+		const float fSoft  = fTanHalf > 0.0f ? 1.0f : 0.0f;
+		const float fLitDilate = Settings::Skip(Settings::kSkip_LitDilate) ? 0.0f : 1.0f;  // padrão: só no lado aceso (62º teste)
 		for (float* b : { kConsts.fBlurH, kConsts.fBlurV }) {
-			SetReg(b, 2, 0.0f, kPenumbraMinPx, fMaxPx, fFar);
-			SetReg(b, 3, fTanX, fTanY, 2.0f * fTanY / float(uiHeight ? uiHeight : 1), 0.0f);
+			SetReg(b, 2, fSoft, Settings::PenumbraMinPx(), fMaxPx, fFar);
+			SetReg(b, 3, fTanX, fTanY, 2.0f * fTanY / float(uiHeight ? uiHeight : 1), fLitDilate);
 		}
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.

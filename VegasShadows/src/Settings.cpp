@@ -24,6 +24,8 @@ CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
 CustomGameSetting fPenumbraAngle;
 CustomGameSetting fPenumbraMaxPx;
+CustomGameSetting fPenumbraMinPx;
+CustomGameSetting bSoftShadows;
 CustomGameSetting bTypeShadows[kObj_Count];
 CustomGameSetting uTypeLastCascade[kObj_Count];
 CustomGameSetting fTypeScale[kObj_Count];
@@ -293,6 +295,9 @@ void Load() {
 	// Penumbra variável (0.6.11, v0.7, D76): fora dos presets por enquanto.
 	fPenumbraAngle.Initialize("fVSPenumbraAngle", ReadFloat("Shadows", "fPenumbraAngle", 1.0f));
 	fPenumbraMaxPx.Initialize("fVSPenumbraMaxPx", ReadFloat("Shadows", "fPenumbraMaxPx", 24.0f));
+	// Blur de raio variável (0.6.13, v0.7 Fase 4).
+	fPenumbraMinPx.Initialize("fVSPenumbraMinPx", ReadFloat("Shadows", "fPenumbraMinPx", 1.5f));
+	bSoftShadows.Initialize("iVSSoftShadows", ReadUInt("Shadows", "bSoftShadows", 1));
 	// Por tipo de objeto (0.2.3, D56), na seção [Objects]. Sem as chaves novas: com preset gravado, os valores dele;
 	// no personalizado, as chaves antigas de [Shadows], convertidas: contagem "N da última" (uTerrainCascades,
 	// uLodTerrainCascades, uLodObjectCascades) → máscara das N últimas; bits de uActorShadows (1 = NPCs, 2 = jogador)
@@ -392,7 +397,8 @@ void Load() {
 	_MESSAGE("  fVSDarkness=%.2f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSStaticCache=%u", fDarkness.Float(),
 	         fSkyTint.Float(), fBlurSharpness.Float(), bStaticCache.Bool());
 	_MESSAGE("  iVSCasterCulling=%u fVSCasterMargin=%.1f", bCasterCulling.Bool(), fCasterMargin.Float());
-	_MESSAGE("  fVSPenumbraAngle=%.2f fVSPenumbraMaxPx=%.1f", fPenumbraAngle.Float(), fPenumbraMaxPx.Float());
+	_MESSAGE("  iVSSoftShadows=%u fVSPenumbraAngle=%.2f fVSPenumbraMinPx=%.1f fVSPenumbraMaxPx=%.1f", bSoftShadows.Bool(),
+	         fPenumbraAngle.Float(), fPenumbraMinPx.Float(), fPenumbraMaxPx.Float());
 	_MESSAGE("  fVSCascade1End=%.0f fVSCascade2End=%.0f iVSCascadeRes0-3=%u/%u/%u/%u fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f",
 	         fCascade1End.Float(), fCascade2End.Float(), CascadeRes(0), CascadeRes(1), CascadeRes(2), CascadeRes(3),
 	         fMinRadius[0].Float(), fMinRadius[1].Float(), fMinRadius[2].Float(), fMinRadius[3].Float());

@@ -162,8 +162,10 @@ appearance = page("PageAppearance", [
 ], [
     hdr("HeaderFiltering"),
     opt("BlurSharpness", 2.5, "fVSBlurSharpness", "Shadows:fBlurSharpness", 40, scale=(0, 5, 0, 200)),
+    opt("SoftShadows", 5, "iVSSoftShadows", "Shadows:bSoftShadows", 1),
     opt("PenumbraAngle", 2.5, "fVSPenumbraAngle", "Shadows:fPenumbraAngle", 1, scale=(2, 0.05, 0, 5)),
     opt("PenumbraMaxPx", 2.5, "fVSPenumbraMaxPx", "Shadows:fPenumbraMaxPx", 24, scale=(0, 1, 4, 64)),
+    opt("PenumbraMinPx", 2.5, "fVSPenumbraMinPx", "Shadows:fPenumbraMinPx", 1.5, scale=(1, 0.1, 0.5, 4)),
     opt("Temporal", 2.5, "fVSTemporal", "Shadows:fTemporal", 0.9, scale=(2, 0.05, 0, 0.95)),
 ])
 

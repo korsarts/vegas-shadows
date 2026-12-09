@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 611
+			"version": 614
 		}
 	],
 	"submenus": {
@@ -36,7 +36,7 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "Version 0.6.11",
+					"title": "Version 0.6.14",
 					"type": 0,
 					"enable": 1
 				},
@@ -1271,6 +1271,19 @@
 					}
 				},
 				"6": {
+					"title": "$SoftShadows",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$SoftShadowsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSSoftShadows",
+							"configINI": "Shadows:bSoftShadows",
+							"default": 1
+						}
+					]
+				},
+				"8": {
 					"title": "$PenumbraAngle",
 					"type": 2.5,
 					"enable": 1,
@@ -1289,7 +1302,7 @@
 						"valueMax": 5
 					}
 				},
-				"8": {
+				"10": {
 					"title": "$PenumbraMaxPx",
 					"type": 2.5,
 					"enable": 1,
@@ -1308,7 +1321,26 @@
 						"valueMax": 64
 					}
 				},
-				"10": {
+				"12": {
+					"title": "$PenumbraMinPx",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$PenumbraMinPxMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSPenumbraMinPx",
+							"configINI": "Shadows:fPenumbraMinPx",
+							"default": 1.5
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.1,
+						"valueMin": 0.5,
+						"valueMax": 4
+					}
+				},
+				"14": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,
