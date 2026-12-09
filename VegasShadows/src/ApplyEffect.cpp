@@ -121,31 +121,41 @@ void ReleaseMaskTextures() {
 	spBlurTexture = nullptr;
 }
 
-bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf) {
+const char* FormatName(D3DFORMAT aeFormat) {
+	return aeFormat == D3DFMT_A16B16G16R16F ? "A16B16G16R16F" : (aeFormat == D3DFMT_G16R16F ? "G16R16F" : "?");
+}
+
+// Máscara, histórico e blur H em 4 canais (R luz, G viewZ/far, B raio da penumbra, D76); o blur V, lido pelo
+// Apply, fica em G16R16F.
+bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf, D3DFORMAT aeFormat) {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-	HRESULT hr = pDevice->CreateTexture(uiWidth, uiHeight, 1, D3DUSAGE_RENDERTARGET, D3DFMT_G16R16F,
-	                                    D3DPOOL_DEFAULT, &arTex, nullptr);
+	HRESULT hr = pDevice->CreateTexture(uiWidth, uiHeight, 1, D3DUSAGE_RENDERTARGET, aeFormat, D3DPOOL_DEFAULT,
+	                                    &arTex, nullptr);
 	if (SUCCEEDED(hr))
 		hr = arTex->GetSurfaceLevel(0, &arSurf);
 	if (FAILED(hr))
-		_MESSAGE("ERRO: não foi possível criar um RT %ux%u G16R16F (hr 0x%08X).", uiWidth, uiHeight, hr);
+		_MESSAGE("ERRO: não foi possível criar um RT %ux%u %s (hr 0x%08X).", uiWidth, uiHeight, FormatName(aeFormat),
+		         hr);
 	return SUCCEEDED(hr);
 }
 
 void CreateMaskTextures() {
 	ReleaseMaskTextures();
-	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurHTex, pBlurHSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
+	if (!CreateRT(pMaskTex, pMaskSurf, D3DFMT_A16B16G16R16F) || !CreateRT(pBlurHTex, pBlurHSurf, D3DFMT_A16B16G16R16F) ||
+	    !CreateRT(pBlurTex, pBlurSurf, D3DFMT_G16R16F)) {
 		ReleaseMaskTextures();
 		return;
 	}
 	pBlurTex->AddRef();  // a referência criada vai para o wrapper
 	spBlurTexture = BSD3DTexture::CreateObject(pBlurTex);
-	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, H %p, V %p; NiTexture do blur %p)", uiWidth, uiHeight,
+	_MESSAGE("Máscara e blur criados: %ux%u, máscara e H A16B16G16R16F, V G16R16F (%p, H %p, V %p; NiTexture do "
+	         "blur %p)", uiWidth, uiHeight,
 	         pMaskTex, pBlurHTex, pBlurTex, spBlurTexture.m_pObject);
 
 	// Sem o histórico a sombra continua, só sem o acúmulo temporal.
-	if (CreateRT(pHistTex[0], pHistSurf[0]) && CreateRT(pHistTex[1], pHistSurf[1])) {
-		_MESSAGE("Histórico do acúmulo temporal criado: 2 × %ux%u G16R16F (%p, %p)", uiWidth, uiHeight, pHistTex[0],
+	if (CreateRT(pHistTex[0], pHistSurf[0], D3DFMT_A16B16G16R16F) &&
+	    CreateRT(pHistTex[1], pHistSurf[1], D3DFMT_A16B16G16R16F)) {
+		_MESSAGE("Histórico do acúmulo temporal criado: 2 × %ux%u A16B16G16R16F (%p, %p)", uiWidth, uiHeight, pHistTex[0],
 		         pHistTex[1]);
 	}
 	else {

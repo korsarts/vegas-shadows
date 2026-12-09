@@ -3,6 +3,7 @@
 // rejeição binária acima de BlurParams2.x (estilo DepthBlur do VS, Effects/Includes/BlurDepth.hlsl) e
 // queda exponencial com a nitidez abaixo dela. Suaviza o PCF e os halos de MSAA sem vazar sombra entre
 // objetos de profundidades diferentes.
+// Canal B (raio da penumbra, D76): repassado do centro. O H grava em A16B16G16R16F; o V, em G16R16F, descarta.
 // Modos debug, só no pass V (o H só repassa): 4 = atlas inteiro (4 cascatas, 2x2) no quadrado
 // esquerdo da tela, 5 = máscara sem blur. O Apply só lê esta saída (luz em R, profundidade linear
 // em G), por isso a visualização sai daqui.
@@ -22,8 +23,8 @@ static const float Weights[4] = { 0.3125f, 0.234375f, 0.09375f, 0.015625f };
 PixelOutput Main(PixelInput input) {
     PixelOutput output;
 
-    float2 center = tex2Dlod(MaskBuffer, float4(input.uv, 0, 0)).rg;
-    output.color = float4(center.r, center.g, 0.0f, 1.0f);
+    float3 center = tex2Dlod(MaskBuffer, float4(input.uv, 0, 0)).rgb;
+    output.color = float4(center.r, center.g, center.b, 1.0f);
 
     bool final = BlurParams.w > 0.5f;
     if (DebugParams.x == 4.0f || DebugParams.x == 5.0f || DebugParams.x >= 9.0f) {

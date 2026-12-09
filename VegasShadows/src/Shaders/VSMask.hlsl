@@ -1,4 +1,5 @@
-// Pass manual 1: máscara de sombra (R = luz, 1 = sem sombra; G = depth linear / far).
+// Pass manual 1: máscara de sombra (R = luz, 1 = sem sombra; G = depth linear / far; B = raio da penumbra em
+// mundo, D76, por enquanto 0). Alvo A16B16G16R16F.
 // Reconstrói a posição a partir do INTZ, estima a normal por 3 amostras, escolhe a cascata pela
 // distância ao centro de cada esfera, desloca a posição pela normal (normal offset) e amostra o
 // retângulo da cascata no atlas com PCF 3x3 B-spline. Na faixa de transição mistura a cascata seguinte
