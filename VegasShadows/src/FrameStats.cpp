@@ -35,6 +35,7 @@ struct Counters {
 	// Sombra: somas por frame (médias no log) e último estado do sol.
 	uint32_t uiShadowFrames;
 	uint32_t uiShadowValid;
+	uint32_t uiSplitReason[kSplit_Count];  // divisão 0/1 (D78): frames válidos por motivo (kSplit_Active = ligada)
 	uint64_t ullCells, ullRefs, ullRefsCulled, ullNodes, ullSmall, ullGeometry, ullDrawn;
 	uint64_t ullRejected[CasterWalk::kReject_Count];
 	uint64_t ullPerCascade[kCascadeCount];
@@ -439,13 +440,17 @@ void FlushIfDue(uint32_t auiFrame) {
 		         ob[0] / n, ob[1] / n, ob[2] / n, ob[3] / n, ob[4] / n, ob[5] / n, ob[6] / n, ob[7] / n, ob[11] / n, ob[8] / n,
 		         ob[9] / n, ob[10] / n, rb[0] / n, rb[1] / n, rb[2] / n, rb[3] / n, rb[4] / n, rb[5] / n);
 		_MESSAGE("[sol] %s real (%.3f, %.3f, %.3f) -> usada (%.3f, %.3f, %.3f) | dayLight %.2f fade %.2f horizonte %.2f força %.2f | céu (%.2f, %.2f, %.2f)"
-		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | centro 1-3 %s | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f",
+		         " | névoa %.0f-%.0f pot %.2f | FOV ×%.2f | centro 1-3 %s | raios %.0f / %.0f / %.0f / %.0f | texels %.2f / %.2f / %.2f / %.2f"
+		         " | divisão 0/1 X %.0f, faixa z0 %.0f, frames: ativa %u, opção %u, tipo %u, esfera %u, sol %u, margem %u",
 		         f.bMoon ? "lua" : "sol", f.kRawSunDir.x, f.kRawSunDir.y, f.kRawSunDir.z,
 		         f.kSunDir.x, f.kSunDir.y, f.kSunDir.z, f.fDayLight, f.fFade, f.fHorizonFade, f.fStrength,
 		         f.kSkyColor.r, f.kSkyColor.g, f.kSkyColor.b, f.fFogStart, f.fFogEnd, f.fFogPower, f.fFovFactor,
 		         f.kCascades[1].bCameraCentered ? "câmera" : "direção", f.kCascades[0].fRadius,
 		         f.kCascades[1].fRadius, f.kCascades[2].fRadius, f.kCascades[3].fRadius, f.kCascades[0].fTexelWorld,
-		         f.kCascades[1].fTexelWorld, f.kCascades[2].fTexelWorld, f.kCascades[3].fTexelWorld);
+		         f.kCascades[1].fTexelWorld, f.kCascades[2].fTexelWorld, f.kCascades[3].fTexelWorld, f.fNearSplitX,
+		         f.kCascades[0].fDepthRange, c.uiSplitReason[kSplit_Active], c.uiSplitReason[kSplit_Option],
+		         c.uiSplitReason[kSplit_Type], c.uiSplitReason[kSplit_Sphere], c.uiSplitReason[kSplit_Sun],
+		         c.uiSplitReason[kSplit_Margin]);
 		LARGE_INTEGER kNow, kFreq;
 		QueryPerformanceCounter(&kNow);
 		QueryPerformanceFrequency(&kFreq);
@@ -516,6 +521,7 @@ void OnShadow(const ShadowFrame& arFrame, const CasterWalk::Stats& arStats, uint
 	if (!arFrame.bValid)
 		return;
 	c.uiShadowValid++;
+	c.uiSplitReason[arFrame.ucSplitReason < kSplit_Count ? arFrame.ucSplitReason : uint8_t(kSplit_Option)]++;
 	c.dClearCpuMs += arAtlas.fClearCpuMs;
 	for (uint32_t p = 0; p < kAtlasPasses; p++) {
 		c.dPassCpuMs[p]   += arAtlas.fPassCpuMs[p];

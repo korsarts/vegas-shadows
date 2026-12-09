@@ -37,7 +37,7 @@ VertexOutput Main(VertexData vertex) {
                      vertex.weights.z * SkinPoint(idx.z, pos) + w3 * SkinPoint(idx.w, pos);
     float4 clip = mul(float4(skinned, 1.0f), ViewProj);
     output.depth = clip.zw;    // z verdadeiro (D77)
-    clip.z = RasterZ(clip.z);  // como em VSShadowMap.hlsl
+    clip.z = AtlasRasterZ(clip.z);  // como em VSShadowMap.hlsl
     output.position = clip;
     output.uv = vertex.uv;
     return output;

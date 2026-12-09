@@ -25,7 +25,7 @@ VertexOutput Main(VertexData vertex) {
     float4 pos = mul(float4(vertex.position.xyz, 1.0f), World);
     pos = mul(pos, ViewProj);
     output.depth = pos.zw;   // z verdadeiro (D77)
-    pos.z = RasterZ(pos.z);  // como em VSShadowMap.hlsl
+    pos.z = AtlasRasterZ(pos.z);  // como em VSShadowMap.hlsl
     output.position = pos;
     output.uv = vertex.uv;
     return output;

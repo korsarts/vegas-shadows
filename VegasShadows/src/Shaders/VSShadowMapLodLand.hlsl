@@ -36,7 +36,7 @@ VertexOutput Main(VertexData vertex) {
 
     pos = mul(mul(pos, World), ViewProj);
     output.depth = pos.zw;   // z verdadeiro: cordilheiras entre o sol e a cascata ficam negativas (D77)
-    pos.z = RasterZ(pos.z);  // como em VSShadowMap.hlsl
+    pos.z = AtlasRasterZ(pos.z);  // como em VSShadowMap.hlsl
     output.position = pos;
     return output;
 }

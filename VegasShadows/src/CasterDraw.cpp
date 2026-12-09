@@ -32,7 +32,11 @@ constexpr uint32_t kDrawShape  = 0xE745A0;  // NiDX9Renderer: desenha um NiTriSh
 constexpr uint32_t kDrawStrips = 0xE74840;  // idem para NiTriStrips
 constexpr uint32_t kDrawPartition = 0xE6D310;  // NiDX9Renderer: desenha uma partição skinned já ligada
 constexpr uint32_t kMaxBones   = 40;        // por partição: c9..c128 (3 registradores por osso)
-constexpr uint32_t kSavedVSConsts = 9 + kMaxBones * 3;  // c0-c3 world, c4-c7 viewproj, c9+ ossos ou folhas
+// Modo do depth do atlas (D78), logo depois dos ossos: (1, 0) aplica o RasterZ (D77), (0, 1) rasteriza o z verdadeiro
+// (divisão 0/1 na cascata 0). Tem que bater com RasterParams em Shaders/ShadowDepth.hlsli (c129).
+constexpr uint32_t kRasterReg  = 9 + kMaxBones * 3;
+static_assert(kRasterReg == 129);
+constexpr uint32_t kSavedVSConsts = kRasterReg + 1;  // c0-c3 world, c4-c7 viewproj, c9+ ossos ou folhas, c129 modo do depth
 
 // Folhas SpeedTree (layout próprio, dentro da faixa salva; o VS usa c63-c130): c9 right, c10 up (eixos de
 // billboard no espaço do modelo), c11 rock, c12 rustle, c13-c28 matrizes de vento, c29-c76 leafBase.
@@ -474,13 +478,16 @@ uint32_t Draw(const Batch* apBatches, uint32_t auiCount, const ShadowFrame& arFr
 	D3DXVECTOR3 kBillboardRight, kBillboardUp;
 	BillboardAxes(arSunDir, kBillboardRight, kBillboardUp);
 
-	// Viewport, viewproj (c4) e slope-scaled bias (PS c0, todos os PS do atlas) do lote. Ortho de 2R em xy e z:
+	// Viewport, viewproj (c4), modo do depth (c129) e slope-scaled bias (PS c0, todos os PS do atlas) do lote. Ortho de 2R em xy e z:
 	// 1 texel numa rampa de 45° varia 1/res em clip z; teto em tan θ = 8.
 	auto SetBatch = [&](const Batch& arBatch) {
 		pDevice->SetViewport(&arBatch.kViewport);
 		pDevice->SetVertexShaderConstantF(4, reinterpret_cast<const float*>(arBatch.pViewProj), 4);
+		const float fRaster[4] = { arBatch.bTrueZ ? 0.0f : 1.0f, arBatch.bTrueZ ? 1.0f : 0.0f, 0.0f, 0.0f };
+		pDevice->SetVertexShaderConstantF(kRasterReg, fRaster, 1);
+		// Com a faixa de z maior que 2R (olho recuado, D78), a mesma rampa varia menos em clip z: o teto escala junto.
 		const float fRes = float(arBatch.kViewport.Width ? arBatch.kViewport.Width : 1);
-		const float fSlopeBias[4] = { fmaxf(Settings::fSlopeBias.Float(), 0.0f), 8.0f / fRes, 0.0f, 0.0f };
+		const float fSlopeBias[4] = { fmaxf(Settings::fSlopeBias.Float(), 0.0f), 8.0f / fRes * arBatch.fDepthScale, 0.0f, 0.0f };
 		pDevice->SetPixelShaderConstantF(0, fSlopeBias, 1);
 	};
 	// Percorre os lotes e chama afnDraw para os casters aceitos por afnWant, ligando o lote só se houver algum.

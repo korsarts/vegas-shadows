@@ -31,7 +31,7 @@ extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting uDumpPlayer; // iVSDumpPlayer: no próximo frame, 1 = árvore do jogador (v0.4 passo 1), 2 = pose de 1ª pessoa e sonda (passo 3a); só console
 extern CustomGameSetting bFrameStats; // iVSFrameStats
-extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo
+extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo, bit 4 = sem a divisão 0/1 (D78)
 
 // Sombra. Todas ajustáveis ao vivo; a resolução recria o atlas no próximo frame.
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
@@ -141,6 +141,7 @@ inline uint32_t CascadeRes(uint32_t auiCascade) { return ClampCascadeRes(uCascad
 enum DebugSkip : uint32_t {
 	kSkip_Casters = 1,  // o hook limpa o atlas mas não desenha os casters
 	kSkip_Effect  = 2,  // o efeito fica inativo (o hook continua desenhando o atlas)
+	kSkip_NearSplit = 4,  // A/B da divisão entre as cascatas 0 e 1 (D78): a cascata 0 volta a ter todos os casters (D77)
 };
 inline bool Skip(uint32_t auiBit) { return (uDebugSkip.UInt() & auiBit) != 0; }
 inline uint32_t DumpStage() { return uDump.UInt(); }

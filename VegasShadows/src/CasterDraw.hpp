@@ -24,6 +24,8 @@ struct Batch {
 	const std::vector<CasterWalk::Caster>* pCasters;
 	const D3DXMATRIX*               pViewProj;
 	D3DVIEWPORT9                    kViewport;
+	bool                            bTrueZ      = false;  // z verdadeiro sem RasterZ: cascata 0 com a divisão 0/1 (D78)
+	float                           fDepthScale = 1.0f;   // 2R / faixa de z da cascata (teto do slope bias)
 };
 
 // Passes do desenho, na ordem (cada um percorre todos os lotes). O tempo de GPU de cada um vai no segmento

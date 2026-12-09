@@ -14,3 +14,15 @@ float RasterZ(float z) {
     float behind = kRasterEpsilon / (1.0f - min(z, 0.0f));
     return z >= 0.0f ? front : behind;
 }
+
+#ifdef VS
+// Modo do depth por lote (D78): (1, 0) aplica o RasterZ; (0, 1) rasteriza o z verdadeiro, e o clipping corta o que passa
+// do near (cascata 0 com a divisão 0/1: os casters além de X ficam para a cascata 1). O registrador vem logo depois dos
+// ossos do skinned e acompanha kRasterReg em CasterDraw.cpp. Dois produtos por 0 ou 1 são exatos; o lerp virava
+// z + x·(RasterZ − z) e perdia os bits do RasterZ pequeno dos casters muito antes do near (revisão da 0.6.12).
+float4 RasterParams : register(c129);
+
+float AtlasRasterZ(float z) {
+    return RasterZ(z) * RasterParams.x + z * RasterParams.y;
+}
+#endif

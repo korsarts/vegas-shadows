@@ -7,6 +7,9 @@
 // Raio da penumbra: o PCF guarda a média ponderada de (depth − stored) dos taps em sombra; vezes a profundidade da
 // cascata (2R, projeção ortográfica linear) dá a distância receptor→oclusor d, e r = d · tan(α/2). O atlas guarda o z
 // verdadeiro (D77), então d sai certo para os casters antes do near da cascata.
+// Divisão 0/1 (D78): com SplitParams.y = 1, a cascata 0 guarda só os casters até X à frente da fatia dela. No receptor da
+// cascata 0, a cascata 1 entra com os taps cujo z é menor que SplitParams.x (os casters que a 0 cortou): luz = mínimo das
+// duas, e o raio vem da 0 quando ela tem oclusor. Com a 0 toda em sombra (e fora da transição), a 1 não é lida.
 // Referências: VS hlsl/NewVegas/Effects/SunShadows.fx.hlsl:152-274, Shaders/Includes/Shadow.hlsl:63-64, :415-600.
 
 #include "Common.hlsli"
@@ -33,6 +36,10 @@ float4 CascadeDarkness : register(c32);           // multiplicador da escuridão
 float4 CascadeRect[4] : register(c33);            // c33-c36: retângulo da cascata no atlas, xy = canto em UV, zw = tamanho em UV (D55)
 float4 CascadeDepthRange : register(c37);         // x..w = 2·raio das cascatas 0..3: faixa de z da ortográfica, em unidades (D76)
 float4 PenumbraParams : register(c38);            // x = tan(α/2) (0 = B sempre 0), y = teto de d em unidades, zw livres (D76)
+float4 SplitParams : register(c39);               // x = near da cascata 0 no z da cascata 1 (com margem), y = 1 divisão 0/1 ativa,
+                                                  // z = escala do bias da cascata 0 (2R / faixa de z), w livre (D78)
+
+static const float kNoSplit = 1e30f;              // zFar das amostras sem divisão: todo tap conta
 
 float3 ReconstructPosition(float2 uv, float depth) {
     float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f);
@@ -68,8 +75,10 @@ float3 ReconstructNormal(float2 uv, float3 center, float centerZ) {
 }
 
 // PCF 3x3 com pesos B-spline quadrática, preso ao retângulo da cascata. blockerDz: média ponderada de
-// (depth − stored) nos taps em sombra, em z da cascata (0 se nenhum tap está em sombra).
-float ShadowPCF3x3(float2 uv, float depth, float4 rect, out float blockerDz) {
+// (depth − stored) nos taps em sombra, em z da cascata (0 se nenhum tap está em sombra). litFar e blockerDzFar: o mesmo
+// contando só os taps com stored < zFar (D78; com zFar = kNoSplit, iguais aos de cima).
+float ShadowPCF3x3(float2 uv, float depth, float4 rect, float zFar, out float blockerDz, out float litFar,
+                   out float blockerDzFar) {
     float2 texW = AtlasData.xy;
     float2 uvLo = rect.xy + texW * 0.5f;
     float2 uvHi = rect.xy + rect.zw - texW * 0.5f;
@@ -83,6 +92,9 @@ float ShadowPCF3x3(float2 uv, float depth, float4 rect, out float blockerDz) {
     float lit = 0.0f;
     float dzSum = 0.0f;
     float occW = 0.0f;
+    float litF = 0.0f;
+    float dzSumF = 0.0f;
+    float occWF = 0.0f;
     [unroll] for (int y = 0; y < 3; y++) {
         [unroll] for (int x = 0; x < 3; x++) {
             float2 tapUV = clamp((c + float2(x - 1, y - 1) + 0.5f) * texW, uvLo, uvHi);
@@ -92,9 +104,15 @@ float ShadowPCF3x3(float2 uv, float depth, float4 rect, out float blockerDz) {
             lit += (1.0f - occ) * w;
             dzSum += occ * w * (depth - stored);
             occW += occ * w;
+            float occF = stored < zFar ? occ : 0.0f;
+            litF += (1.0f - occF) * w;
+            dzSumF += occF * w * (depth - stored);
+            occWF += occF * w;
         }
     }
     blockerDz = occW > 0.0f ? dzSum / max(occW, 1e-6f) : 0.0f;
+    litFar = litF;
+    blockerDzFar = occWF > 0.0f ? dzSumF / max(occWF, 1e-6f) : 0.0f;
     return lit;
 }
 
@@ -107,19 +125,27 @@ float4 CascadeRectOf(float i) {
 }
 
 // Luz (0..1) da cascata i no ponto pos + normal·offset; -1 se o ponto cai fora do retângulo dela.
-// dist: distância receptor→oclusor em unidades (0 sem oclusor ou fora do retângulo).
-float SampleCascade(float3 pos, float3 normal, float offset, float i, out float dist) {
+// dist: distância receptor→oclusor em unidades (0 sem oclusor ou fora do retângulo). litFar e distFar: o mesmo só com os
+// taps de z menor que zFar (D78); fora do retângulo, 1 e 0.
+float SampleCascade(float3 pos, float3 normal, float offset, float i, float zFar, out float dist, out float litFar,
+                    out float distFar) {
     dist = 0.0f;
+    litFar = 1.0f;
+    distFar = 0.0f;
     float3 posL = pos + normal * offset;
     float4 clip = mul(float4(posL, 1.0f), CascadeMatrix(i));
     float2 uv01 = float2(clip.x * 0.5f + 0.5f, 0.5f - clip.y * 0.5f);
     if (any(uv01 < 0.0f) || any(uv01 > 1.0f) || clip.z > 1.0f)
         return -1.0f;
     float4 rect = CascadeRectOf(i);
-    float blockerDz;
-    float lit = ShadowPCF3x3(rect.xy + uv01 * rect.zw, clip.z - AtlasData.z, rect, blockerDz);
     float4 pick = float4(i == 0.0f, i == 1.0f, i == 2.0f, i == 3.0f);
-    dist = blockerDz * dot(CascadeDepthRange, pick);
+    // Bias em clip z; na cascata 0 escalado pela faixa de z (olho recuado, D78) para valer as mesmas unidades do mundo.
+    float bias = AtlasData.z * (i == 0.0f ? SplitParams.z : 1.0f);
+    float blockerDz, blockerDzFar;
+    float lit = ShadowPCF3x3(rect.xy + uv01 * rect.zw, clip.z - bias, rect, zFar, blockerDz, litFar, blockerDzFar);
+    float range = dot(CascadeDepthRange, pick);
+    dist = blockerDz * range;
+    distFar = blockerDzFar * range;
     return lit;
 }
 
@@ -190,21 +216,36 @@ float SunLight(float2 uv, float3 pos, float viewZ, out float cascade, out float 
     if (cascade > 2.5f) {
         // Última cascata: sem fade na borda da esfera (ela anda com a câmera). A esfera contém a
         // fatia inteira, então o fim do alcance fica por conta do fade pela distância em Main.
-        float lit = SampleCascade(pos, normal, offset0 * slope, cascade, blockerDist);
+        float litFarUnused, distFarUnused;
+        float lit = SampleCascade(pos, normal, offset0 * slope, cascade, kNoSplit, blockerDist, litFarUnused, distFarUnused);
         return lerp(backLight, lit < 0.0f ? 1.0f : lit, facing);
     }
 
     // Cada cascata com o próprio offset: com o offset da anterior, a seguinte trazia a acne dela
     // para a faixa de transição (12º teste).
     float offset1 = dot(NormalOffset, pick.wxyz);  // cascata seguinte
-    float d0;
-    float lit0 = SampleCascade(pos, normal, offset0 * slope, cascade, d0);
+    bool split = cascade < 0.5f && SplitParams.y > 0.5f;
+    float d0, lit0Far, d0Far;
+    float lit0 = SampleCascade(pos, normal, offset0 * slope, cascade, kNoSplit, d0, lit0Far, d0Far);
     lit0 = lit0 < 0.0f ? 1.0f : lit0;
+    // A cascata seguinte entra na faixa de transição e, com a divisão 0/1, onde a 0 não está toda em sombra.
+    if (!(blend > 0.0f || (split && lit0 > 1e-3f))) {
+        blockerDist = d0;
+        return lerp(backLight, lit0, facing);
+    }
+    // Um PCF só da cascata 1 serve às duas coisas: o lit completo para a faixa e o lit dos casters antes do plano.
+    float d1, lit1Far, d1Far;
+    float lit1 = SampleCascade(pos, normal, offset1 * slope, cascade + 1.0f, split ? SplitParams.x : kNoSplit, d1,
+                               lit1Far, d1Far);
+    if (split) {
+        // Divisão 0/1 (D78): sem lacuna nem dupla contagem no mesmo raio do sol, então o mínimo junta as duas. O raio é o
+        // do caster perto quando a 0 tem oclusor (d0 > 0 só com algum tap em sombra); senão, o do distante.
+        d0 = d0 > 0.0f ? d0 : d1Far;
+        lit0 = min(lit0, lit1Far);
+    }
     blockerDist = d0;
     if (blend <= 0.0f)
         return lerp(backLight, lit0, facing);
-    float d1;
-    float lit1 = SampleCascade(pos, normal, offset1 * slope, cascade + 1.0f, d1);
     darkBlend = lit1 < 0.0f ? 0.0f : blend;
     // Média pesada pela oclusão de cada amostra e pelo blend: com max(d0, d1), um oclusor só da cascata seguinte
     // dava o raio inteiro já no começo da faixa, com a luz quase sem mudar (revisão da 0.6.11).

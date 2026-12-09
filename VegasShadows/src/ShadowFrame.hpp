@@ -57,12 +57,24 @@ struct ShadowCascade {
 	float      fCenter[3]  = {};      // centro da esfera, relativo à câmera
 	float      fRadius     = 0.0f;
 	float      fTexelWorld = 0.0f;    // tamanho de um texel em unidades do jogo
+	float      fDepthRange = 0.0f;    // faixa de z da ortográfica (unidades): 2·raio, mais o recuo X do olho na cascata 0 (D78)
 	float      fSliceNear  = 0.0f;    // fatia do frustum coberta (distância à câmera)
 	float      fSliceFar   = 0.0f;
 	bool       bCameraCentered = false;  // esfera centrada na câmera (v0.2, passo 3): a transição da máscara vale em toda a volta
 	NiPoint3   kCamPos     = { 0.0f, 0.0f, 0.0f };  // câmera do hook quando a cascata foi desenhada (D39)
 	NiPoint3   kSunDir     = { 0.0f, 0.0f, 1.0f };  // sol com que ela foi desenhada (D39)
 	CasterView kView;                                 // vista do frame em que ela foi desenhada (v0.5, D65)
+};
+
+// Motivo da divisão 0/1 estar ligada ou não neste frame (D78), para o log.
+enum NearSplitReason : uint8_t {
+	kSplit_Active = 0,
+	kSplit_Option,   // α = 0, iVSCascadeCenter 0, iVSDebugSkip 4 ou sem sombra
+	kSplit_Type,     // um tipo de caster vai só até a cascata 0
+	kSplit_Sphere,   // a esfera da cascata 1 usada não contém a da 0
+	kSplit_Sun,      // sol da cascata 1 usada diferente do da 0
+	kSplit_Margin,   // margem do plano grande demais diante de X
+	kSplit_Count
 };
 
 struct ShadowFrame {
@@ -88,6 +100,15 @@ struct ShadowFrame {
 	float         fFovFactor   = 1.0f;                  // raio × tan(FOV padrão / 2) / tan(FOV atual / 2)
 	CasterView    kView;                                // vista deste frame (v0.5): copiada nas cascatas desenhadas
 	uint32_t      uiCascadeRes[kCascadeCount] = {};     // lado de cada cascata no atlas (D55)
+
+	// Divisão entre as cascatas 0 e 1 (D78): a 0 guarda só os casters até X à frente da fatia dela (olho recuado X, z
+	// verdadeiro sem RasterZ, clipping no near) e a cascata 1 dá o oclusor distante na máscara (taps com z < fSplitZ1).
+	// fNearSplitX > 0 sempre que a configuração permite (o olho recua mesmo no fallback); bNearSplit é a decisão do
+	// frame, tomada no hook com a cascata 1 que a máscara vai usar.
+	float         fNearSplitX   = 0.0f;
+	bool          bNearSplit    = false;
+	float         fSplitZ1      = 0.0f;   // near da cascata 0 no z verdadeiro da cascata 1, com a margem
+	uint8_t       ucSplitReason = 0;      // NearSplitReason
 
 	// LOD de terreno (lidos no hook, finitos): área carregada relativa a kCamPos, com a meia-extensão
 	// menos 15 (VS RenderPass.cpp:719-723), e o fLODLandDrop do jogo. Extensão 0 = sem drop.

@@ -58,7 +58,7 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts     = 39;
+constexpr uint32_t kMaskConsts     = 40;
 constexpr uint32_t kTemporalConsts = 11;
 constexpr uint32_t kBlurConsts     = 4;
 constexpr uint32_t kApplyConsts = 10;
@@ -508,11 +508,18 @@ public:
 		for (uint32_t i = 0; i < kCascadeCount; i++)  // c33-c36
 			SetReg(m, 33 + i, float(kLayout.uiX[i]) * fInvW, float(kLayout.uiY[i]) * fInvH, float(kLayout.uiRes[i]) * fInvW,
 			       float(kLayout.uiRes[i]) * fInvH);
-		// Penumbra (D76): faixa de z da ortográfica de cada cascata (0 a 2R, Cascades.cpp) e r = d · tan(α/2).
-		SetReg(m, 37, 2.0f * kFrame.kCascades[0].fRadius, 2.0f * kFrame.kCascades[1].fRadius,
-		       2.0f * kFrame.kCascades[2].fRadius, 2.0f * kFrame.kCascades[3].fRadius);
+		// Penumbra (D76): faixa de z da ortográfica de cada cascata (0 a 2R, mais o recuo X na cascata 0, D78) e
+		// r = d · tan(α/2).
+		SetReg(m, 37, kFrame.kCascades[0].fDepthRange, kFrame.kCascades[1].fDepthRange, kFrame.kCascades[2].fDepthRange,
+		       kFrame.kCascades[3].fDepthRange);
 		const float fTanHalf = bShadow ? tanf(Settings::PenumbraAngle() * 0.5f * (3.14159265f / 180.0f)) : 0.0f;
 		SetReg(m, 38, fTanHalf, kPenumbraMaxDist, 0.0f, 0.0f);
+		// Divisão 0/1 (D78): c39 = (near da cascata 0 no z da cascata 1, 1 = ativa, escala do bias da cascata 0, 0). O bias
+		// do atlas é em clip z; com a faixa da cascata 0 maior que 2R, a escala o mantém nas mesmas unidades do mundo.
+		const ShadowCascade& c0 = kFrame.kCascades[0];
+		const float fBiasScale0 = c0.fDepthRange > 0.0f ? fminf(2.0f * c0.fRadius / c0.fDepthRange, 1.0f) : 1.0f;
+		const bool  bSplit      = bShadow && kFrame.bNearSplit;
+		SetReg(m, 39, bSplit ? kFrame.fSplitZ1 : 0.0f, bSplit ? 1.0f : 0.0f, fBiasScale0, 0.0f);
 
 		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
 		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).

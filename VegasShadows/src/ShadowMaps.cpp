@@ -58,6 +58,11 @@ constexpr float    kSunJumpCos  = 0.99985f;  // cos 1°
 constexpr float    kStaleSunCos = 0.99996f;  // cos 0,5°
 // Camada estática (v0.2, passo 5): vive mais que uma cascata guardada, então o limite do sol é menor.
 constexpr float    kLayerSunCos = 0.9999905f;  // cos 0,25°
+// Divisão 0/1 (D78): sol da cascata 1 usada até 1° do da 0. A margem do plano, em texels da cascata 1, cobre o slope bias
+// gravado no atlas (k · teto de 8 texels, CasterDraw) mais 2 texels; no máximo metade do recuo X, para o receptor da
+// cascata 0 nunca contar como oclusor na 1. O piso de X (Cascades) é o dobro dela mais 4 texels.
+constexpr float    kSplitSunCos       = 0.99985f;  // cos 1°
+float SplitMarginTexels() { return 8.0f * fminf(fmaxf(Settings::fSlopeBias.Float(), 0.0f), 16.0f) + 2.0f; }
 
 CasterWalk::CasterLists kCasters;
 CasterWalk::CasterLists kLayerCasters;  // estáticos das camadas redesenhadas (v0.2, passo 5)
@@ -171,6 +176,59 @@ void MakeBatch(const ShadowFrame& arFrame, uint32_t i, const std::vector<CasterW
 	arBatch.pCasters  = &arCasters;
 	arBatch.pViewProj = &arViewProj;
 	arBatch.kViewport = { kLayout.uiX[i], kLayout.uiY[i], kLayout.uiRes[i], kLayout.uiRes[i], 0.0f, 1.0f };
+	// Divisão 0/1 (D78): a cascata 0 sem RasterZ (o clipping corta o que passa do near). A faixa de z maior que 2r
+	// encolhe a variação de clip z por texel; o teto do slope bias acompanha.
+	arBatch.bTrueZ      = i == 0 && arFrame.bNearSplit;
+	arBatch.fDepthScale = c.fDepthRange > 0.0f ? fminf(2.0f * c.fRadius / c.fDepthRange, 1.0f) : 1.0f;
+}
+
+// Divisão entre as cascatas 0 e 1 neste frame (D78). arC1: a cascata 1 que a máscara vai usar (nova, guardada ou
+// congelada). Liga só se a cascata 0 tem o olho recuado (fNearSplitX > 0), o sol das duas é quase o mesmo, a esfera da
+// 1 contém a da 0 e a margem cabe no recuo. fSplitZ1: o plano near da cascata 0 (que passa pelo olho dela, normal ao
+// sol) no z verdadeiro da cascata 1, mais a margem: os taps da 1 antes dele são os casters que a 0 cortou. A margem
+// vai para o lado da cascata 1, porque a sobreposição só repete o caster nas duas (min na máscara) e a lacuna o apagaria.
+void DecideNearSplit(ShadowFrame& arNew, const ShadowCascade& arC1) {
+	arNew.bNearSplit = false;
+	arNew.fSplitZ1   = 0.0f;
+	if (!(arNew.fNearSplitX > 0.0f)) {
+		if (arNew.ucSplitReason == kSplit_Active)
+			arNew.ucSplitReason = kSplit_Option;
+		return;
+	}
+	const ShadowCascade& c0 = arNew.kCascades[0];
+	const float fSunDot = c0.kSunDir.x * arC1.kSunDir.x + c0.kSunDir.y * arC1.kSunDir.y + c0.kSunDir.z * arC1.kSunDir.z;
+	if (!(fSunDot >= kSplitSunCos)) {
+		arNew.ucSplitReason = kSplit_Sun;
+		return;
+	}
+	// Centros no mundo (relativo à câmera de cada cascata + a câmera).
+	const D3DXVECTOR3 kC0(c0.fCenter[0] + c0.kCamPos.x, c0.fCenter[1] + c0.kCamPos.y, c0.fCenter[2] + c0.kCamPos.z);
+	const D3DXVECTOR3 kC1(arC1.fCenter[0] + arC1.kCamPos.x, arC1.fCenter[1] + arC1.kCamPos.y, arC1.fCenter[2] + arC1.kCamPos.z);
+	const D3DXVECTOR3 kD = kC1 - kC0;
+	if (!(D3DXVec3Length(&kD) + c0.fRadius <= arC1.fRadius) || !(arC1.fDepthRange > 0.0f)) {
+		arNew.ucSplitReason = kSplit_Sphere;
+		return;
+	}
+	const float fSin    = sqrtf(fmaxf(1.0f - fSunDot * fSunDot, 0.0f));
+	const float fMargin = SplitMarginTexels() * arC1.fTexelWorld + 2.0f * c0.fRadius * fSin;
+	if (!(fMargin <= 0.5f * arNew.fNearSplitX)) {
+		arNew.ucSplitReason = kSplit_Margin;
+		return;
+	}
+	// Olho da cascata 0 no mundo, relativo à câmera da cascata 1.
+	const float fEye = c0.fRadius + arNew.fNearSplitX;
+	const D3DXVECTOR3 kEye(kC0.x + c0.kSunDir.x * fEye - arC1.kCamPos.x, kC0.y + c0.kSunDir.y * fEye - arC1.kCamPos.y,
+	                       kC0.z + c0.kSunDir.z * fEye - arC1.kCamPos.z);
+	D3DXVECTOR4 kClip;
+	D3DXVec3Transform(&kClip, &kEye, &arC1.kViewProj);
+	const float fZ = kClip.z + fMargin / arC1.fDepthRange;  // ortográfica: w = 1
+	if (!std::isfinite(fZ)) {
+		arNew.ucSplitReason = kSplit_Sphere;
+		return;
+	}
+	arNew.bNearSplit    = true;
+	arNew.fSplitZ1      = fZ;
+	arNew.ucSplitReason = kSplit_Active;
 }
 
 // Liga o atlas, limpa em branco (= longe) os quadrantes de auiMask, desenha neles as cascatas e restaura
@@ -187,7 +245,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 	IDirect3DSurface9* pOldRT[4] = {};
 	IDirect3DSurface9* pOldDepth = nullptr;
 	D3DVIEWPORT9       kOldViewport;
-	DWORD              dwOldScissor = 0, dwOldColorWrite = 0;
+	DWORD              dwOldScissor = 0, dwOldColorWrite = 0, dwOldClipping = TRUE;
 
 	for (DWORD i = 0; i < 4; i++)
 		pDevice->GetRenderTarget(i, &pOldRT[i]);  // falha (nullptr) nos slots vazios
@@ -196,12 +254,15 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 	RECT kOldScissorRect;  // SetRenderTarget reseta viewport e scissor
 	pDevice->GetScissorRect(&kOldScissorRect);
 	pDevice->GetRenderState(D3DRS_SCISSORTESTENABLE, &dwOldScissor);
+	pDevice->GetRenderState(D3DRS_CLIPPING, &dwOldClipping);
 	pDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &dwOldColorWrite);
 
 	for (DWORD i = 1; i < 4; i++)
 		if (pOldRT[i])
 			pDevice->SetRenderTarget(i, nullptr);
 	BSRenderState::SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE, BSRSL_NONE);
+	// A cascata 0 com a divisão 0/1 (D78) depende do clipping em z < 0 para cortar os casters além de X.
+	BSRenderState::SetRenderState(D3DRS_CLIPPING, TRUE, BSRSL_NONE);
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, 0xF, BSRSL_NONE);
 
 	constexpr DWORD kClearFlags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL;
@@ -308,6 +369,7 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 
 	BSRenderState::SetRenderState(D3DRS_COLORWRITEENABLE, dwOldColorWrite, BSRSL_NONE);
 	BSRenderState::SetRenderState(D3DRS_SCISSORTESTENABLE, dwOldScissor, BSRSL_NONE);
+	BSRenderState::SetRenderState(D3DRS_CLIPPING, dwOldClipping, BSRSL_NONE);
 	for (DWORD i = 0; i < 4; i++) {
 		if (i == 0 || pOldRT[i])
 			pDevice->SetRenderTarget(i, pOldRT[i]);
@@ -325,10 +387,12 @@ uint32_t DrawAtlas(const ShadowFrame& arFrame, uint32_t auiMask, uint32_t auiLay
 		_MESSAGE("Primeiro atlas com sombra (frame %u): %u desenhos, sol (%.3f, %.3f, %.3f), câmera (%.1f, %.1f, %.1f),"
 		         " FOV ×%.2f.", FrameStats::CurrentFrameID(), uiDrawn, arFrame.kSunDir.x, arFrame.kSunDir.y,
 		         arFrame.kSunDir.z, arFrame.kCamPos.x, arFrame.kCamPos.y, arFrame.kCamPos.z, arFrame.fFovFactor);
+		_MESSAGE("  divisão 0/1 (D78): %s, X %.0f, zSplit1 %.4f, motivo %u", arFrame.bNearSplit ? "ativa" : "desligada",
+		         arFrame.fNearSplitX, arFrame.fSplitZ1, uint32_t(arFrame.ucSplitReason));
 		for (uint32_t i = 0; i < kCascadeCount; i++) {
 			const ShadowCascade& c = arFrame.kCascades[i];
-			_MESSAGE("  cascata %u: fatia %.0f-%.0f, raio %.1f, %u texels, texel %.2f, %u casters (+%u na camada)", i,
-			         c.fSliceNear, c.fSliceFar, c.fRadius, arFrame.uiCascadeRes[i], c.fTexelWorld,
+			_MESSAGE("  cascata %u: fatia %.0f-%.0f, raio %.1f, faixa z %.1f, %u texels, texel %.2f, %u casters (+%u na camada)",
+			         i, c.fSliceNear, c.fSliceFar, c.fRadius, c.fDepthRange, arFrame.uiCascadeRes[i], c.fTexelWorld,
 			         uint32_t(kCasters[i].size()), uint32_t(kLayerCasters[i].size()));
 		}
 	}
@@ -368,9 +432,23 @@ bool PrepareFrame(ShadowFrame& arFrame) {
 	SceneGraph* pWorld  = TESMain::GetWorldSceneGraph();
 	NiCamera*   pCamera = pWorld ? pWorld->GetCamera() : nullptr;
 	const float fFov    = pWorld ? pWorld->fCurrentFOV : 0.0f;
+	// Divisão 0/1 (D78): só com a cascata 1 centrada na câmera (cobre a fatia 0), com α > 0, sem o A/B e com todos os
+	// tipos que fazem sombra na 0 também na 1 (um tipo só na 0 perderia a sombra dos casters além de X).
+	const bool  bCenter = Settings::uCascadeCenter.UInt() != 0;
+	const float fAngle  = Settings::PenumbraAngle();
+	bool bTypesOk = true;
+	for (uint32_t t = 0; t < Settings::kObj_Count; t++) {
+		const uint32_t uiTypeMask = Settings::TypeCascades(t);
+		if ((uiTypeMask & 1u) && !(uiTypeMask & 2u))
+			bTypesOk = false;
+	}
+	const bool bOptionOk = bCenter && fAngle > 0.0f && !Settings::Skip(Settings::kSkip_NearSplit);
+	arFrame.ucSplitReason = !bOptionOk ? kSplit_Option : (!bTypesOk ? kSplit_Type : kSplit_Active);
+	arFrame.bNearSplit    = false;
 	if (!Cascades::Compute(pCamera, fFov, Settings::fDistance.Float(), Settings::fCascadeLambda.Float(),
 	                       Settings::fNearCascade.Float(), Settings::fCascade1End.Float(), Settings::fCascade2End.Float(),
-	                       Settings::uCascadeCenter.UInt() != 0, Settings::fCasterMargin.Float(), kLayout.uiRes, arFrame))
+	                       bCenter, Settings::fCasterMargin.Float(), fAngle, bOptionOk && bTypesOk, 2.0f * SplitMarginTexels() + 4.0f,
+	                       kLayout.uiRes, arFrame))
 		return false;
 
 	ReadLodLand(arFrame);
@@ -574,6 +652,12 @@ void __fastcall UpdateOffscreenBuffersHook(void* apThis, void* /*edx*/) {
 				for (uint32_t i = 1; i < kCascadeCount; i++)
 					if (!(uiLayers & (1u << i)))
 						kNew.kCascades[i] = StaticCache::Frozen(i);
+			// Divisão 0/1 (D78), antes da travessia (LightBoxes corta o near da cascata 0) e com a cascata 1 que fica no
+			// g_kShadowFrame depois deste frame: a redesenhada (nova ou congelada recomposta) ou a guardada.
+			if (kNew.bValid)
+				DecideNearSplit(kNew, (uiMask & 2u) ? kNew.kCascades[1] : g_kShadowFrame.kCascades[1]);
+			else
+				kNew.bNearSplit = false;
 			// Vista do corte (v0.5, D65): a deste frame em todas as cascatas desenhadas (a congelada traz a câmera do
 			// desenho da camada); as guardadas ficam com a delas (kKept, abaixo). bCulled só depois da travessia.
 			const bool bCulling = Settings::bCasterCulling.Bool();

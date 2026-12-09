@@ -23,7 +23,7 @@ VertexOutput Main(VertexData vertex) {
     float4 pos = mul(float4(vertex.position.xyz, 1.0f), World);
     pos = mul(pos, ViewProj);
     output.depth = pos.zw;     // z verdadeiro: negativo entre o sol e o plano near (D77)
-    pos.z = RasterZ(pos.z);    // o D24 recebe o z comprimido (antes: pancaking em 0)
+    pos.z = AtlasRasterZ(pos.z);    // o D24 recebe o z comprimido (antes: pancaking em 0), ou o verdadeiro na cascata 0 com a divisão 0/1 (D78)
     output.position = pos;
     return output;
 }
