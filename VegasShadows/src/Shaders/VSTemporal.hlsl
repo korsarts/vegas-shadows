@@ -1,6 +1,7 @@
 // Pass manual 2: acúmulo temporal da máscara (D34). Reprojeta o histórico (saída deste pass no frame
 // anterior) pela posição reconstruída e pela viewproj anterior, e mistura com a máscara atual:
-//   R = lerp(atual, histórico preso ao mín/máx 3x3 da máscara atual, α),  G = depth linear / far atual.
+//   R = lerp(atual, histórico preso ao mín/máx 3x3 da máscara atual, α),  G = depth linear / far atual,
+//   B = raio da penumbra da máscara atual (passa direto, sem acúmulo; D76).
 // O atlas muda um pouco a cada frame (sol contínuo, cascatas andando com a câmera); o acúmulo
 // transforma a cintilação das bordas numa transição suave. Fica antes do blur: o histórico não é
 // borrado de novo a cada frame.
@@ -12,7 +13,7 @@
 
 #ifdef PS
 
-sampler2D MaskBuffer : register(s0);     // máscara atual: R = luz, G = viewZ / far
+sampler2D MaskBuffer : register(s0);     // máscara atual: R = luz, G = viewZ / far, B = raio da penumbra
 sampler2D HistoryBuffer : register(s1);  // saída deste pass no frame anterior (mesmo formato)
 
 float4 DepthParams : register(c0);                // (near, far, far - near, near * far)
@@ -36,11 +37,11 @@ float3 ReconstructPosition(float2 uv, float depth) {
 PixelOutput Main(PixelInput input) {
     PixelOutput output;
 
-    float2 center = tex2Dlod(MaskBuffer, float4(input.uv, 0, 0)).rg;
-    output.color = float4(center.r, center.g, 0.0f, 1.0f);
+    float3 center = tex2Dlod(MaskBuffer, float4(input.uv, 0, 0)).rgb;
+    output.color = float4(center.r, center.g, center.b, 1.0f);
 
     float mode = TemporalParams.z;
-    bool shadowMode = mode == 0.0f || mode == 5.0f || mode == 6.0f || mode == 7.0f || mode == 11.0f;
+    bool shadowMode = mode == 0.0f || mode == 5.0f || mode == 6.0f || mode == 7.0f || mode == 11.0f || mode == 12.0f;
     if (!shadowMode)
         return output;
     if (center.g > 0.999f || TemporalParams.w < 0.5f) {

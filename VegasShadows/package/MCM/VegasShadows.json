@@ -9,7 +9,7 @@
 		{
 			"type": "dll",
 			"file": "Vegas Shadows",
-			"version": 600
+			"version": 702
 		}
 	],
 	"submenus": {
@@ -36,7 +36,7 @@
 					"enable": 1
 				},
 				"4": {
-					"title": "Version 0.6.0",
+					"title": "Version 0.7.2",
 					"type": 0,
 					"enable": 1
 				},
@@ -152,7 +152,7 @@
 						{
 							"gameSetting": "fVSDistance",
 							"configINI": "Shadows:fDistance",
-							"default": 10000
+							"default": 30000
 						}
 					],
 					"scale": {
@@ -254,7 +254,7 @@
 						{
 							"gameSetting": "fVSCascadeLambda",
 							"configINI": "Shadows:fCascadeLambda",
-							"default": 0.5
+							"default": 1
 						}
 					],
 					"scale": {
@@ -359,7 +359,7 @@
 						{
 							"gameSetting": "iVSCascadeRes0",
 							"configINI": "Shadows:uCascadeResolution0",
-							"default": 2048
+							"default": 4096
 						}
 					],
 					"scale": {
@@ -397,7 +397,7 @@
 						{
 							"gameSetting": "iVSCascadeRes2",
 							"configINI": "Shadows:uCascadeResolution2",
-							"default": 2048
+							"default": 1024
 						}
 					],
 					"scale": {
@@ -416,7 +416,7 @@
 						{
 							"gameSetting": "iVSCascadeRes3",
 							"configINI": "Shadows:uCascadeResolution3",
-							"default": 2048
+							"default": 1024
 						}
 					],
 					"scale": {
@@ -685,7 +685,7 @@
 						{
 							"gameSetting": "iVSStaticLastCascade",
 							"configINI": "Objects:uStaticLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -741,7 +741,7 @@
 						{
 							"gameSetting": "iVSDynamicLastCascade",
 							"configINI": "Objects:uDynamicLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -1047,7 +1047,7 @@
 						{
 							"gameSetting": "iVSNpcLastCascade",
 							"configINI": "Objects:uNpcLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -1103,7 +1103,7 @@
 						{
 							"gameSetting": "iVSPlayerLastCascade",
 							"configINI": "Objects:uPlayerLastCascade",
-							"default": 3
+							"default": 1
 						}
 					],
 					"scale": {
@@ -1271,6 +1271,152 @@
 					}
 				},
 				"6": {
+					"title": "$SoftShadows",
+					"type": 5,
+					"enable": 1,
+					"mouse": "$SoftShadowsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSSoftShadows",
+							"configINI": "Shadows:bSoftShadows",
+							"default": 1
+						}
+					]
+				},
+				"8": {
+					"title": "$PenumbraAngle",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$PenumbraAngleMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSPenumbraAngle",
+							"configINI": "Shadows:fPenumbraAngle",
+							"default": 0.53
+						}
+					],
+					"scale": {
+						"valueDecimal": 2,
+						"valueIncrement": 0.05,
+						"valueMin": 0,
+						"valueMax": 5
+					}
+				},
+				"10": {
+					"title": "$PenumbraMaxPx",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$PenumbraMaxPxMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSPenumbraMaxPx",
+							"configINI": "Shadows:fPenumbraMaxPx",
+							"default": 48
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 4,
+						"valueMax": 64
+					}
+				},
+				"12": {
+					"title": "$PenumbraMinPx",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$PenumbraMinPxMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSPenumbraMinPx",
+							"configINI": "Shadows:fPenumbraMinPx",
+							"default": 1.5
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.1,
+						"valueMin": 0.5,
+						"valueMax": 4
+					}
+				},
+				"14": {
+					"title": "$BlurDilTaps",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurDilTapsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSBlurDilTaps",
+							"configINI": "Shadows:uBlurDilTaps",
+							"default": 8
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 2,
+						"valueMax": 16
+					}
+				},
+				"16": {
+					"title": "$BlurDilCurve",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurDilCurveMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSBlurDilCurve",
+							"configINI": "Shadows:fBlurDilCurve",
+							"default": 1
+						}
+					],
+					"scale": {
+						"valueDecimal": 1,
+						"valueIncrement": 0.1,
+						"valueMin": 1,
+						"valueMax": 3
+					}
+				},
+				"18": {
+					"title": "$BlurGaussTaps",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurGaussTapsMouse",
+					"vars": [
+						{
+							"gameSetting": "iVSBlurGaussTaps",
+							"configINI": "Shadows:uBlurGaussTaps",
+							"default": 6
+						}
+					],
+					"scale": {
+						"valueDecimal": 0,
+						"valueIncrement": 1,
+						"valueMin": 2,
+						"valueMax": 12
+					}
+				},
+				"20": {
+					"title": "$BlurDepthTol",
+					"type": 2.5,
+					"enable": 1,
+					"mouse": "$BlurDepthTolMouse",
+					"vars": [
+						{
+							"gameSetting": "fVSBlurDepthTol",
+							"configINI": "Shadows:fBlurDepthTol",
+							"default": 0.001
+						}
+					],
+					"scale": {
+						"valueDecimal": 3,
+						"valueIncrement": 0.001,
+						"valueMin": 0,
+						"valueMax": 0.05
+					}
+				},
+				"22": {
 					"title": "$Temporal",
 					"type": 2.5,
 					"enable": 1,
@@ -1488,7 +1634,8 @@
 						"$DbgEngineInput",
 						"$DbgNdotL",
 						"$DbgCascadesOnly",
-						"$DbgTemporal"
+						"$DbgTemporal",
+						"$DbgPenumbra"
 					]
 				},
 				"2": {
@@ -1505,7 +1652,7 @@
 						{
 							"gameSetting": "iVSFrameStats",
 							"configINI": "Debug:bFrameStats",
-							"default": 1
+							"default": 0
 						}
 					]
 				}

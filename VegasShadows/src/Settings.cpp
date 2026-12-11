@@ -22,6 +22,14 @@ CustomGameSetting fCascadeDarkness[kCascades];
 CustomGameSetting bStaticCache;
 CustomGameSetting fSkyTint;
 CustomGameSetting fBlurSharpness;
+CustomGameSetting fPenumbraAngle;
+CustomGameSetting fPenumbraMaxPx;
+CustomGameSetting fPenumbraMinPx;
+CustomGameSetting bSoftShadows;
+CustomGameSetting uBlurDilTaps;
+CustomGameSetting uBlurGaussTaps;
+CustomGameSetting fBlurDepthTol;
+CustomGameSetting fBlurDilCurve;
 CustomGameSetting bTypeShadows[kObj_Count];
 CustomGameSetting uTypeLastCascade[kObj_Count];
 CustomGameSetting fTypeScale[kObj_Count];
@@ -120,6 +128,9 @@ constexpr const char* kObjects = "Objects";
 // (com a última cascata em 3) e o multiplicador dos atores (NPCs e jogador), no lugar de iVSLodObjects/iVSLodTerrain
 // (contagem), iVSTreeShadows (bits) e fVSActorMinRadiusTexels (texels nas cascatas 1-3; ≈ 0,1 × o mínimo da cascata
 // 3 em todos os presets). O "LOD só nas cascatas de longe" do Low e do Medium saiu com a D57 (ligado em todas).
+// Refeitos na 0.7.1 (D81) a partir do custo medido na 0.6.16: o High é o INI de equilíbrio do usuário. Entram a última
+// cascata dos estáticos, dinâmicos e atores (a maior alavanca de custo: só terreno, LOD e árvores nas de longe), o λ,
+// a penumbra e os taps da dilatação; o 1/2/2 do Ultra sai (os intervalos custavam ~2 ms).
 struct PresetValues {
 	uint32_t uiCascadeRes[kCascades];
 	float    fDistance;
@@ -130,14 +141,18 @@ struct PresetValues {
 	uint32_t uiLeaf;
 	uint32_t uiInterval[kCascades];  // [0] sem uso; D39, D41
 	float    fActorScale;            // NPCs e jogador (D45, D56)
+	uint32_t uiObjLast;              // última cascata dos estáticos, dinâmicos, NPCs e jogador (D81)
+	float    fLambda;                // fVSCascadeLambda
+	uint32_t uiSoft;                 // iVSSoftShadows
+	uint32_t uiDilTaps;              // iVSBlurDilTaps
 };
 constexpr const char*  kPresetNames[kPreset_Count] = { "personalizado", "Low", "Medium", "High", "Ultra" };
 constexpr PresetValues kPresets[kPreset_Count] = {
 	{},  // personalizado: não usado
-	{ { 1024, 1024, 1024, 1024 },  6000.0f, 0, 1, { 4.0f, 8.0f, 60.0f, 60.0f }, 1, 0, { 1, 2, 4, 4 }, 0.1f },  // Low
-	{ { 2048, 2048, 2048, 2048 },  8000.0f, 1, 1, { 3.0f, 6.0f, 45.0f, 45.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f },  // Medium
-	{ { 2048, 2048, 2048, 2048 }, 10000.0f, 1, 1, { 2.0f, 4.0f, 30.0f, 30.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f },  // High
-	{ { 4096, 4096, 4096, 4096 }, 14000.0f, 1, 1, { 1.5f, 3.0f, 20.0f, 20.0f }, 1, 1, { 1, 1, 2, 2 }, 0.1f },  // Ultra
+	{ { 2048, 1024, 1024, 1024 }, 12000.0f, 0, 1, { 4.0f, 8.0f, 60.0f, 60.0f }, 1, 0, { 1, 2, 4, 4 }, 0.1f, 1, 1.0f, 0, 6 },  // Low
+	{ { 2048, 2048, 1024, 1024 }, 20000.0f, 1, 1, { 3.0f, 6.0f, 45.0f, 45.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 1, 1.0f, 1, 6 },  // Medium
+	{ { 4096, 2048, 1024, 1024 }, 30000.0f, 1, 1, { 2.0f, 4.0f, 30.0f, 30.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 1, 1.0f, 1, 8 },  // High
+	{ { 4096, 4096, 2048, 2048 }, 30000.0f, 1, 1, { 1.5f, 3.0f, 20.0f, 20.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 3, 1.0f, 1, 8 },  // Ultra
 };
 // Tipos cujo liga/desliga o preset controla (a última cascata deles vai para 3), na ordem dos campos.
 constexpr uint32_t kPresetTypes[] = { kObj_LodObject, kObj_LodLand, kObj_Trunk, kObj_Leaf };
@@ -145,6 +160,8 @@ inline uint32_t PresetOn(const PresetValues& k, uint32_t auiIndex) {
 	const uint32_t kOn[] = { k.uiLodObject, k.uiLodLand, k.uiTrunk, k.uiLeaf };
 	return kOn[auiIndex];
 }
+// Tipos cuja última cascata o preset controla (sem mexer no liga/desliga deles, D81).
+constexpr uint32_t kPresetObjTypes[] = { kObj_Static, kObj_Dynamic, kObj_Npc, kObj_Player };
 
 uint32_t uiLastPreset     = 0;
 bool     bLoggedBadPreset = false;
@@ -157,6 +174,10 @@ bool MatchesPreset(const PresetValues& k) {
 	for (uint32_t i = 0; i < _countof(kPresetTypes); i++)
 		bMatch = bMatch && bTypeShadows[kPresetTypes[i]].UInt() == PresetOn(k, i) &&
 		         uTypeLastCascade[kPresetTypes[i]].UInt() == kCascades - 1;
+	for (uint32_t t : kPresetObjTypes)
+		bMatch = bMatch && uTypeLastCascade[t].UInt() == k.uiObjLast;
+	bMatch = bMatch && fCascadeLambda.Float() == k.fLambda && bSoftShadows.UInt() == k.uiSoft &&
+	         uBlurDilTaps.UInt() == k.uiDilTaps;
 	for (uint32_t i = 0; i < kCascades; i++) {
 		bMatch = bMatch && CascadeRes(i) == k.uiCascadeRes[i] && fMinRadius[i].Float() == k.fMinRadius[i];
 		if (i > 0)
@@ -210,6 +231,16 @@ void ApplyPresetIfChanged() {
 		WriteUInt(kObjects, kTypeOnKeys[t], PresetOn(k, i));
 		WriteUInt(kObjects, kTypeLastKeys[t], kCascades - 1);
 	}
+	for (uint32_t t : kPresetObjTypes) {
+		uTypeLastCascade[t].uValue.u = k.uiObjLast;
+		WriteUInt(kObjects, kTypeLastKeys[t], k.uiObjLast);
+	}
+	fCascadeLambda.uValue.f = k.fLambda;
+	WriteFloat("Shadows", "fCascadeLambda", k.fLambda);
+	bSoftShadows.uValue.u = k.uiSoft;
+	WriteUInt("Shadows", "bSoftShadows", k.uiSoft);
+	uBlurDilTaps.uValue.u = k.uiDilTaps;
+	WriteUInt("Shadows", "uBlurDilTaps", k.uiDilTaps);
 	for (uint32_t t : { kObj_Npc, kObj_Player }) {
 		fTypeScale[t].uValue.f = k.fActorScale;
 		WriteFloat(kObjects, kTypeScaleKeys[t], k.fActorScale);
@@ -225,11 +256,13 @@ void ApplyPresetIfChanged() {
 
 	_MESSAGE("Preset %u (%s) aplicado e gravado no INI: iVSCascadeRes0-3=%u/%u/%u/%u fVSDistance=%.0f"
 	         " fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f iVSInterval1-3=%u/%u/%u iVSLodObjectShadows=%u iVSLodLandShadows=%u"
-	         " iVSTrunkShadows=%u iVSLeafShadows=%u (última cascata 3) fVSNpc/PlayerMinRadiusScale=%.2f",
+	         " iVSTrunkShadows=%u iVSLeafShadows=%u (última cascata 3) fVSNpc/PlayerMinRadiusScale=%.2f"
+	         " última cascata de estáticos/dinâmicos/NPCs/jogador=%u fVSCascadeLambda=%.2f iVSSoftShadows=%u"
+	         " iVSBlurDilTaps=%u",
 	         uiPreset, kPresetNames[uiPreset], k.uiCascadeRes[0], k.uiCascadeRes[1], k.uiCascadeRes[2], k.uiCascadeRes[3],
 	         k.fDistance, k.fMinRadius[0], k.fMinRadius[1], k.fMinRadius[2], k.fMinRadius[3], k.uiInterval[1],
 	         k.uiInterval[2], k.uiInterval[3], k.uiLodObject, k.uiLodLand, k.uiTrunk, k.uiLeaf,
-	         k.fActorScale);
+	         k.fActorScale, k.uiObjLast, k.fLambda, k.uiSoft, k.uiDilTaps);
 }
 
 // Lê o INI (GetPrivateProfile, D6) e cria as opções. Seções: General, Shadows, Bias e Debug.
@@ -244,10 +277,14 @@ void Load() {
 	uDump.Initialize("iVSDump", 0u);
 	uDumpPlayer.Initialize("iVSDumpPlayer", 0u);  // só console, fora do INI (v0.4)
 	uDebugSkip.Initialize("iVSDebugSkip", ReadUInt("Debug", "uDebugSkip", 0));
-	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 1) != 0));
+	bFrameStats.Initialize("iVSFrameStats", static_cast<uint32_t>(ReadUInt("Debug", "bFrameStats", 0) != 0));
 
-	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", 10000.0f));
-	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", 0.5f));
+	// Padrões das opções de preset: os do preset gravado (o High num INI novo); no personalizado, os de antes.
+	const uint32_t uiSaved  = uPreset.UInt();
+	const bool     bPreset  = uiSaved > kPreset_Custom && uiSaved < kPreset_Count;
+	const PresetValues& kDef = kPresets[bPreset ? uiSaved : kPreset_High];
+	fDistance.Initialize("fVSDistance", ReadFloat("Shadows", "fDistance", bPreset ? kDef.fDistance : 10000.0f));
+	fCascadeLambda.Initialize("fVSCascadeLambda", ReadFloat("Shadows", "fCascadeLambda", bPreset ? kDef.fLambda : 0.5f));
 	fHandoverBlend.Initialize("fVSHandoverBlend", ReadFloat("Shadows", "fHandoverBlend", 70.0f));
 	fNearCascade.Initialize("fVSNearCascade", ReadFloat("Shadows", "fNearCascade", 1000.0f));
 	// Cascatas 1-3 centradas na câmera (0.1.10, v0.2 passo 3): fora dos presets; o padrão final sai do teste A/B.
@@ -261,9 +298,6 @@ void Load() {
 	// uCascadeResolution (as 4), fMinRadiusTexels/fMidMinRadiusTexels/fFarMinRadiusTexels (0, 1, 2 e 3; sem elas, a
 	// 1 igual à 0 e as de longe 10×, como até a 0.1.4, D40), uMidCascadeInterval (1; sem ela, todo frame, D41) e
 	// uFarCascadeInterval (2 e 3; sem ela, 2, D39). As chaves antigas continuam lidas só aqui.
-	const uint32_t uiSaved  = uPreset.UInt();
-	const bool     bPreset  = uiSaved > kPreset_Custom && uiSaved < kPreset_Count;
-	const PresetValues& kDef = kPresets[bPreset ? uiSaved : kPreset_High];
 	const uint32_t uiOldRes   = ReadUInt("Shadows", "uCascadeResolution", 2048);
 	const float    fOldMin0   = ReadFloat("Shadows", "fMinRadiusTexels", 2.0f);
 	const float    fOldFar    = ReadFloat("Shadows", "fFarMinRadiusTexels", 10.0f * fOldMin0);
@@ -288,6 +322,17 @@ void Load() {
 	bStaticCache.Initialize("iVSStaticCache", static_cast<uint32_t>(ReadUInt("Shadows", "bStaticCache", 0) != 0));
 	fSkyTint.Initialize("fVSSkyTint", ReadFloat("Shadows", "fSkyTint", 0.5f));
 	fBlurSharpness.Initialize("fVSBlurSharpness", ReadFloat("Shadows", "fBlurSharpness", 40.0f));
+	// Penumbra variável (0.6.11, v0.7, D76): fora dos presets por enquanto.
+	fPenumbraAngle.Initialize("fVSPenumbraAngle", ReadFloat("Shadows", "fPenumbraAngle", 0.53f));
+	fPenumbraMaxPx.Initialize("fVSPenumbraMaxPx", ReadFloat("Shadows", "fPenumbraMaxPx", 48.0f));
+	// Blur de raio variável (0.6.13, v0.7 Fase 4).
+	fPenumbraMinPx.Initialize("fVSPenumbraMinPx", ReadFloat("Shadows", "fPenumbraMinPx", 1.5f));
+	bSoftShadows.Initialize("iVSSoftShadows", ReadUInt("Shadows", "bSoftShadows", bPreset ? kDef.uiSoft : 1));
+	// Ajuste do blur (v0.7, Fase 5; padrões do 63º teste, D80).
+	uBlurDilTaps.Initialize("iVSBlurDilTaps", ReadUInt("Shadows", "uBlurDilTaps", bPreset ? kDef.uiDilTaps : 8));
+	uBlurGaussTaps.Initialize("iVSBlurGaussTaps", ReadUInt("Shadows", "uBlurGaussTaps", 6));
+	fBlurDepthTol.Initialize("fVSBlurDepthTol", ReadFloat("Shadows", "fBlurDepthTol", 0.001f));
+	fBlurDilCurve.Initialize("fVSBlurDilCurve", ReadFloat("Shadows", "fBlurDilCurve", 1.0f));
 	// Por tipo de objeto (0.2.3, D56), na seção [Objects]. Sem as chaves novas: com preset gravado, os valores dele;
 	// no personalizado, as chaves antigas de [Shadows], convertidas: contagem "N da última" (uTerrainCascades,
 	// uLodTerrainCascades, uLodObjectCascades) → máscara das N últimas; bits de uActorShadows (1 = NPCs, 2 = jogador)
@@ -312,6 +357,11 @@ void Load() {
 	if (bPreset) {
 		for (uint32_t i = 0; i < _countof(kPresetTypes); i++)
 			uiDefMask[kPresetTypes[i]] = PresetOn(kDef, i) ? 0xF : 0;
+		// Estáticos, dinâmicos e atores (D81): da 0 até a última do preset (os atores mantêm o desligado de
+		// uActorShadows).
+		for (uint32_t t : kPresetObjTypes)
+			if (uiDefMask[t])
+				uiDefMask[t] = (1u << (kDef.uiObjLast + 1)) - 1;
 		fDefScale[kObj_Npc] = fDefScale[kObj_Player] = kDef.fActorScale;
 	}
 	else {
@@ -387,6 +437,10 @@ void Load() {
 	_MESSAGE("  fVSDarkness=%.2f fVSSkyTint=%.2f fVSBlurSharpness=%.0f iVSStaticCache=%u", fDarkness.Float(),
 	         fSkyTint.Float(), fBlurSharpness.Float(), bStaticCache.Bool());
 	_MESSAGE("  iVSCasterCulling=%u fVSCasterMargin=%.1f", bCasterCulling.Bool(), fCasterMargin.Float());
+	_MESSAGE("  iVSSoftShadows=%u fVSPenumbraAngle=%.2f fVSPenumbraMinPx=%.1f fVSPenumbraMaxPx=%.1f", bSoftShadows.Bool(),
+	         fPenumbraAngle.Float(), fPenumbraMinPx.Float(), fPenumbraMaxPx.Float());
+	_MESSAGE("  iVSBlurDilTaps=%u fVSBlurDilCurve=%.2f iVSBlurGaussTaps=%u fVSBlurDepthTol=%.4f",
+	         BlurDilTaps(), BlurDilCurve(), BlurGaussTaps(), BlurDepthTol());
 	_MESSAGE("  fVSCascade1End=%.0f fVSCascade2End=%.0f iVSCascadeRes0-3=%u/%u/%u/%u fVSMinRadius0-3=%.1f/%.1f/%.1f/%.1f",
 	         fCascade1End.Float(), fCascade2End.Float(), CascadeRes(0), CascadeRes(1), CascadeRes(2), CascadeRes(3),
 	         fMinRadius[0].Float(), fMinRadius[1].Float(), fMinRadius[2].Float(), fMinRadius[3].Float());

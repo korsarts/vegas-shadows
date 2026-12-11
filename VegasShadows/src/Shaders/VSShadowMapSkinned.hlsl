@@ -17,6 +17,8 @@ struct VertexOutput {
     float2 uv : TEXCOORD1;
 };
 
+#include "ShadowDepth.hlsli"
+
 #ifdef VS
 
 row_major float4x4 ViewProj : register(c4);  // luz, relativa à câmera
@@ -34,9 +36,9 @@ VertexOutput Main(VertexData vertex) {
     float3 skinned = vertex.weights.x * SkinPoint(idx.x, pos) + vertex.weights.y * SkinPoint(idx.y, pos) +
                      vertex.weights.z * SkinPoint(idx.z, pos) + w3 * SkinPoint(idx.w, pos);
     float4 clip = mul(float4(skinned, 1.0f), ViewProj);
-    clip.z = max(clip.z, 0.0f);  // pancaking
+    output.depth = clip.zw;    // z verdadeiro (D77)
+    clip.z = AtlasRasterZ(clip.z);  // como em VSShadowMap.hlsl
     output.position = clip;
-    output.depth = clip.zw;
     output.uv = vertex.uv;
     return output;
 }

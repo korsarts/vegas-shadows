@@ -15,6 +15,8 @@ struct VertexOutput {
     float2 depth : TEXCOORD0;  // z, w
 };
 
+#include "ShadowDepth.hlsli"
+
 #ifdef VS
 
 row_major float4x4 World : register(c0);     // mundo relativo à câmera
@@ -33,9 +35,9 @@ VertexOutput Main(VertexData vertex) {
     pos.z -= inside.x * inside.y * LodLand.y;
 
     pos = mul(mul(pos, World), ViewProj);
-    pos.z = max(pos.z, 0.0f);  // pancaking: cordilheiras entre o sol e a cascata ficam no plano near
+    output.depth = pos.zw;   // z verdadeiro: cordilheiras entre o sol e a cascata ficam negativas (D77)
+    pos.z = AtlasRasterZ(pos.z);  // como em VSShadowMap.hlsl
     output.position = pos;
-    output.depth = pos.zw;
     return output;
 }
 

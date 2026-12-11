@@ -58,9 +58,9 @@ enum : uint32_t {
 constexpr float kGridUnits = 70.0f;  // 1 m em unidades do jogo (dM2NI)
 
 // Registradores das constantes de cada pass (iguais aos shaders; conferidos com fxc /dumpbin).
-constexpr uint32_t kMaskConsts     = 37;
+constexpr uint32_t kMaskConsts     = 40;
 constexpr uint32_t kTemporalConsts = 11;
-constexpr uint32_t kBlurConsts     = 2;
+constexpr uint32_t kBlurConsts     = 5;
 constexpr uint32_t kApplyConsts = 10;
 
 // Acúmulo temporal (D34): histórico inválido depois de uma pausa, de um salto da câmera ou com
@@ -68,6 +68,9 @@ constexpr uint32_t kApplyConsts = 10;
 constexpr float kTemporalMaxGapSeconds = 0.25f;
 constexpr float kTemporalMaxCamJump    = 300.0f;  // unidades por frame
 constexpr float kTemporalRejectDepth   = 0.03f;
+
+// Penumbra variável (D76): teto da distância receptor→oclusor (~2 km; a torre a 500 m dá d ≈ 35000).
+constexpr float kPenumbraMaxDist  = 150000.0f;
 
 using ShaderApply = ShaderEx::ImageSpaceShaderEx<sVSApply, 2>;
 
@@ -121,31 +124,41 @@ void ReleaseMaskTextures() {
 	spBlurTexture = nullptr;
 }
 
-bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf) {
+const char* FormatName(D3DFORMAT aeFormat) {
+	return aeFormat == D3DFMT_A16B16G16R16F ? "A16B16G16R16F" : (aeFormat == D3DFMT_G16R16F ? "G16R16F" : "?");
+}
+
+// Máscara, histórico e blur H em 4 canais (R luz, G viewZ/far, B raio da penumbra, D76); o blur V, lido pelo
+// Apply, fica em G16R16F.
+bool CreateRT(IDirect3DTexture9*& arTex, IDirect3DSurface9*& arSurf, D3DFORMAT aeFormat) {
 	IDirect3DDevice9* pDevice = NiDX9Renderer::GetSingleton()->GetD3DDevice();
-	HRESULT hr = pDevice->CreateTexture(uiWidth, uiHeight, 1, D3DUSAGE_RENDERTARGET, D3DFMT_G16R16F,
-	                                    D3DPOOL_DEFAULT, &arTex, nullptr);
+	HRESULT hr = pDevice->CreateTexture(uiWidth, uiHeight, 1, D3DUSAGE_RENDERTARGET, aeFormat, D3DPOOL_DEFAULT,
+	                                    &arTex, nullptr);
 	if (SUCCEEDED(hr))
 		hr = arTex->GetSurfaceLevel(0, &arSurf);
 	if (FAILED(hr))
-		_MESSAGE("ERRO: não foi possível criar um RT %ux%u G16R16F (hr 0x%08X).", uiWidth, uiHeight, hr);
+		_MESSAGE("ERRO: não foi possível criar um RT %ux%u %s (hr 0x%08X).", uiWidth, uiHeight, FormatName(aeFormat),
+		         hr);
 	return SUCCEEDED(hr);
 }
 
 void CreateMaskTextures() {
 	ReleaseMaskTextures();
-	if (!CreateRT(pMaskTex, pMaskSurf) || !CreateRT(pBlurHTex, pBlurHSurf) || !CreateRT(pBlurTex, pBlurSurf)) {
+	if (!CreateRT(pMaskTex, pMaskSurf, D3DFMT_A16B16G16R16F) || !CreateRT(pBlurHTex, pBlurHSurf, D3DFMT_A16B16G16R16F) ||
+	    !CreateRT(pBlurTex, pBlurSurf, D3DFMT_G16R16F)) {
 		ReleaseMaskTextures();
 		return;
 	}
 	pBlurTex->AddRef();  // a referência criada vai para o wrapper
 	spBlurTexture = BSD3DTexture::CreateObject(pBlurTex);
-	_MESSAGE("Máscara e blur criados: %ux%u G16R16F (%p, H %p, V %p; NiTexture do blur %p)", uiWidth, uiHeight,
+	_MESSAGE("Máscara e blur criados: %ux%u, máscara e H A16B16G16R16F, V G16R16F (%p, H %p, V %p; NiTexture do "
+	         "blur %p)", uiWidth, uiHeight,
 	         pMaskTex, pBlurHTex, pBlurTex, spBlurTexture.m_pObject);
 
 	// Sem o histórico a sombra continua, só sem o acúmulo temporal.
-	if (CreateRT(pHistTex[0], pHistSurf[0]) && CreateRT(pHistTex[1], pHistSurf[1])) {
-		_MESSAGE("Histórico do acúmulo temporal criado: 2 × %ux%u G16R16F (%p, %p)", uiWidth, uiHeight, pHistTex[0],
+	if (CreateRT(pHistTex[0], pHistSurf[0], D3DFMT_A16B16G16R16F) &&
+	    CreateRT(pHistTex[1], pHistSurf[1], D3DFMT_A16B16G16R16F)) {
+		_MESSAGE("Histórico do acúmulo temporal criado: 2 × %ux%u A16B16G16R16F (%p, %p)", uiWidth, uiHeight, pHistTex[0],
 		         pHistTex[1]);
 	}
 	else {
@@ -346,7 +359,7 @@ public:
 		const uint32_t uiMode    = Settings::DebugMode();
 		const bool     bShadowMode = uiMode == Settings::kDebug_Off || uiMode == Settings::kDebug_RawMask ||
 		                             uiMode == Settings::kDebug_Mask || uiMode == Settings::kDebug_Cascade ||
-		                             uiMode == Settings::kDebug_Temporal;
+		                             uiMode == Settings::kDebug_Temporal || uiMode == Settings::kDebug_Penumbra;
 		const float    fWeight = fminf(Settings::fTemporal.Float(), 0.98f);
 		const bool     bRun    = fWeight > 0.0f && bShadowMode && HasHistory() && kTemporalShader.IsValid();
 
@@ -493,6 +506,18 @@ public:
 		for (uint32_t i = 0; i < kCascadeCount; i++)  // c33-c36
 			SetReg(m, 33 + i, float(kLayout.uiX[i]) * fInvW, float(kLayout.uiY[i]) * fInvH, float(kLayout.uiRes[i]) * fInvW,
 			       float(kLayout.uiRes[i]) * fInvH);
+		// Penumbra (D76): faixa de z da ortográfica de cada cascata (0 a 2R, mais o recuo X na cascata 0, D78) e
+		// r = d · tan(α/2).
+		SetReg(m, 37, kFrame.kCascades[0].fDepthRange, kFrame.kCascades[1].fDepthRange, kFrame.kCascades[2].fDepthRange,
+		       kFrame.kCascades[3].fDepthRange);
+		const float fTanHalf = bShadow ? tanf(Settings::PenumbraAngle() * 0.5f * (3.14159265f / 180.0f)) : 0.0f;
+		SetReg(m, 38, fTanHalf, kPenumbraMaxDist, 0.0f, 0.0f);
+		// Divisão 0/1 (D78): c39 = (near da cascata 0 no z da cascata 1, 1 = ativa, escala do bias da cascata 0, 0). O bias
+		// do atlas é em clip z; com a faixa da cascata 0 maior que 2R, a escala o mantém nas mesmas unidades do mundo.
+		const ShadowCascade& c0 = kFrame.kCascades[0];
+		const float fBiasScale0 = c0.fDepthRange > 0.0f ? fminf(2.0f * c0.fRadius / c0.fDepthRange, 1.0f) : 1.0f;
+		const bool  bSplit      = bShadow && kFrame.bNearSplit;
+		SetReg(m, 39, bSplit ? kFrame.fSplitZ1 : 0.0f, bSplit ? 1.0f : 0.0f, fBiasScale0, 0.0f);
 
 		// Blur separável: H (1 texel em x) e V (1 texel em y, final). Rejeição acima de 2 % de
 		// diferença de profundidade relativa (VS DepthBlur: 3500 / far ≈ 1,2 %).
@@ -504,6 +529,21 @@ public:
 		SetReg(kConsts.fBlurH, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
 		SetReg(kConsts.fBlurV, 0, 0.0f, 1.0f / uiHeight, fSharp, 1.0f);
 		SetReg(kConsts.fBlurV, 1, fMode, fAtlasAspect, 0.02f, fHasAtlas);
+		// Penumbra (D76): c2 = (ligado, raio mín. px, raio máx. px, far), c3 = (tan fovX/2, tan fovY/2, mundo por px a
+		// 1 unidade, 1 = dilatação só no lado aceso, o padrão). Ligado com α > 0 e sombra no modo (fTanHalf já é 0 sem eles, e
+		// com iVSSoftShadows 0, que zera o α).
+		const float fTanX = kProj._11 != 0.0f ? 1.0f / kProj._11 : 1.0f;
+		const float fTanY = kProj._22 != 0.0f ? 1.0f / kProj._22 : 1.0f;
+		const float fMaxPx = Settings::PenumbraMaxPx();
+		const float fSoft  = fTanHalf > 0.0f ? 1.0f : 0.0f;
+		const float fLitDilate = Settings::Skip(Settings::kSkip_LitDilate) ? 0.0f : 1.0f;  // padrão: só no lado aceso (62º teste)
+		for (float* b : { kConsts.fBlurH, kConsts.fBlurV }) {
+			SetReg(b, 2, fSoft, Settings::PenumbraMinPx(), fMaxPx, fFar);
+			SetReg(b, 3, fTanX, fTanY, 2.0f * fTanY / float(uiHeight ? uiHeight : 1), fLitDilate);
+			// Ajuste (Fase 5): c4 = (taps da dilatação, taps da gaussiana, tolerância de profundidade, curva da dilatação).
+			SetReg(b, 4, float(Settings::BlurDilTaps()), float(Settings::BlurGaussTaps()), Settings::BlurDepthTol(),
+			       Settings::BlurDilCurve());
+		}
 
 		// Névoa (como o VPAO main.cpp:250-265): sem névoa, começa longe e não atenua.
 		float fFogStart = 500000.0f, fFogEnd = 600000.0f, fFogPower = 1.0f;

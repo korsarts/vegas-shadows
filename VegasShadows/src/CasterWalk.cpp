@@ -49,7 +49,8 @@ struct LightBoxes {
 
 	// Máscara das cascatas (dentro de auiMask) cuja caixa contém a esfera e em que ela não é
 	// pequena demais. Em z só corta o lado longe: o que fica entre o sol e o olho ainda faz
-	// sombra (o VS do mapa achata em z = 0). Sem bound, passa em todas. Cada cascata com o kCamPos
+	// sombra (z verdadeiro no atlas, RasterZ no depth, D77). Exceção: a cascata 0 com a divisão 0/1 (D78) tira o bound
+	// inteiro antes do near (a cascata 1 faz a sombra dele; o parcial é cortado por texel no VS). Sem bound, passa em todas. Cada cascata com o kCamPos
 	// dela: com o cache (v0.2, passo 5) as cascatas congeladas foram calculadas noutra posição.
 	// apMinRadius: linha de fMinRadius com o tamanho mínimo; nullptr = sem teste de tamanho.
 	uint32_t Test(const NiBound* apBound, uint32_t auiMask, const float* apMinRadius, bool& arbSmall) const {
@@ -68,8 +69,10 @@ struct LightBoxes {
 			                       apBound->m_kCenter.z - kCam.z);
 			D3DXVECTOR3 v;
 			D3DXVec3TransformCoord(&v, &kRel, &c.kLightView);
-			if (fabsf(v.x) > c.fRadius + fR || fabsf(v.y) > c.fRadius + fR || -v.z - fR > 2.0f * c.fRadius)
+			if (fabsf(v.x) > c.fRadius + fR || fabsf(v.y) > c.fRadius + fR || -v.z - fR > c.fDepthRange)
 				continue;  // olhando para -z (RH)
+			if (i == 0 && pFrame->bNearSplit && v.z - fR > 0.0f)
+				continue;  // inteiro entre o sol e o near da cascata 0 (D78): não conta como pequeno
 			bAnyInside = true;
 			if (apMinRadius && fR < apMinRadius[i])
 				continue;
@@ -80,7 +83,7 @@ struct LightBoxes {
 	}
 
 	// Corte pela vista da câmera (v0.5, D64, D65): tira de auiMask as cascatas em que a cápsula do bound (o centro varrido
-	// na direção da luz até o fundo da caixa, z = −2r em espaço da luz, com o raio do bound) fica inteira atrás de um
+	// na direção da luz até o fundo da caixa, z = −fDepthRange em espaço da luz, com o raio do bound) fica inteira atrás de um
 	// dos 4 planos laterais da vista com que a cascata é desenhada (kView: margem e folga já nos planos). Sem bound,
 	// raio não finito ou vista inválida: passa. NaN nas contas também passa (comparação falsa).
 	uint32_t ViewMask(const NiBound* apBound, uint32_t auiMask) const {
@@ -97,14 +100,14 @@ struct LightBoxes {
 			const CasterView&    kView = c.kView;
 			if (!kView.bValid)
 				continue;
-			// Profundidade na caixa da luz (o olho fica no sol, a caixa vai de 0 a 2r em -z): o comprimento até o fundo.
+			// Profundidade na caixa da luz (o olho fica no sol, a caixa vai de 0 a fDepthRange em -z): o comprimento até o fundo.
 			const D3DXVECTOR3 kRel(apBound->m_kCenter.x - c.kCamPos.x, apBound->m_kCenter.y - c.kCamPos.y,
 			                       apBound->m_kCenter.z - c.kCamPos.z);
 			D3DXVECTOR3 v;
 			D3DXVec3TransformCoord(&v, &kRel, &c.kLightView);
 			if (!std::isfinite(v.z))
 				continue;
-			const float fLen = fmaxf(2.0f * c.fRadius + v.z, 0.0f);
+			const float fLen = fmaxf(c.fDepthRange + v.z, 0.0f);
 			// Extremos relativos à câmera da vista; a luz viaja em −kSunDir.
 			const D3DXVECTOR3 kStart(apBound->m_kCenter.x - kView.kCamPos.x, apBound->m_kCenter.y - kView.kCamPos.y,
 			                         apBound->m_kCenter.z - kView.kCamPos.z);

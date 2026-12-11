@@ -1,6 +1,9 @@
 // Cópia da camada estática (cache R32F, mesmos quadrantes do atlas) para o atlas (v0.2, passo 5).
 // Grava a cor e refaz o depth (oDepth) com o mesmo valor, para os dinâmicos desenhados depois passarem pelo
-// depth test contra as estáticas. O valor é o z do mapa já com o slope bias (VSShadowMap.hlsl).
+// depth test contra as estáticas. O valor é o z do mapa já com o slope bias (VSShadowMap.hlsl), e o depth passa
+// pela compressão de ShadowDepth.hlsli.
+
+#include "ShadowDepth.hlsli"
 
 #ifdef VS
 
@@ -25,7 +28,7 @@ PixelOutput Main(float2 vpos : VPOS) {
     const float d = tex2D(Layer, (floor(vpos) + 0.5f) * InvSize.xy).r;
     PixelOutput output;
     output.color = float4(d, 0.0f, 0.0f, 1.0f);
-    output.depth = saturate(d);
+    output.depth = min(RasterZ(d), 1.0f);  // mesma compressão dos shaders de atlas (D77); o slope bias pode passar de 1
     return output;
 }
 

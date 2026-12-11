@@ -21,6 +21,7 @@ enum DebugMode : uint32_t {
 	kDebug_NdotL      = 9,  // N·L da normal reconstruída (sem sombra)
 	kDebug_CascadeOnly = 10, // tom por cascata sem a sombra; 1,0 na faixa de transição
 	kDebug_Temporal   = 11, // acúmulo temporal: 1 = histórico aceito, 0,5 = cortado pelo clamp, 0 = rejeitado
+	kDebug_Penumbra   = 12, // raio da penumbra dilatado em px / fVSPenumbraMaxPx (D76; com o blur desligado, o raio cru)
 	kDebug_Count
 };
 
@@ -30,7 +31,7 @@ extern CustomGameSetting uDebugMode;  // iVSDebugMode
 extern CustomGameSetting uDump;       // iVSDump: 1 = salvar atlas, máscara e blur em .dds no próximo frame
 extern CustomGameSetting uDumpPlayer; // iVSDumpPlayer: no próximo frame, 1 = árvore do jogador (v0.4 passo 1), 2 = pose de 1ª pessoa e sonda (passo 3a); só console
 extern CustomGameSetting bFrameStats; // iVSFrameStats
-extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo
+extern CustomGameSetting uDebugSkip;  // iVSDebugSkip: bisseção, bit 1 = não desenha casters, bit 2 = efeito inativo, bit 4 = sem a divisão 0/1 (D78), bit 8 = dilatação do blur pelo máximo (padrão: só no lado aceso)
 
 // Sombra. Todas ajustáveis ao vivo; a resolução recria o atlas no próximo frame.
 extern CustomGameSetting fDistance;        // fVSDistance: alcance das 4 cascatas a partir do near (unidades do jogo)
@@ -52,6 +53,15 @@ extern CustomGameSetting fCascadeDarkness[kCascades]; // fVSCascadeDarkness0..3:
 extern CustomGameSetting bStaticCache;     // iVSStaticCache: camada estática cacheada nas cascatas 1-3 (v0.2, passo 5; D48, D49)
 extern CustomGameSetting fSkyTint;         // fVSSkyTint: quanto a sombra puxa para a cor do céu
 extern CustomGameSetting fBlurSharpness;   // fVSBlurSharpness: peso da diferença de profundidade no blur
+extern CustomGameSetting fPenumbraAngle;   // fVSPenumbraAngle: diâmetro angular do sol para a penumbra (graus, 0-5; 0 = desligado, D76)
+extern CustomGameSetting fPenumbraMaxPx;   // fVSPenumbraMaxPx: teto do raio da penumbra na tela (px, 4-64, D76)
+extern CustomGameSetting fPenumbraMinPx;   // fVSPenumbraMinPx: piso do raio do blur na tela (px, 0,5-4, D76)
+extern CustomGameSetting bSoftShadows;     // iVSSoftShadows: penumbra variável (0 = blur antigo e sem a divisão 0/1, D76)
+// Ajuste do blur de raio variável (v0.7, Fase 5, D80).
+extern CustomGameSetting uBlurDilTaps;     // iVSBlurDilTaps: taps da dilatação por lado (2-16)
+extern CustomGameSetting uBlurGaussTaps;   // iVSBlurGaussTaps: taps da gaussiana por lado (2-12)
+extern CustomGameSetting fBlurDepthTol;    // fVSBlurDepthTol: tolerância de profundidade do peso em mundo, fração de z (0-0,05)
+extern CustomGameSetting fBlurDilCurve;    // fVSBlurDilCurve: expoente do espaçamento dos taps da dilatação (1 = linear, o padrão; 2 = quadrático; 1-3)
 // Por tipo de objeto (v0.3 passo 3, D56): índice = ObjectType. Seção [Objects] do INI.
 enum ObjectType : uint32_t {
 	kObj_Static    = 0,  // refs de tipo parado (sem controlador nem movimento recente)
@@ -123,6 +133,35 @@ inline float TypeScale(uint32_t auiType) {
 	const float f = fTypeScale[auiType].Float();
 	return f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
 }
+// Ângulo do sol em graus, 0-5 (NaN vira 0). Com iVSSoftShadows 0 vale 0: máscara, blur e divisão 0/1 (D78) desligam
+// juntos e o visual volta ao da 0.6.0.
+inline float PenumbraAngle() {
+	if (!bSoftShadows.Bool())
+		return 0.0f;
+	const float f = fPenumbraAngle.Float();
+	return f > 0.0f ? (f < 5.0f ? f : 5.0f) : 0.0f;
+}
+// Raio mínimo do blur em px, 0,5-4 (NaN vira 1,5).
+inline float PenumbraMinPx() {
+	const float f = fPenumbraMinPx.Float();
+	return f >= 0.5f ? (f <= 4.0f ? f : 4.0f) : (f < 0.5f ? 0.5f : 1.5f);
+}
+// Raio máximo da penumbra em px, 4-64 (NaN vira 48).
+inline float PenumbraMaxPx() {
+	const float f = fPenumbraMaxPx.Float();
+	return f >= 4.0f ? (f <= 64.0f ? f : 64.0f) : (f < 4.0f ? 4.0f : 48.0f);
+}
+// Ajuste do blur (Fase 5): presos à faixa; NaN vira o padrão.
+inline uint32_t BlurDilTaps() { const uint32_t u = uBlurDilTaps.UInt(); return u < 2 ? 2 : (u > 16 ? 16 : u); }
+inline uint32_t BlurGaussTaps() { const uint32_t u = uBlurGaussTaps.UInt(); return u < 2 ? 2 : (u > 12 ? 12 : u); }
+inline float BlurDepthTol() {
+	const float f = fBlurDepthTol.Float();
+	return f >= 0.0f ? (f <= 0.05f ? f : 0.05f) : (f < 0.0f ? 0.0f : 1.0f / 1024.0f);
+}
+inline float BlurDilCurve() {
+	const float f = fBlurDilCurve.Float();
+	return f >= 1.0f ? (f <= 3.0f ? f : 3.0f) : 1.0f;
+}
 inline uint32_t DebugMode() { uint32_t u = uDebugMode.UInt(); return u < kDebug_Count ? u : kDebug_Off; }
 // Lado da cascata: múltiplo de 1024 (arredondado para baixo) entre 1024 e 4096, como o slider do MCM.
 inline uint32_t ClampCascadeRes(uint32_t u) { return u >= 4096 ? 4096 : (u < 1024 ? 1024 : u / 1024 * 1024); }
@@ -131,6 +170,8 @@ inline uint32_t CascadeRes(uint32_t auiCascade) { return ClampCascadeRes(uCascad
 enum DebugSkip : uint32_t {
 	kSkip_Casters = 1,  // o hook limpa o atlas mas não desenha os casters
 	kSkip_Effect  = 2,  // o efeito fica inativo (o hook continua desenhando o atlas)
+	kSkip_NearSplit = 4,  // A/B da divisão entre as cascatas 0 e 1 (D78): a cascata 0 volta a ter todos os casters (D77)
+	kSkip_LitDilate = 8,  // A/B do blur (D76, 62º teste): dilatação do raio pelo máximo em todo pixel (o padrão é só no lado aceso)
 };
 inline bool Skip(uint32_t auiBit) { return (uDebugSkip.UInt() & auiBit) != 0; }
 inline uint32_t DumpStage() { return uDump.UInt(); }

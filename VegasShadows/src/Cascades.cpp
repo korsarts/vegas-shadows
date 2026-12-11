@@ -17,6 +17,11 @@ constexpr uint32_t kDefaultFovPtr = 0x1203160;  // valor do GMST fDefaultWorldFO
 constexpr float    kMinNearCascade = 300.0f;
 // Fim explícito das cascatas 1 e 2 (D55): folga mínima entre dois fins seguidos e até o alcance.
 constexpr float    kMinCascadeGap  = 100.0f;
+// Recuo X do olho da cascata 0 na divisão 0/1 (D78): X = k · texel₁ / tan α, a distância em que a penumbra do caster chega
+// a k texels da cascata 1; preso entre afSplitMinTexels texels da cascata 1 (o dobro da margem do plano, ShadowMaps) e
+// kSplitXMax unidades.
+constexpr float    kSplitK          = 2.0f;
+constexpr float    kSplitXMax       = 4000.0f;
 
 struct CameraBasis {
 	D3DXVECTOR3 kDir, kUp, kRight;
@@ -36,8 +41,10 @@ float FovFactor(float afFovDeg) {
 }
 
 // Uma fatia [afNear, afFar] -> esfera -> LookAt/Ortho -> texel snap. abCenterOnCamera: esfera centrada na câmera.
+// afBack: recuo do olho além da esfera, na direção do sol (D78, só na cascata 0; 0 nas outras).
 bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DXVECTOR3& arSun, float afNear,
-                  float afFar, float afFovFactor, bool abCenterOnCamera, uint32_t auiResolution, ShadowCascade& arOut) {
+                  float afFar, float afFovFactor, bool abCenterOnCamera, uint32_t auiResolution, float afBack,
+                  ShadowCascade& arOut) {
 	D3DXVECTOR3 kCenter(0.0f, 0.0f, 0.0f);
 	float       fRadius = 0.0f;
 
@@ -95,16 +102,18 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 	if (!(fRadius > 0.0f) || !std::isfinite(fRadius))
 		return false;
 
-	// Luz: olho no centro + sol·r, olhando o centro. Ortográfica de -r..r, z de 0 a 2r
-	// (o VS do mapa achata em z = 0 o que estiver entre o sol e o olho). Sol a pino: up = +Y.
+	// Luz: olho no centro + sol·(r + recuo), olhando o centro. Ortográfica de -r..r, z de 0 a 2r + recuo. O que fica
+	// entre o sol e o olho tem z negativo: o atlas guarda o z verdadeiro e o depth passa pelo RasterZ (D77), ou é cortado
+	// pelo clipping na cascata 0 com a divisão 0/1 (D78). O recuo não muda o texel snap (só xy). Sol a pino: up = +Y.
 	D3DXVECTOR3 kUpDir(0.0f, 0.0f, 1.0f);
 	if (fabsf(arSun.z) > 0.999f)
 		kUpDir = D3DXVECTOR3(0.0f, 1.0f, 0.0f);
-	const D3DXVECTOR3 kEye = kCenter + arSun * fRadius;
+	const float       fBack = afBack > 0.0f && std::isfinite(afBack) ? afBack : 0.0f;
+	const D3DXVECTOR3 kEye  = kCenter + arSun * (fRadius + fBack);
 
 	D3DXMATRIX kView, kProj;
 	D3DXMatrixLookAtRH(&kView, &kEye, &kCenter, &kUpDir);
-	D3DXMatrixOrthoOffCenterRH(&kProj, -fRadius, fRadius, -fRadius, fRadius, 0.0f, 2.0f * fRadius);
+	D3DXMatrixOrthoOffCenterRH(&kProj, -fRadius, fRadius, -fRadius, fRadius, 0.0f, 2.0f * fRadius + fBack);
 	D3DXMATRIX kViewProj = kView * kProj;
 
 	// Texel snap: a origem do mundo (= -câmera, em coordenadas relativas) cai sempre no centro de
@@ -125,6 +134,7 @@ bool ComputeSlice(const CameraBasis& arCam, const NiPoint3& arCamPos, const D3DX
 	arOut.fCenter[2]  = kCenter.z;
 	arOut.fRadius     = fRadius;
 	arOut.fTexelWorld = 2.0f * fRadius / float(auiResolution);
+	arOut.fDepthRange = 2.0f * fRadius + fBack;
 	arOut.fSliceNear  = afNear;
 	arOut.fSliceFar   = afFar;
 	arOut.bCameraCentered = abCenterOnCamera;
@@ -173,8 +183,9 @@ void ComputeView(const CameraBasis& arCam, const NiPoint3& arCamPos, float afMar
 } // namespace
 
 bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambda, float afNearCascade, float afEnd1,
-             float afEnd2, bool abCenterOnCamera, float afCasterMargin, const uint32_t (&auiResolution)[kCascadeCount],
-             ShadowFrame& arFrame) {
+             float afEnd2, bool abCenterOnCamera, float afCasterMargin, float afPenumbraDeg, bool abSplitAllowed,
+             float afSplitMinTexels, const uint32_t (&auiResolution)[kCascadeCount], ShadowFrame& arFrame) {
+	arFrame.fNearSplitX = 0.0f;
 	if (!apCamera || apCamera->m_kViewFrustum.m_bOrtho)
 		return false;
 	for (uint32_t uiRes : auiResolution)
@@ -252,10 +263,23 @@ bool Compute(NiCamera* apCamera, float afFovDeg, float afDistance, float afLambd
 	float fStart = fMin;
 	for (uint32_t i = 0; i < kCascadeCount; i++) {
 		const bool bOnCamera = abCenterOnCamera && i > 0;  // a cascata 0 continua com a esfera mínima (D36)
-		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, bOnCamera, auiResolution[i],
+		if (!ComputeSlice(kCam, kCamPos, kSun, fStart, fEnds[i], fFovFactor, bOnCamera, auiResolution[i], 0.0f,
 		                  arFrame.kCascades[i]))
 			return false;
 		fStart = fEnds[i];
+	}
+
+	// Divisão 0/1 (D78): a cascata 0 refeita com o olho recuado X. O texel da cascata 1 é o deste frame; a cascata 1 que a
+	// máscara usa pode ser outra (guardada ou congelada), e o hook confere se ela serve (DecideNearSplit).
+	if (abSplitAllowed && afPenumbraDeg > 0.0f) {
+		const float fTexel1 = arFrame.kCascades[1].fTexelWorld;
+		const float fTan    = tanf(fminf(afPenumbraDeg, 89.0f) * kDegToRad);
+		float       fX      = fTan > 0.0f ? kSplitK * fTexel1 / fTan : kSplitXMax;
+		fX = fminf(fmaxf(fX, afSplitMinTexels * fTexel1), kSplitXMax);
+		// ComputeSlice só escreve a cascata quando dá certo: se falhar, fica a de X = 0 calculada acima.
+		if (fX > 0.0f && std::isfinite(fX) &&
+		    ComputeSlice(kCam, kCamPos, kSun, fMin, fEnds[0], fFovFactor, false, auiResolution[0], fX, arFrame.kCascades[0]))
+			arFrame.fNearSplitX = fX;
 	}
 
 	for (ShadowCascade& c : arFrame.kCascades) {
