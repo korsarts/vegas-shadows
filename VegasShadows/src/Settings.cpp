@@ -152,7 +152,7 @@ constexpr PresetValues kPresets[kPreset_Count] = {
 	{ { 2048, 1024, 1024, 1024 }, 12000.0f, 0, 1, { 4.0f, 8.0f, 60.0f, 60.0f }, 1, 0, { 1, 2, 4, 4 }, 0.1f, 1, 1.0f, 0, 6 },  // Low
 	{ { 2048, 2048, 1024, 1024 }, 20000.0f, 1, 1, { 3.0f, 6.0f, 45.0f, 45.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 1, 1.0f, 1, 6 },  // Medium
 	{ { 4096, 2048, 1024, 1024 }, 30000.0f, 1, 1, { 2.0f, 4.0f, 30.0f, 30.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 1, 1.0f, 1, 8 },  // High
-	{ { 4096, 4096, 2048, 2048 }, 30000.0f, 1, 1, { 1.5f, 3.0f, 20.0f, 20.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 2, 1.0f, 1, 8 },  // Ultra
+	{ { 4096, 4096, 2048, 2048 }, 30000.0f, 1, 1, { 1.5f, 3.0f, 20.0f, 20.0f }, 1, 1, { 1, 2, 4, 4 }, 0.1f, 3, 1.0f, 1, 8 },  // Ultra
 };
 // Tipos cujo liga/desliga o preset controla (a última cascata deles vai para 3), na ordem dos campos.
 constexpr uint32_t kPresetTypes[] = { kObj_LodObject, kObj_LodLand, kObj_Trunk, kObj_Leaf };

@@ -60,7 +60,7 @@ keep the body's shoulder width while the hands and the weapon follow the first-p
 Upgrading from 0.6: version 0.7 only adds options (`iVSSoftShadows`, `fVSPenumbraAngle`, `fVSPenumbraMinPx`,
 `fVSPenumbraMaxPx`, `iVSBlurDilTaps`, `fVSBlurDilCurve`, `iVSBlurGaussTaps`, `fVSBlurDepthTol`), so the old INI
 keeps working as it is.
-Version 0.7.1 rebuilds the presets (table below): an INI saved with a preset gets the new values of that preset the
+Version 0.7.2 rebuilds the presets (table below): an INI saved with a preset gets the new values of that preset the
 first time it loads; a Custom INI is left as it is. Log statistics (`iVSFrameStats`) are now off by default.
 
 Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the console). High is the default.
@@ -70,7 +70,7 @@ Presets set several options at once (`Preset` in the MCM, `iVSPreset` in the con
 | Low | 2048 / 1024 / 1024 / 1024 | 12000 | 1 | 4 / 8 / 60 / 60 | off | off | off |
 | Medium | 2048 / 2048 / 1024 / 1024 | 20000 | 1 | 3 / 6 / 45 / 45 | on | on | on (6) |
 | High | 4096 / 2048 / 1024 / 1024 | 30000 | 1 | 2 / 4 / 30 / 30 | on | on | on (8) |
-| Ultra | 4096 / 4096 / 2048 / 2048 | 30000 | 2 | 1.5 / 3 / 20 / 20 | on | on | on (8) |
+| Ultra | 4096 / 4096 / 2048 / 2048 | 30000 | 3 | 1.5 / 3 / 20 / 20 | on | on | on (8) |
 
 Every preset uses cascade spacing 1 (`fVSCascadeLambda`), redraw intervals 2 / 4 / 4 for cascades 1 / 2 / 3, LOD
 terrain and tree trunks on, and an actor parts minimum size of 0.1. "Objects and actors up to cascade" is the last
